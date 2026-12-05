@@ -52,6 +52,8 @@ interface Link {
   id: number
   src_node_id: number
   dst_node_id: number
+  master_device_id?: number | null
+  src_if_index?: number
   src_if_name: string
   dst_if_name: string
   curve_offset: number
@@ -275,6 +277,33 @@ export default function App() {
   topo?.nodes.forEach((n) => nodeById.set(n.id, n))
   const selectedLink = topo?.links.find((l) => l.id === selectedLinkId) ?? null
   const selectedSpecialNode = topo?.nodes.find((n) => n.id === selectedNodeId && n.node_kind !== 'device') ?? null
+  const effectiveCurveOffset = new Map<number, number>()
+  if (topo?.links) {
+    const byPair = new Map<string, Link[]>()
+    for (const l of topo.links) {
+      const a = Math.min(l.src_node_id, l.dst_node_id)
+      const b = Math.max(l.src_node_id, l.dst_node_id)
+      const key = `${a}:${b}`
+      const arr = byPair.get(key) || []
+      arr.push(l)
+      byPair.set(key, arr)
+    }
+    byPair.forEach((arr) => {
+      if (arr.length <= 1) {
+        if (arr[0]) effectiveCurveOffset.set(arr[0].id, arr[0].curve_offset)
+        return
+      }
+      arr.forEach((l, idx) => {
+        if (l.curve_offset !== 0) {
+          effectiveCurveOffset.set(l.id, l.curve_offset)
+        } else {
+          const half = (arr.length - 1) / 2
+          const sign = l.src_node_id <= l.dst_node_id ? 1 : -1
+          effectiveCurveOffset.set(l.id, (idx - half) * 65 * sign)
+        }
+      })
+    })
+  }
   const t = THEMES[theme]
   const toggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
@@ -673,11 +702,45 @@ export default function App() {
                 />
               )
             })()}
+            {topo?.links && (() => {
+              const lagMids = new Map<number, { color: string; pts: { x: number; y: number }[] }>()
+              for (const l of topo.links) {
+                if (!l.lag_id) continue
+                const src = nodeById.get(l.src_node_id)
+                const dst = nodeById.get(l.dst_node_id)
+                if (!src || !dst) continue
+                const off = effectiveCurveOffset.get(l.id) ?? l.curve_offset
+                const { midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, off)
+                const entry = lagMids.get(l.lag_id) || { color: l.lag_color || '#a855f7', pts: [] }
+                entry.pts.push({ x: midX, y: midY })
+                lagMids.set(l.lag_id, entry)
+              }
+              return Array.from(lagMids.entries()).map(([lagId, info]) => {
+                if (info.pts.length < 2) return null
+                const cx = info.pts.reduce((s, p) => s + p.x, 0) / info.pts.length
+                const cy = info.pts.reduce((s, p) => s + p.y, 0) / info.pts.length
+                const maxD = Math.max(...info.pts.map((p) => Math.hypot(p.x - cx, p.y - cy)))
+                return (
+                  <circle
+                    key={`lag-ring-${lagId}`}
+                    cx={cx}
+                    cy={cy}
+                    r={Math.max(24, maxD + 16)}
+                    fill="none"
+                    stroke={info.color}
+                    strokeWidth={1.8}
+                    strokeDasharray="5 4"
+                    style={{ pointerEvents: 'none', opacity: 0.8 }}
+                  />
+                )
+              })
+            })()}
             {topo?.links.map((l) => {
               const src = nodeById.get(l.src_node_id)
               const dst = nodeById.get(l.dst_node_id)
               if (!src || !dst) return null
-              const { path, midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, l.curve_offset)
+              const off = effectiveCurveOffset.get(l.id) ?? l.curve_offset
+              const { path, midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, off)
               const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
               const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
               const baseLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
@@ -718,7 +781,6 @@ export default function App() {
                 >
                   <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
                   <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id || l.lag_id ? 3 : 2} />
-                  {l.lag_id && <circle cx={midX} cy={midY} r={16} fill="none" stroke={l.lag_color || '#a855f7'} strokeWidth={1.8} strokeDasharray="3 2" />}
                   <rect
                     x={midX - 48}
                     y={midY - boxH / 2}

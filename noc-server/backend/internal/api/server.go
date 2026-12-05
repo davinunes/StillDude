@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gosnmp/gosnmp"
 
 	"noc-server/internal/db"
 	"noc-server/internal/importer"
@@ -50,6 +52,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Get("/devices/{deviceID}", s.handleGetDevice)
 		r.Put("/devices/{deviceID}", s.handleUpdateDevice)
 		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
+		r.Get("/devices/{deviceID}/interfaces", s.handleDiscoverInterfaces)
 		r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
 
 		// Nós, Grupos e Links no mapa
@@ -749,20 +752,32 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		SrcIfName   string  `json:"src_if_name"`
-		SpeedMbps   int     `json:"speed_mbps"`
-		CurveOffset float64 `json:"curve_offset"`
+		SrcIfName      string  `json:"src_if_name"`
+		SrcIfIndex     *int    `json:"src_if_index"`
+		MasterDeviceID *int64  `json:"master_device_id"`
+		SpeedMbps      int     `json:"speed_mbps"`
+		CurveOffset    float64 `json:"curve_offset"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
-	if _, err := s.store.Noc.Exec(
-		`UPDATE links SET src_if_name = ?, speed_mbps = ?, curve_offset = ? WHERE id = ?`,
-		req.SrcIfName, req.SpeedMbps, req.CurveOffset, linkID,
-	); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+	if req.SrcIfIndex != nil || req.MasterDeviceID != nil {
+		if _, err := s.store.Noc.Exec(
+			`UPDATE links SET src_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), speed_mbps = ?, curve_offset = ? WHERE id = ?`,
+			req.SrcIfName, req.SrcIfIndex, req.MasterDeviceID, req.SpeedMbps, req.CurveOffset, linkID,
+		); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else {
+		if _, err := s.store.Noc.Exec(
+			`UPDATE links SET src_if_name = ?, speed_mbps = ?, curve_offset = ? WHERE id = ?`,
+			req.SrcIfName, req.SpeedMbps, req.CurveOffset, linkID,
+		); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -876,8 +891,9 @@ func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 
 	cutoff6h := time.Now().Unix() - 6*3600
 	querySeries := func(st string) []float64 {
+		// Buckets de 30s (até 720 pontos nas últimas 6h) para exibir variação imediatamente
 		rows, qerr := s.store.Metrics.Query(
-			`SELECT AVG(val) FROM metrics_raw WHERE source_type = ? AND source_id = ? AND ts >= ? GROUP BY (ts / 300) ORDER BY ts ASC`,
+			`SELECT AVG(val) FROM metrics_raw WHERE source_type = ? AND source_id = ? AND ts >= ? GROUP BY (ts / 30) ORDER BY ts ASC`,
 			st, id, cutoff6h,
 		)
 		if qerr != nil {
@@ -1253,4 +1269,117 @@ func (s *Server) handleToggleChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = s.store.Noc.Exec(`UPDATE notification_channels SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?`, id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var ip, version string
+	var commEnc []byte
+	var port int
+	err = s.store.Noc.QueryRow(`
+		SELECT d.primary_ip, COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
+		FROM devices d
+		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
+		WHERE d.id = ?`, devID).Scan(&ip, &version, &commEnc, &port)
+	if err != nil || ip == "" {
+		writeErr(w, http.StatusNotFound, "dispositivo sem IP")
+		return
+	}
+	comm := "public"
+	if len(commEnc) > 0 {
+		if dec, derr := s.cipher.Decrypt(commEnc); derr == nil && len(dec) > 0 {
+			comm = string(dec)
+		}
+	}
+	ver := gosnmp.Version2c
+	if strings.EqualFold(version, "v1") {
+		ver = gosnmp.Version1
+	}
+	client := &gosnmp.GoSNMP{
+		Target:    ip,
+		Port:      uint16(port),
+		Community: comm,
+		Version:   ver,
+		Timeout:   2 * time.Second,
+		Retries:   1,
+	}
+	if err := client.Connect(); err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("erro SNMP connect: %v", err))
+		return
+	}
+	defer client.Conn.Close()
+
+	type ifInfo struct {
+		IfIndex   int    `json:"if_index"`
+		Name      string `json:"name"`
+		SpeedMbps int    `json:"speed_mbps"`
+		Status    string `json:"status"`
+	}
+	byIdx := make(map[int]*ifInfo)
+	getOrNew := func(idx int) *ifInfo {
+		if v, ok := byIdx[idx]; ok {
+			return v
+		}
+		v := &ifInfo{IfIndex: idx, SpeedMbps: 1000, Status: "unknown"}
+		byIdx[idx] = v
+		return v
+	}
+
+	// Walk ifName (.1.3.6.1.2.1.31.1.1.1.1), fallback ifDescr (.1.3.6.1.2.1.2.2.1.2)
+	_ = client.BulkWalk(".1.3.6.1.2.1.31.1.1.1.1", func(pdu gosnmp.SnmpPDU) error {
+		parts := strings.Split(pdu.Name, ".")
+		if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
+			if b, ok := pdu.Value.([]byte); ok {
+				getOrNew(idx).Name = strings.TrimSpace(string(b))
+			}
+		}
+		return nil
+	})
+	if len(byIdx) == 0 {
+		_ = client.BulkWalk(".1.3.6.1.2.1.2.2.1.2", func(pdu gosnmp.SnmpPDU) error {
+			parts := strings.Split(pdu.Name, ".")
+			if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
+				if b, ok := pdu.Value.([]byte); ok {
+					getOrNew(idx).Name = strings.TrimSpace(string(b))
+				}
+			}
+			return nil
+		})
+	}
+	_ = client.BulkWalk(".1.3.6.1.2.1.31.1.1.1.15", func(pdu gosnmp.SnmpPDU) error {
+		parts := strings.Split(pdu.Name, ".")
+		if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
+			if it, ok := byIdx[idx]; ok {
+				if spd := gosnmp.ToBigInt(pdu.Value).Int64(); spd > 0 {
+					it.SpeedMbps = int(spd)
+				}
+			}
+		}
+		return nil
+	})
+	_ = client.BulkWalk(".1.3.6.1.2.1.2.2.1.8", func(pdu gosnmp.SnmpPDU) error {
+		parts := strings.Split(pdu.Name, ".")
+		if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
+			if it, ok := byIdx[idx]; ok {
+				if gosnmp.ToBigInt(pdu.Value).Int64() == 1 {
+					it.Status = "up"
+				} else {
+					it.Status = "down"
+				}
+			}
+		}
+		return nil
+	})
+
+	out := make([]ifInfo, 0, len(byIdx))
+	for _, it := range byIdx {
+		if it.Name != "" {
+			out = append(out, *it)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
