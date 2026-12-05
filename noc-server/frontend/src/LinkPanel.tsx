@@ -4,6 +4,7 @@ import { NotesBox } from './NotesBox'
 
 interface LinkItem {
   id: number
+  cable_id?: number | null
   master_device_id?: number | null
   slave_device_id?: number | null
   src_if_index?: number
@@ -18,6 +19,22 @@ interface LinkItem {
   tx_bps: number
   lag_id?: number | null
   lag_name?: string
+}
+
+interface CableItem {
+  id: number
+  master_device_id?: number | null
+  slave_device_id?: number | null
+  master_name?: string
+  master_ip?: string
+  slave_name?: string
+  slave_ip?: string
+  src_if_index: number
+  src_if_name: string
+  dst_if_name: string
+  link_type: string
+  speed_mbps: number
+  oper_status: string
 }
 
 interface DeviceOpt {
@@ -35,6 +52,8 @@ interface DiscoveredIf {
 
 interface Props {
   link: LinkItem
+  srcDeviceId?: number | null
+  dstDeviceId?: number | null
   onClose: () => void
   onChanged: () => void
 }
@@ -50,7 +69,7 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
-export function LinkPanel({ link, onClose, onChanged }: Props) {
+export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }: Props) {
   const [ifName, setIfName] = useState(link.src_if_name)
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
   const [ifIndex, setIfIndex] = useState<number>(link.src_if_index || 0)
@@ -68,6 +87,9 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
   const [loadingIfs, setLoadingIfs] = useState(false)
   const [loadingSlaveIfs, setLoadingSlaveIfs] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
+  const [cables, setCables] = useState<CableItem[]>([])
+  const [pickedCableId, setPickedCableId] = useState<number>(link.cable_id || 0)
+  const [duplicateCable, setDuplicateCable] = useState<CableItem | null>(null)
 
   useEffect(() => {
     setIfName(link.src_if_name)
@@ -80,10 +102,12 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
     setLinkType(link.link_type || 'fiber')
     setDdmEnabled(Boolean(link.ddm_enabled))
     setDdmVendor(link.ddm_vendor || 'auto')
+    setPickedCableId(link.cable_id || 0)
+    setDuplicateCable(null)
     setInterfaces([])
     setSlaveInterfaces([])
     setErrMsg(null)
-  }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.slave_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor])
+  }, [link.id, link.cable_id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.slave_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor])
 
   useEffect(() => {
     fetch('/api/devices')
@@ -91,6 +115,18 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       .then((list: DeviceOpt[]) => setDevices(list || []))
       .catch(() => {})
   }, [])
+
+  useEffect(() => {
+    const params = new URLSearchParams()
+    const d1 = srcDeviceId || dstDeviceId || 0
+    const d2 = srcDeviceId && dstDeviceId ? dstDeviceId : 0
+    if (d1 > 0) params.set('dev1', String(d1))
+    if (d2 > 0) params.set('dev2', String(d2))
+    fetch(`/api/cables?${params.toString()}`)
+      .then((r) => r.json())
+      .then((list: CableItem[]) => setCables(Array.isArray(list) ? list : []))
+      .catch(() => {})
+  }, [link.id, srcDeviceId, dstDeviceId])
 
   const sortList = (list: DiscoveredIf[]) => {
     const copy = [...list]
@@ -124,7 +160,32 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       })
   }
 
+  const attachCable = (cableId: number) => {
+    if (!cableId) return
+    fetch(`/api/links/${link.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cable_id: cableId, curve_offset: curve })
+    }).then(() => {
+      setDuplicateCable(null)
+      onChanged()
+    })
+  }
+
   const save = () => {
+    // Contingência: bloqueia criação/edição duplicada se já existe outro cabo com mesmo Master + Interface
+    const dup = cables.find((c) => {
+      if (link.cable_id && c.id === link.cable_id) return false
+      if (!masterDevId || c.master_device_id !== masterDevId) return false
+      const sameIdx = ifIndex > 0 && c.src_if_index === ifIndex
+      const sameName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
+      return sameIdx || sameName
+    })
+    if (dup) {
+      setDuplicateCable(dup)
+      return
+    }
+    setDuplicateCable(null)
     fetch(`/api/links/${link.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -154,12 +215,74 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
   const sortedMaster = sortList(interfaces)
   const sortedSlave = sortList(slaveInterfaces)
 
+  // Sugestão inteligente de cabos existentes conforme os nós conectados
+  const suggestedCables = cables.filter((c) => {
+    if (!c.master_device_id && !c.src_if_name) return false
+    const m = c.master_device_id || 0
+    const s = c.slave_device_id || 0
+    if (srcDeviceId && dstDeviceId) {
+      return (m === srcDeviceId && s === dstDeviceId) || (m === dstDeviceId && s === srcDeviceId)
+    }
+    const single = srcDeviceId || dstDeviceId || 0
+    if (single > 0) {
+      return m === single || s === single
+    }
+    if (masterDevId > 0) {
+      return m === masterDevId || s === masterDevId
+    }
+    return false
+  })
+
+  const cableOptions = (suggestedCables.length > 0 ? suggestedCables : cables.filter((c) => c.master_device_id && c.src_if_name)).map((c) => ({
+    value: c.id,
+    label: `#${c.id} ${c.master_name || '?'} [${c.src_if_name || '-'}] → ${c.slave_name || '?'} [${c.dst_if_name || '-'}]`
+  }))
+
   return (
     <aside style={{ width: 340, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <strong style={{ fontSize: 14, color: '#38bdf8' }}>Propriedades do Link</strong>
         <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
       </div>
+
+      {cableOptions.length > 0 && (
+        <div style={{ marginBottom: 12, padding: 8, borderRadius: 6, background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: '#38bdf8', marginBottom: 4 }}>
+            🔗 Reaproveitar Cabo Existente {suggestedCables.length > 0 ? `(${suggestedCables.length} sugestão(ões))` : ''}
+          </div>
+          <SearchSelect
+            value={pickedCableId}
+            placeholder="Selecionar cabo já monitorado..."
+            options={cableOptions}
+            onChange={(val) => setPickedCableId(Number(val))}
+          />
+          {pickedCableId > 0 && pickedCableId !== (link.cable_id || 0) && (
+            <button
+              type="button"
+              onClick={() => attachCable(pickedCableId)}
+              style={{ marginTop: 6, width: '100%', padding: '5px 8px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            >
+              Vincular a este Cabo (#{pickedCableId})
+            </button>
+          )}
+        </div>
+      )}
+
+      {duplicateCable && (
+        <div style={{ marginBottom: 10, padding: 8, borderRadius: 6, background: 'rgba(234, 179, 8, 0.14)', border: '1px solid #eab308', fontSize: 11, color: '#fef08a' }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>⚠️ Cabo já cadastrado (#{duplicateCable.id})</div>
+          <div style={{ marginBottom: 6 }}>
+            Já existe um cabo monitorando <strong>{duplicateCable.master_name}</strong> ({duplicateCable.src_if_name}) → {duplicateCable.slave_name || '?'} ({duplicateCable.dst_if_name || '?'}). Não é permitido duplicar.
+          </div>
+          <button
+            type="button"
+            onClick={() => attachCable(duplicateCable.id)}
+            style={{ width: '100%', padding: '5px 8px', background: '#ca8a04', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+          >
+            Vincular ao Cabo Existente (#{duplicateCable.id})
+          </button>
+        </div>
+      )}
 
       {link.lag_id && (
         <div style={{ marginBottom: 10, padding: '6px 8px', borderRadius: 6, background: 'rgba(168, 85, 247, 0.14)', border: '1px solid #a855f7', fontSize: 11, color: '#e9d5ff' }}>

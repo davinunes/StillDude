@@ -88,10 +88,34 @@ type MapNode struct {
 	Device        *Device `json:"device,omitempty"`
 }
 
+// Cable representa o cabo físico/lógico global (SNMP/DDM/métricas) reutilizável entre múltiplos mapas.
+type Cable struct {
+	ID             int64    `json:"id"`
+	MasterDeviceID *int64   `json:"master_device_id"`
+	SlaveDeviceID  *int64   `json:"slave_device_id"`
+	MasterName     string   `json:"master_name,omitempty"`
+	MasterIP       string   `json:"master_ip,omitempty"`
+	SlaveName      string   `json:"slave_name,omitempty"`
+	SlaveIP        string   `json:"slave_ip,omitempty"`
+	SrcIfIndex     int      `json:"src_if_index"`
+	SrcIfName      string   `json:"src_if_name"`
+	DstIfName      string   `json:"dst_if_name"`
+	LinkType       string   `json:"link_type"`
+	SpeedMbps      int      `json:"speed_mbps"`
+	DDMEnabled     bool     `json:"ddm_enabled"`
+	DDMVendor      string   `json:"ddm_vendor"`
+	RxBps          float64  `json:"rx_bps"`
+	TxBps          float64  `json:"tx_bps"`
+	RxDbm          *float64 `json:"rx_dbm"`
+	TxDbm          *float64 `json:"tx_dbm"`
+	OperStatus     string   `json:"oper_status"`
+}
+
 // Link conecta dois MapNodes com suporte a múltiplos cabos paralelos e curvas Bezier.
 type Link struct {
 	ID             int64    `json:"id"`
 	MapID          int64    `json:"map_id"`
+	CableID        *int64   `json:"cable_id,omitempty"`
 	SrcNodeID      int64    `json:"src_node_id"`
 	DstNodeID      int64    `json:"dst_node_id"`
 	MasterDeviceID *int64   `json:"master_device_id"`

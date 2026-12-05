@@ -150,9 +150,32 @@ CREATE TABLE IF NOT EXISTS lags (
     created_at       INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cables (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    master_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+    slave_device_id  INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+    src_if_index     INTEGER DEFAULT 0,
+    src_if_name      TEXT DEFAULT '',
+    dst_if_name      TEXT DEFAULT '',
+    link_type        TEXT NOT NULL DEFAULT 'fiber',
+    speed_mbps       INTEGER NOT NULL DEFAULT 1000,
+    ddm_enabled      INTEGER NOT NULL DEFAULT 0,
+    ddm_vendor       TEXT DEFAULT 'auto',
+    rx_bps           REAL NOT NULL DEFAULT 0,
+    tx_bps           REAL NOT NULL DEFAULT 0,
+    rx_dbm           REAL,
+    tx_dbm           REAL,
+    oper_status      TEXT NOT NULL DEFAULT 'unknown',
+    created_at       INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cables_master ON cables(master_device_id);
+CREATE INDEX IF NOT EXISTS idx_cables_slave ON cables(slave_device_id);
+
 CREATE TABLE IF NOT EXISTS links (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     map_id          INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+    cable_id        INTEGER REFERENCES cables(id) ON DELETE SET NULL,
     lag_id          INTEGER REFERENCES lags(id) ON DELETE SET NULL,
     src_node_id     INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
     dst_node_id     INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,

@@ -12,6 +12,7 @@ import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
+import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
 import { SearchSelect } from './SearchSelect'
 import { StillDudeLogo } from './StillDudeLogo'
 import { THEMES, ThemeMode } from './theme'
@@ -177,6 +178,7 @@ export default function App() {
   const [showDeviceTypes, setShowDeviceTypes] = useState(false)
   const [showTenants, setShowTenants] = useState(false)
   const [showTools, setShowTools] = useState(false)
+  const [mergeDeviceTarget, setMergeDeviceTarget] = useState<MergeDeviceItem | null>(null)
   const [addErr, setAddErr] = useState<string | null>(null)
   const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
   const [tenants, setTenants] = useState<TenantItem[]>([])
@@ -188,7 +190,8 @@ export default function App() {
     lag_display_mode: 'individual',
     link_appearance: 'standard',
     map_refresh_sec: '5',
-    probe_fail_threshold: '3'
+    probe_fail_threshold: '3',
+    show_badges: 'false'
   })
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
@@ -1680,6 +1683,14 @@ export default function App() {
                   {n.device?.status === 'up' && (
                     <circle cx={14} cy={-14} r={4} fill="#22c55e" stroke={t.nodeFill} strokeWidth={1.2} />
                   )}
+                  {settings.show_badges === 'true' && n.badge && (
+                    <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>
+                      <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                      <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                        {n.badge}
+                      </text>
+                    </g>
+                  )}
                   <text y={33} textAnchor="middle" fill={t.text} fontSize={11} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
@@ -1762,6 +1773,20 @@ export default function App() {
                   }}
                 >
                   Propriedades & Cofre
+                </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
+                  onClick={() => {
+                    const d = ctxMenu.node.device!
+                    setCtxMenu(null)
+                    fetch('/api/devices')
+                      .then((r) => r.json())
+                      .then((list: Device[]) => setAllDevices(list))
+                      .catch(() => {})
+                    setMergeDeviceTarget({ id: d.id, name: d.name, primary_ip: d.primary_ip })
+                  }}
+                >
+                  🔀 Mesclar Duplicados (Merge)...
                 </div>
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
@@ -2000,7 +2025,13 @@ export default function App() {
         />
       )}
       {selectedLink != null && (
-        <LinkPanel link={selectedLink} onClose={() => setSelectedLinkId(null)} onChanged={reloadCurrentTopo} />
+        <LinkPanel
+          link={selectedLink}
+          srcDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.src_node_id)?.device_id ?? null}
+          dstDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.dst_node_id)?.device_id ?? null}
+          onClose={() => setSelectedLinkId(null)}
+          onChanged={reloadCurrentTopo}
+        />
       )}
       {selectedLag != null && (
         <LagPanel
@@ -2207,6 +2238,20 @@ export default function App() {
         />
       )}
       {showSettings && <SettingsModal settings={settings} onSaved={(next) => setSettings(next)} onClose={() => setShowSettings(false)} />}
+      {mergeDeviceTarget && (
+        <MergeDevicesModal
+          primaryDevice={mergeDeviceTarget}
+          allDevices={allDevices.map((d) => ({ id: d.id, name: d.name, primary_ip: d.primary_ip }))}
+          onMerged={() => {
+            reloadCurrentTopo()
+            fetch('/api/devices')
+              .then((r) => r.json())
+              .then((list: Device[]) => setAllDevices(list))
+              .catch(() => {})
+          }}
+          onClose={() => setMergeDeviceTarget(null)}
+        />
+      )}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}
     </div>

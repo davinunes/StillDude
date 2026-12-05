@@ -5,6 +5,7 @@ export interface GlobalSettings {
   link_appearance: 'standard' | 'animated_heat'
   map_refresh_sec: string
   probe_fail_threshold: string
+  show_badges?: string
 }
 
 interface Props {
@@ -27,6 +28,7 @@ const cardOptStyle = (active: boolean): React.CSSProperties => ({
 export function SettingsModal({ settings, onSaved, onClose }: Props) {
   const [form, setForm] = useState<GlobalSettings>(settings)
   const [saving, setSaving] = useState(false)
+  const [includeIcons, setIncludeIcons] = useState(true)
 
   const save = () => {
     setSaving(true)
@@ -162,6 +164,42 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
                 boxSizing: 'border-box'
               }}
             />
+          </div>
+        </div>
+
+        <div style={{ marginBottom: 14, padding: '8px 10px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={form.show_badges === 'true'}
+              onChange={(e) => setForm({ ...form, show_badges: e.target.checked ? 'true' : 'false' })}
+            />
+            Exibir pílulas de Badge nos nós do mapa (ex: CORE, VIP, BORDA)
+          </label>
+        </div>
+
+        <div style={{ marginBottom: 16, padding: '10px 12px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8 }}>
+          <div style={{ fontWeight: 600, color: '#38bdf8', marginBottom: 6 }}>Backup do Sistema</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
+              <input type="checkbox" checked={includeIcons} onChange={(e) => setIncludeIcons(e.target.checked)} />
+              Incluir galeria de ícones no arquivo
+            </label>
+            <a
+              href={`/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}`}
+              download
+              style={{
+                background: '#0f766e',
+                color: '#fff',
+                borderRadius: 6,
+                padding: '6px 12px',
+                fontSize: 11.5,
+                fontWeight: 600,
+                textDecoration: 'none'
+              }}
+            >
+              📦 Exportar Backup (.tar.gz)
+            </a>
           </div>
         </div>
 

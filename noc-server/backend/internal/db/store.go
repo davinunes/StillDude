@@ -60,6 +60,12 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN layer_id INTEGER REFERENCES map_layers(id) ON DELETE SET NULL`)
 	_, _ = nocDB.Exec(`ALTER TABLE links ADD COLUMN layer_id INTEGER REFERENCES map_layers(id) ON DELETE SET NULL`)
 	_, _ = nocDB.Exec(`ALTER TABLE links ADD COLUMN slave_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL`)
+	_, _ = nocDB.Exec(`ALTER TABLE links ADD COLUMN cable_id INTEGER REFERENCES cables(id) ON DELETE SET NULL`)
+	// Migração automática e idempotente: promove links legados para cabos globais mantendo os mesmos IDs (preserva metrics.db)
+	_, _ = nocDB.Exec(`INSERT OR IGNORE INTO cables (id, master_device_id, slave_device_id, src_if_index, src_if_name, dst_if_name, link_type, speed_mbps, ddm_enabled, ddm_vendor, rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at)
+		SELECT id, master_device_id, slave_device_id, src_if_index, COALESCE(src_if_name, ''), COALESCE(dst_if_name, ''), link_type, speed_mbps, ddm_enabled, COALESCE(ddm_vendor, 'auto'), rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at
+		FROM links WHERE cable_id IS NULL`)
+	_, _ = nocDB.Exec(`UPDATE links SET cable_id = id WHERE cable_id IS NULL`)
 	_, _ = nocDB.Exec(`DROP INDEX IF EXISTS idx_map_nodes_unique_dev`)
 	_, _ = nocDB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_map_nodes_unique_dev_layer ON map_nodes(map_id, device_id, COALESCE(layer_id, 0)) WHERE device_id IS NOT NULL`)
 

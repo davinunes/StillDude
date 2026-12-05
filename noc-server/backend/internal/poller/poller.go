@@ -295,13 +295,13 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 
 func (m *Manager) pollLinks(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT l.id, l.master_device_id, l.src_if_index, COALESCE(l.src_if_name, ''), l.ddm_enabled, COALESCE(l.ddm_vendor, 'auto'),
+		SELECT c.id, c.master_device_id, c.src_if_index, COALESCE(c.src_if_name, ''), c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'),
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
-		FROM links l
-		JOIN devices d ON d.id = l.master_device_id
+		FROM cables c
+		JOIN devices d ON d.id = c.master_device_id
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
-		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
+		WHERE c.master_device_id IS NOT NULL AND c.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
 		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 0, 'auto',
 		       d.primary_ip, d.status,
@@ -453,7 +453,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 		if !hasPrev {
 			if lt.linkID > 0 {
-				_, _ = m.store.Noc.Exec(`UPDATE links SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
+				_, _ = m.store.Noc.Exec(`UPDATE cables SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
 			}
 			continue
 		}
@@ -468,7 +468,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 		if lt.linkID > 0 {
 			_, _ = m.store.Noc.Exec(
-				`UPDATE links SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`,
+				`UPDATE cables SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`,
 				rxBps, txBps, operStatus, lt.linkID,
 			)
 			_, _ = m.store.Metrics.Exec(
@@ -481,7 +481,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 					entMap = walkEntityPhysicalNames(client)
 				}
 				if rxDbm, txDbm, ok := pollLinkDDM(client, lt, entMap); ok {
-					_, _ = m.store.Noc.Exec(`UPDATE links SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
+					_, _ = m.store.Noc.Exec(`UPDATE cables SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
 				}
 			}
 		} else {

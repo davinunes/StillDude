@@ -1,14 +1,18 @@
 package api
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +62,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		// Dispositivos globais (reutilizáveis entre mapas)
 		r.Get("/devices", s.handleListDevices)
 		r.Post("/devices", s.handleCreateDevice)
+		r.Post("/devices/merge", s.handleMergeDevices)
 		r.Get("/devices/{deviceID}", s.handleGetDevice)
 		r.Put("/devices/{deviceID}", s.handleUpdateDevice)
 		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
@@ -75,6 +80,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
 		r.Patch("/groups/{groupID}", s.handleUpdateGroup)
 		r.Delete("/groups/{groupID}", s.handleDeleteGroup)
+		r.Get("/cables", s.handleListCables)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
 		r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
@@ -126,6 +132,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
 		r.Post("/admin/reset-db", s.handleResetDB)
+		r.Get("/admin/export-backup", s.handleExportBackup)
 	})
 
 	// Frontend embutido (SPA fallback)
@@ -308,12 +315,28 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Links (com suporte a LAGs)
+	// Links (com suporte a cabos globais reutilizáveis e LAGs)
 	lRows, err := s.store.Noc.Query(`
-		SELECT l.id, l.map_id, l.src_node_id, l.dst_node_id, l.master_device_id, l.slave_device_id, l.src_if_index, l.src_if_name, l.dst_if_index, l.dst_if_name,
-		       l.curve_offset, l.link_type, l.speed_mbps, l.ddm_enabled, l.ddm_vendor, l.rx_bps, l.tx_bps, l.rx_dbm, l.tx_dbm, l.oper_status,
+		SELECT l.id, l.map_id, l.cable_id, l.src_node_id, l.dst_node_id,
+		       COALESCE(c.master_device_id, l.master_device_id),
+		       COALESCE(c.slave_device_id, l.slave_device_id),
+		       COALESCE(c.src_if_index, l.src_if_index),
+		       COALESCE(c.src_if_name, l.src_if_name),
+		       l.dst_if_index,
+		       COALESCE(c.dst_if_name, l.dst_if_name),
+		       l.curve_offset,
+		       COALESCE(c.link_type, l.link_type),
+		       COALESCE(c.speed_mbps, l.speed_mbps),
+		       COALESCE(c.ddm_enabled, l.ddm_enabled),
+		       COALESCE(c.ddm_vendor, l.ddm_vendor),
+		       COALESCE(c.rx_bps, l.rx_bps),
+		       COALESCE(c.tx_bps, l.tx_bps),
+		       COALESCE(c.rx_dbm, l.rx_dbm),
+		       COALESCE(c.tx_dbm, l.tx_dbm),
+		       COALESCE(c.oper_status, l.oper_status),
 		       l.lag_id, COALESCE(lg.name, ''), COALESCE(lg.color, ''), l.layer_id
 		FROM links l
+		LEFT JOIN cables c ON c.id = l.cable_id
 		LEFT JOIN lags lg ON lg.id = l.lag_id
 		WHERE l.map_id = ?`, mapID)
 	if err == nil {
@@ -323,7 +346,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var l models.Link
 			var ddmInt int
 			var lagID sql.NullInt64
-			if err := lRows.Scan(&l.ID, &l.MapID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SlaveDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
+			if err := lRows.Scan(&l.ID, &l.MapID, &l.CableID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SlaveDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
 				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.OperStatus,
 				&lagID, &l.LagName, &l.LagColor, &l.LayerID); err == nil {
 				l.DDMEnabled = ddmInt == 1
@@ -538,6 +561,7 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SrcNodeID   int64   `json:"src_node_id"`
 		DstNodeID   int64   `json:"dst_node_id"`
+		CableID     *int64  `json:"cable_id"`
 		LayerID     *int64  `json:"layer_id"`
 		SrcIfName   string  `json:"src_if_name"`
 		DstIfName   string  `json:"dst_if_name"`
@@ -557,17 +581,33 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().Unix()
+	var cableID int64
+	if req.CableID != nil && *req.CableID > 0 {
+		cableID = *req.CableID
+	} else {
+		cRes, cerr := s.store.Noc.Exec(`
+			INSERT INTO cables (src_if_name, dst_if_name, link_type, speed_mbps, created_at)
+			VALUES (?, ?, ?, ?, ?)`,
+			req.SrcIfName, req.DstIfName, req.LinkType, req.SpeedMbps, now,
+		)
+		if cerr != nil {
+			writeErr(w, http.StatusInternalServerError, cerr.Error())
+			return
+		}
+		cableID, _ = cRes.LastInsertId()
+	}
+
 	res, err := s.store.Noc.Exec(`
-		INSERT INTO links (map_id, layer_id, src_node_id, dst_node_id, src_if_name, dst_if_name, curve_offset, link_type, speed_mbps, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		mapID, req.LayerID, req.SrcNodeID, req.DstNodeID, req.SrcIfName, req.DstIfName, req.CurveOffset, req.LinkType, req.SpeedMbps, now,
+		INSERT INTO links (map_id, cable_id, layer_id, src_node_id, dst_node_id, src_if_name, dst_if_name, curve_offset, link_type, speed_mbps, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		mapID, cableID, req.LayerID, req.SrcNodeID, req.DstNodeID, req.SrcIfName, req.DstIfName, req.CurveOffset, req.LinkType, req.SpeedMbps, now,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	id, _ := res.LastInsertId()
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "cable_id": cableID})
 }
 
 func (s *Server) handleImportDude(w http.ResponseWriter, r *http.Request) {
@@ -669,6 +709,168 @@ func (s *Server) handleResetDB(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.Metrics.Exec("DELETE FROM " + t)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
+	includeIcons := r.URL.Query().Get("include_icons") == "1" || r.URL.Query().Get("include_icons") == "true"
+	tmpDir, err := os.MkdirTemp("", "stilldude-bkp-*")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+
+	nocSnap := filepath.Join(tmpDir, "noc.db")
+	metSnap := filepath.Join(tmpDir, "metrics.db")
+	if _, err := s.store.Noc.Exec(`VACUUM INTO ?`, nocSnap); err != nil {
+		writeErr(w, http.StatusInternalServerError, "erro ao exportar noc.db: "+err.Error())
+		return
+	}
+	if _, err := s.store.Metrics.Exec(`VACUUM INTO ?`, metSnap); err != nil {
+		writeErr(w, http.StatusInternalServerError, "erro ao exportar metrics.db: "+err.Error())
+		return
+	}
+
+	tsName := time.Now().Format("20060102-150405")
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="stilldude-backup-%s.tar.gz"`, tsName))
+
+	gz := gzip.NewWriter(w)
+	defer gz.Close()
+	tw := tar.NewWriter(gz)
+	defer tw.Close()
+
+	addFileToTar := func(srcPath, tarName string) error {
+		st, err := os.Stat(srcPath)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(srcPath)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		hdr := &tar.Header{
+			Name:    tarName,
+			Size:    st.Size(),
+			Mode:    0644,
+			ModTime: st.ModTime(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		_, err = io.Copy(tw, f)
+		return err
+	}
+
+	_ = addFileToTar(nocSnap, "noc.db")
+	_ = addFileToTar(metSnap, "metrics.db")
+
+	if includeIcons {
+		if rows, err := s.store.Noc.Query(`SELECT slug, label, shape, color, icon_image FROM device_types`); err == nil {
+			defer rows.Close()
+			var list []deviceTypeRow
+			for rows.Next() {
+				var dt deviceTypeRow
+				if rows.Scan(&dt.Slug, &dt.Label, &dt.Shape, &dt.Color, &dt.IconImage) == nil {
+					list = append(list, dt)
+					if strings.HasPrefix(dt.IconImage, "data:") {
+						if comma := strings.IndexByte(dt.IconImage, ','); comma > 0 {
+							meta := dt.IconImage[:comma]
+							rawB64 := dt.IconImage[comma+1:]
+							if data, derr := base64.StdEncoding.DecodeString(rawB64); derr == nil {
+								ext := ".png"
+								if strings.Contains(meta, "svg") {
+									ext = ".svg"
+								} else if strings.Contains(meta, "jpeg") || strings.Contains(meta, "jpg") {
+									ext = ".jpg"
+								}
+								hdr := &tar.Header{
+									Name:    "icons/" + dt.Slug + ext,
+									Size:    int64(len(data)),
+									Mode:    0644,
+									ModTime: time.Now(),
+								}
+								if tw.WriteHeader(hdr) == nil {
+									_, _ = tw.Write(data)
+								}
+							}
+						}
+					}
+				}
+			}
+			if rawJSON, jerr := json.MarshalIndent(list, "", "  "); jerr == nil {
+				hdr := &tar.Header{
+					Name:    "icons/device_types.json",
+					Size:    int64(len(rawJSON)),
+					Mode:    0644,
+					ModTime: time.Now(),
+				}
+				if tw.WriteHeader(hdr) == nil {
+					_, _ = tw.Write(rawJSON)
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) handleMergeDevices(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		TargetID  int64   `json:"target_id"`
+		SourceIDs []int64 `json:"source_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TargetID <= 0 || len(req.SourceIDs) == 0 {
+		writeErr(w, http.StatusBadRequest, "target_id e source_ids são obrigatórios")
+		return
+	}
+	tx, err := s.store.Noc.Begin()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var targetNotes string
+	_ = tx.QueryRow(`SELECT COALESCE(notes, '') FROM devices WHERE id = ?`, req.TargetID).Scan(&targetNotes)
+
+	merged := 0
+	for _, srcID := range req.SourceIDs {
+		if srcID <= 0 || srcID == req.TargetID {
+			continue
+		}
+		var srcNotes string
+		_ = tx.QueryRow(`SELECT COALESCE(notes, '') FROM devices WHERE id = ?`, srcID).Scan(&srcNotes)
+		if strings.TrimSpace(srcNotes) != "" && !strings.Contains(targetNotes, strings.TrimSpace(srcNotes)) {
+			if strings.TrimSpace(targetNotes) != "" {
+				targetNotes = strings.TrimSpace(targetNotes) + "\n" + strings.TrimSpace(srcNotes)
+			} else {
+				targetNotes = strings.TrimSpace(srcNotes)
+			}
+		}
+
+		_, _ = tx.Exec(`UPDATE OR IGNORE map_nodes SET device_id = ? WHERE device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`DELETE FROM map_nodes WHERE device_id = ?`, srcID)
+		_, _ = tx.Exec(`UPDATE links SET master_device_id = ? WHERE master_device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`UPDATE links SET slave_device_id = ? WHERE slave_device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`UPDATE cables SET master_device_id = ? WHERE master_device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`UPDATE cables SET slave_device_id = ? WHERE slave_device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`UPDATE lags SET master_device_id = ? WHERE master_device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`UPDATE OR IGNORE device_probes SET device_id = ? WHERE device_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`DELETE FROM device_probes WHERE device_id = ?`, srcID)
+		_, _ = tx.Exec(`UPDATE notes SET entity_id = ? WHERE entity_type = 'device' AND entity_id = ?`, req.TargetID, srcID)
+		_, _ = tx.Exec(`DELETE FROM device_credentials WHERE device_id = ?`, srcID)
+		if res, derr := tx.Exec(`DELETE FROM devices WHERE id = ?`, srcID); derr == nil {
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				merged++
+			}
+		}
+	}
+	_, _ = tx.Exec(`UPDATE devices SET notes = ?, updated_at = ? WHERE id = ?`, targetNotes, time.Now().Unix(), req.TargetID)
+	if err := tx.Commit(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "merged": merged})
 }
 
 func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
@@ -884,6 +1086,67 @@ func (s *Server) handleDeleteMapNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
+	dev1, _ := strconv.ParseInt(r.URL.Query().Get("dev1"), 10, 64)
+	dev2, _ := strconv.ParseInt(r.URL.Query().Get("dev2"), 10, 64)
+
+	rows, err := s.store.Noc.Query(`
+		SELECT c.id, c.master_device_id, c.slave_device_id,
+		       COALESCE(md.name, ''), COALESCE(md.primary_ip, ''),
+		       COALESCE(sd.name, ''), COALESCE(sd.primary_ip, ''),
+		       c.src_if_index, COALESCE(c.src_if_name, ''), COALESCE(c.dst_if_name, ''),
+		       c.link_type, c.speed_mbps, c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'),
+		       c.rx_bps, c.tx_bps, c.rx_dbm, c.tx_dbm, c.oper_status
+		FROM cables c
+		LEFT JOIN devices md ON md.id = c.master_device_id
+		LEFT JOIN devices sd ON sd.id = c.slave_device_id
+		ORDER BY c.id DESC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+
+	matched := make([]models.Cable, 0)
+	others := make([]models.Cable, 0)
+	for rows.Next() {
+		var c models.Cable
+		var ddmInt int
+		if err := rows.Scan(
+			&c.ID, &c.MasterDeviceID, &c.SlaveDeviceID,
+			&c.MasterName, &c.MasterIP, &c.SlaveName, &c.SlaveIP,
+			&c.SrcIfIndex, &c.SrcIfName, &c.DstIfName,
+			&c.LinkType, &c.SpeedMbps, &ddmInt, &c.DDMVendor,
+			&c.RxBps, &c.TxBps, &c.RxDbm, &c.TxDbm, &c.OperStatus,
+		); err != nil {
+			continue
+		}
+		c.DDMEnabled = ddmInt == 1
+		mID := int64(0)
+		sID := int64(0)
+		if c.MasterDeviceID != nil {
+			mID = *c.MasterDeviceID
+		}
+		if c.SlaveDeviceID != nil {
+			sID = *c.SlaveDeviceID
+		}
+		isMatch := false
+		if dev1 > 0 && dev2 > 0 {
+			isMatch = (mID == dev1 && sID == dev2) || (mID == dev2 && sID == dev1)
+		} else if dev1 > 0 {
+			isMatch = mID == dev1 || sID == dev1
+		}
+		if isMatch {
+			matched = append(matched, c)
+		} else {
+			others = append(others, c)
+		}
+	}
+	// Se filtrou por dev1/dev2, retorna primeiro os que batem e depois os demais
+	out := append(matched, others...)
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	linkID, err := strconv.ParseInt(chi.URLParam(r, "linkID"), 10, 64)
 	if err != nil {
@@ -891,6 +1154,7 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		CableID        *int64  `json:"cable_id"`
 		SrcIfName      string  `json:"src_if_name"`
 		DstIfName      string  `json:"dst_if_name"`
 		SrcIfIndex     *int    `json:"src_if_index"`
@@ -906,22 +1170,52 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
-	if req.LinkType == "" {
-		req.LinkType = "fiber"
-	}
-	if req.DDMVendor == "" {
-		req.DDMVendor = "auto"
-	}
-	ddmInt := 0
-	if req.DDMEnabled {
-		ddmInt = 1
-	}
-	if _, err := s.store.Noc.Exec(
-		`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
-		req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
-	); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+
+	// Modo 1: Vincular este link visual do mapa a um cabo global já existente
+	if req.CableID != nil && *req.CableID > 0 {
+		var masterID sql.NullInt64
+		if err := s.store.Noc.QueryRow(`SELECT master_device_id FROM cables WHERE id = ?`, *req.CableID).Scan(&masterID); err != nil {
+			writeErr(w, http.StatusNotFound, "Cabo global não encontrado")
+			return
+		}
+		if _, err := s.store.Noc.Exec(`UPDATE links SET cable_id = ?, curve_offset = ? WHERE id = ?`, *req.CableID, req.CurveOffset, linkID); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if masterID.Valid && masterID.Int64 > 0 {
+			mVal := masterID.Int64
+			req.MasterDeviceID = &mVal
+		}
+	} else {
+		if req.LinkType == "" {
+			req.LinkType = "fiber"
+		}
+		if req.DDMVendor == "" {
+			req.DDMVendor = "auto"
+		}
+		ddmInt := 0
+		if req.DDMEnabled {
+			ddmInt = 1
+		}
+		var curCableID sql.NullInt64
+		_ = s.store.Noc.QueryRow(`SELECT cable_id FROM links WHERE id = ?`, linkID).Scan(&curCableID)
+
+		if curCableID.Valid && curCableID.Int64 > 0 {
+			if _, err := s.store.Noc.Exec(
+				`UPDATE cables SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+				req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, ddmInt, req.DDMVendor, curCableID.Int64,
+			); err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		if _, err := s.store.Noc.Exec(
+			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
+		); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	// Se o link conecta dois dispositivos diretos e o Master escolhido for o nó destino, alinha src_node_id -> Master
 	if req.MasterDeviceID != nil && *req.MasterDeviceID > 0 {
@@ -1089,6 +1383,10 @@ func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if kind == "link" {
+		var cid sql.NullInt64
+		if err := s.store.Noc.QueryRow(`SELECT cable_id FROM links WHERE id = ?`, id).Scan(&cid); err == nil && cid.Valid && cid.Int64 > 0 {
+			id = cid.Int64
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"rx": querySeries("link_rx"),
 			"tx": querySeries("link_tx"),
@@ -1120,6 +1418,13 @@ func (s *Server) handleMetricSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	if hours > 720 {
 		hours = 720
+	}
+
+	if kind == "link" {
+		var cid sql.NullInt64
+		if err := s.store.Noc.QueryRow(`SELECT cable_id FROM links WHERE id = ?`, id).Scan(&cid); err == nil && cid.Valid && cid.Int64 > 0 {
+			id = cid.Int64
+		}
 	}
 
 	cutoff := time.Now().Unix() - int64(hours)*3600
@@ -1953,6 +2258,7 @@ func defaultGlobalSettings() map[string]string {
 		"link_appearance":      "standard",
 		"map_refresh_sec":      "5",
 		"probe_fail_threshold": "3",
+		"show_badges":          "false",
 	}
 }
 
