@@ -56,6 +56,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
 		r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
 		r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
+		r.Patch("/groups/{groupID}", s.handleUpdateGroup)
 		r.Delete("/groups/{groupID}", s.handleDeleteGroup)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
@@ -773,6 +774,43 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
+	groupID, err := strconv.ParseInt(chi.URLParam(r, "groupID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "groupID inválido")
+		return
+	}
+	var req struct {
+		Title  string  `json:"title"`
+		X      float64 `json:"x"`
+		Y      float64 `json:"y"`
+		Width  float64 `json:"width"`
+		Height float64 `json:"height"`
+		Color  string  `json:"color"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.Width < 100 {
+		req.Width = 100
+	}
+	if req.Height < 80 {
+		req.Height = 80
+	}
+	if req.Color == "" {
+		req.Color = "#3b82f6"
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE map_groups SET title = ?, x = ?, y = ?, width = ?, height = ?, color = ? WHERE id = ?`,
+		req.Title, req.X, req.Y, req.Width, req.Height, req.Color, groupID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {

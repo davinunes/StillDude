@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -63,19 +64,36 @@ func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
 
 	var authMethods []ssh.AuthMethod
 	if sshKey != "" {
-		if signer, serr := ssh.ParsePrivateKey([]byte(sshKey)); serr == nil {
+		normKey := strings.TrimSpace(strings.ReplaceAll(sshKey, "\r\n", "\n")) + "\n"
+		if signer, serr := ssh.ParsePrivateKey([]byte(normKey)); serr == nil {
 			authMethods = append(authMethods, ssh.PublicKeys(signer))
+		} else {
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("[AVISO] Chave SSH inválida ou com passphrase: %v\r\n", serr)))
 		}
 	}
 	if password != "" {
 		authMethods = append(authMethods, ssh.Password(password))
+		authMethods = append(authMethods, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
+			ans := make([]string, len(questions))
+			for i := range questions {
+				ans[i] = password
+			}
+			return ans, nil
+		}))
 	}
 
 	cfg := &ssh.ClientConfig{
 		User:            username,
 		Auth:            authMethods,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         6 * time.Second,
+		HostKeyAlgorithms: []string{
+			ssh.KeyAlgoED25519,
+			ssh.KeyAlgoRSASHA512,
+			ssh.KeyAlgoRSASHA256,
+			ssh.KeyAlgoRSA,
+			ssh.KeyAlgoECDSA256,
+		},
+		Timeout: 6 * time.Second,
 	}
 
 	addr := fmt.Sprintf("%s:%d", ip, sshPort)

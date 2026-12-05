@@ -131,6 +131,7 @@ export default function App() {
   const [reuseDevId, setReuseDevId] = useState<number | ''>('')
   const draggingCanvas = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
   const draggingNode = useRef<{ nodeId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const draggingGroup = useRef<{ groupId: number; mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const loadMaps = (selectLast = false) => {
@@ -156,7 +157,7 @@ export default function App() {
       fetch(`/api/maps/${activeMapId}/topology`)
         .then((r) => r.json())
         .then((data: Topology) => {
-          if (cancelled || draggingNode.current) return
+          if (cancelled || draggingNode.current || draggingGroup.current) return
           setTopo(data)
           if (centerView && data.nodes && data.nodes.length > 0) {
             const xs = data.nodes.map((n) => n.x)
@@ -415,6 +416,23 @@ export default function App() {
             setCanvasCtx({ screenX: e.clientX, screenY: e.clientY, mapX, mapY })
           }}
         onMouseMove={(e) => {
+          if (draggingGroup.current && topo) {
+            const dx = (e.clientX - draggingGroup.current.startX) / zoom
+            const dy = (e.clientY - draggingGroup.current.startY) / zoom
+            const gid = draggingGroup.current.groupId
+            const mode = draggingGroup.current.mode
+            setTopo({
+              ...topo,
+              groups: topo.groups.map((g) => {
+                if (g.id !== gid) return g
+                if (mode === 'move') {
+                  return { ...g, x: Math.round(draggingGroup.current!.origX + dx), y: Math.round(draggingGroup.current!.origY + dy) }
+                }
+                return { ...g, width: Math.max(120, Math.round(draggingGroup.current!.origW + dx)), height: Math.max(80, Math.round(draggingGroup.current!.origH + dy)) }
+              })
+            })
+            return
+          }
           if (draggingNode.current && topo) {
             const dx = (e.clientX - draggingNode.current.startX) / (zoom * SPREAD)
             const dy = (e.clientY - draggingNode.current.startY) / (zoom * SPREAD)
@@ -435,6 +453,16 @@ export default function App() {
           }
         }}
         onMouseUp={() => {
+          if (draggingGroup.current && topo) {
+            const movedG = topo.groups.find((g) => g.id === draggingGroup.current?.groupId)
+            if (movedG) {
+              fetch(`/api/groups/${movedG.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(movedG)
+              }).catch(() => {})
+            }
+          }
           if (draggingNode.current && topo) {
             const moved = topo.nodes.find((n) => n.id === draggingNode.current?.nodeId)
             if (moved) {
@@ -445,6 +473,7 @@ export default function App() {
               }).catch(() => {})
             }
           }
+          draggingGroup.current = null
           draggingNode.current = null
           draggingCanvas.current = null
         }}
@@ -462,11 +491,83 @@ export default function App() {
                   fill="rgba(15, 23, 42, 0.35)"
                   stroke={g.color}
                   strokeDasharray="6 4"
-                  strokeWidth={1.2}
+                  strokeWidth={1.4}
                 />
-                <text x={g.x + 12} y={g.y - 8} fill="#93c5fd" fontSize={12} fontWeight={600}>
+                <rect
+                  x={g.x + 8}
+                  y={g.y - 22}
+                  width={Math.max(120, g.title.length * 7.5 + 54)}
+                  height={22}
+                  rx={6}
+                  fill="#091122"
+                  stroke={g.color}
+                  strokeWidth={1}
+                  style={{ cursor: 'move' }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return
+                    e.stopPropagation()
+                    draggingGroup.current = { groupId: g.id, mode: 'move', startX: e.clientX, startY: e.clientY, origX: g.x, origY: g.y, origW: g.width, origH: g.height }
+                  }}
+                />
+                <text
+                  x={g.x + 18}
+                  y={g.y - 7}
+                  fill="#93c5fd"
+                  fontSize={11.5}
+                  fontWeight={600}
+                  style={{ cursor: 'move', pointerEvents: 'none' }}
+                >
                   {g.title}
                 </text>
+                <text
+                  x={g.x + Math.max(120, g.title.length * 7.5 + 54) - 24}
+                  y={g.y - 7}
+                  fill="#cbd5e1"
+                  fontSize={11}
+                  style={{ cursor: 'pointer' }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const newTitle = window.prompt('Novo título da Zona:', g.title)
+                    if (!newTitle || !newTitle.trim()) return
+                    fetch(`/api/groups/${g.id}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ ...g, title: newTitle.trim() })
+                    }).then(() => reloadCurrentTopo())
+                  }}
+                >
+                  ✎
+                </text>
+                <text
+                  x={g.x + Math.max(120, g.title.length * 7.5 + 54) - 8}
+                  y={g.y - 7}
+                  fill="#fca5a5"
+                  fontSize={11}
+                  style={{ cursor: 'pointer' }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (!window.confirm(`Excluir zona "${g.title}"?`)) return
+                    fetch(`/api/groups/${g.id}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+                  }}
+                >
+                  ✕
+                </text>
+                <rect
+                  x={g.x + g.width - 10}
+                  y={g.y + g.height - 10}
+                  width={12}
+                  height={12}
+                  rx={3}
+                  fill="#3b82f6"
+                  style={{ cursor: 'nwse-resize' }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return
+                    e.stopPropagation()
+                    draggingGroup.current = { groupId: g.id, mode: 'resize', startX: e.clientX, startY: e.clientY, origX: g.x, origY: g.y, origW: g.width, origH: g.height }
+                  }}
+                />
               </g>
             ))}
 
