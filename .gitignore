@@ -1,0 +1,33 @@
+# Binários pesados da MikroTik, backups e artefatos extraídos de engenharia reversa
+dude/
+extracted/
+
+# Dados de runtime e bancos SQLite
+noc-server/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Build e dependências do Frontend
+noc-server/frontend/node_modules/
+noc-server/frontend/dist/
+noc-server/backend/cmd/noc-server/webdist/assets/
+
+# Binários compilados Go e executáveis
+noc-server/backend/noc-server
+*.exe
+*.out
+*.test
+
+# Variáveis de ambiente e segredos locais
+.env
+.env.local
+
+# Logs e arquivos temporários de IDE/SO
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,134 @@
+package db
+
+import (
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema_noc.sql
+var schemaNocSQL string
+
+//go:embed schema_metrics.sql
+var schemaMetricsSQL string
+
+// Store agrupa os dois bancos SQLite separados: configuração/topologia e séries temporais.
+type Store struct {
+	Noc     *sql.DB
+	Metrics *sql.DB
+}
+
+// Open inicializa noc.db e metrics.db em modo WAL no diretório especificado.
+func Open(dataDir string) (*Store, error) {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return nil, fmt.Errorf("erro ao criar diretório de dados %s: %w", dataDir, err)
+	}
+
+	nocPath := filepath.Join(dataDir, "noc.db")
+	metricsPath := filepath.Join(dataDir, "metrics.db")
+
+	nocDB, err := openSQLite(nocPath)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao abrir noc.db: %w", err)
+	}
+	if _, err := nocDB.Exec(schemaNocSQL); err != nil {
+		_ = nocDB.Close()
+		return nil, fmt.Errorf("erro ao aplicar schema de noc.db: %w", err)
+	}
+
+	metricsDB, err := openSQLite(metricsPath)
+	if err != nil {
+		_ = nocDB.Close()
+		return nil, fmt.Errorf("erro ao abrir metrics.db: %w", err)
+	}
+	if _, err := metricsDB.Exec(schemaMetricsSQL); err != nil {
+		_ = nocDB.Close()
+		_ = metricsDB.Close()
+		return nil, fmt.Errorf("erro ao aplicar schema de metrics.db: %w", err)
+	}
+
+	store := &Store{
+		Noc:     nocDB,
+		Metrics: metricsDB,
+	}
+
+	if err := store.seedDefaults(); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("erro ao semear dados iniciais: %w", err)
+	}
+
+	return store, nil
+}
+
+func openSQLite(path string) (*sql.DB, error) {
+	// _busy_timeout evita erros de SQLITE_BUSY sob concorrência do poller + API
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)", path)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// SQLite WAL permite leituras concorrentes com 1 escritor serializado
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
+	return db, db.Ping()
+}
+
+func (s *Store) Close() error {
+	var errNoc, errMet error
+	if s.Noc != nil {
+		errNoc = s.Noc.Close()
+	}
+	if s.Metrics != nil {
+		errMet = s.Metrics.Close()
+	}
+	if errNoc != nil {
+		return errNoc
+	}
+	return errMet
+}
+
+// seedDefaults cria probes básicos e um mapa inicial caso o banco esteja vazio.
+func (s *Store) seedDefaults() error {
+	defaultProbes := []struct {
+		name      string
+		probeType string
+		cfg       string
+		interval  int
+	}{
+		{"Ping (ICMP)", "icmp", `{"count":3,"timeout_ms":1000}`, 10},
+		{"SSH (TCP 22)", "tcp", `{"port":22,"timeout_ms":2000}`, 30},
+		{"Winbox (TCP 8291)", "tcp", `{"port":8291,"timeout_ms":2000}`, 30},
+		{"HTTP (TCP 80)", "http", `{"port":80,"path":"/","expected_code":200}`, 30},
+	}
+
+	for _, p := range defaultProbes {
+		_, err := s.Noc.Exec(
+			`INSERT OR IGNORE INTO probes (name, probe_type, config_json, interval_s, builtin) VALUES (?, ?, ?, ?, 1)`,
+			p.name, p.probeType, p.cfg, p.interval,
+		)
+		if err != nil {
+			return err
+		}
+	}
+
+	var mapCount int
+	if err := s.Noc.QueryRow(`SELECT COUNT(*) FROM maps`).Scan(&mapCount); err != nil {
+		return err
+	}
+	if mapCount == 0 {
+		now := time.Now().Unix()
+		_, err := s.Noc.Exec(
+			`INSERT INTO maps (name, description, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+			"Backbone Principal", "Mapa inicial criado automaticamente", now, now,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

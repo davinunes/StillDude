@@ -1,0 +1,93 @@
+package models
+
+// Device representa a entidade global única do equipamento (reutilizável em múltiplos mapas).
+type Device struct {
+	ID            int64   `json:"id"`
+	Name          string  `json:"name"`
+	PrimaryIP     string  `json:"primary_ip"`
+	DeviceType    string  `json:"device_type"`
+	Vendor        string  `json:"vendor"`
+	Model         string  `json:"model"`
+	SerialNumber  string  `json:"serial_number"`
+	Location      string  `json:"location"`
+	Notes         string  `json:"notes"`
+	SNMPProfileID *int64  `json:"snmp_profile_id"`
+	PollIntervalS int     `json:"poll_interval_s"`
+	Enabled       bool    `json:"enabled"`
+	SSHPort       int     `json:"ssh_port"`
+	WinboxPort    int     `json:"winbox_port"`
+	WebPort       int     `json:"web_port"`
+	WebHTTPS      bool    `json:"web_https"`
+	Status        string  `json:"status"`
+	LastSeenAt    int64   `json:"last_seen_at"`
+	LatencyMs     float64 `json:"latency_ms"`
+	PacketLoss    float64 `json:"packet_loss"`
+	HasCreds      bool    `json:"has_creds"`
+}
+
+// Map representa uma visão topológica.
+type Map struct {
+	ID           int64   `json:"id"`
+	Name         string  `json:"name"`
+	Description  string  `json:"description"`
+	ParentMapID  *int64  `json:"parent_map_id"`
+	ViewportX    float64 `json:"viewport_x"`
+	ViewportY    float64 `json:"viewport_y"`
+	ViewportZoom float64 `json:"viewport_zoom"`
+}
+
+// MapGroup representa uma zona/área pontilhada redimensionável dentro de um mapa.
+type MapGroup struct {
+	ID     int64   `json:"id"`
+	MapID  int64   `json:"map_id"`
+	Title  string  `json:"title"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+	Color  string  `json:"color"`
+}
+
+// MapNode posiciona um Device global dentro de um mapa específico.
+type MapNode struct {
+	ID          int64   `json:"id"`
+	MapID       int64   `json:"map_id"`
+	DeviceID    int64   `json:"device_id"`
+	GroupID     *int64  `json:"group_id"`
+	X           float64 `json:"x"`
+	Y           float64 `json:"y"`
+	CustomLabel string  `json:"custom_label"`
+	Badge       string  `json:"badge"`
+	Device      *Device `json:"device,omitempty"`
+}
+
+// Link conecta dois MapNodes com suporte a múltiplos cabos paralelos e curvas Bezier.
+type Link struct {
+	ID             int64    `json:"id"`
+	MapID          int64    `json:"map_id"`
+	SrcNodeID      int64    `json:"src_node_id"`
+	DstNodeID      int64    `json:"dst_node_id"`
+	MasterDeviceID *int64   `json:"master_device_id"`
+	SrcIfIndex     int      `json:"src_if_index"`
+	SrcIfName      string   `json:"src_if_name"`
+	DstIfIndex     int      `json:"dst_if_index"`
+	DstIfName      string   `json:"dst_if_name"`
+	CurveOffset    float64  `json:"curve_offset"`
+	LinkType       string   `json:"link_type"`
+	SpeedMbps      int      `json:"speed_mbps"`
+	DDMEnabled     bool     `json:"ddm_enabled"`
+	DDMVendor      string   `json:"ddm_vendor"`
+	RxBps          float64  `json:"rx_bps"`
+	TxBps          float64  `json:"tx_bps"`
+	RxDbm          *float64 `json:"rx_dbm"`
+	TxDbm          *float64 `json:"tx_dbm"`
+	OperStatus     string   `json:"oper_status"`
+}
+
+// MapTopology agrega tudo que o Canvas precisa para renderizar um mapa de uma só vez.
+type MapTopology struct {
+	Map    Map        `json:"map"`
+	Groups []MapGroup `json:"groups"`
+	Nodes  []MapNode  `json:"nodes"`
+	Links  []Link     `json:"links"`
+}
