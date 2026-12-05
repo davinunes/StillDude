@@ -296,6 +296,11 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		// 4b. Atalho para outro Mapa (Nuvem / Submap)
 		if targetMapID, okTarget := mapIDMap[dudeItemID]; okTarget {
 			label := strings.TrimSpace(elem.Str(tagName))
+			var existingID int64
+			if err := tx.QueryRow(`SELECT id FROM map_nodes WHERE map_id = ? AND node_kind = 'submap' AND target_map_id = ? AND ABS(x - ?) < 1 AND ABS(y - ?) < 1`, newMapID, targetMapID, float64(x), float64(y)).Scan(&existingID); err == nil && existingID > 0 {
+				elemToNodeID[elemID] = existingID
+				continue
+			}
 			res, err := tx.Exec(
 				`INSERT INTO map_nodes (map_id, node_kind, target_map_id, x, y, custom_label) VALUES (?, 'submap', ?, ?, ?, ?)`,
 				newMapID, targetMapID, float64(x), float64(y), label,
@@ -317,6 +322,11 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 				label := strings.TrimSpace(elem.Str(tagName))
 				if label == "" {
 					label = "Static"
+				}
+				var existingID int64
+				if err := tx.QueryRow(`SELECT id FROM map_nodes WHERE map_id = ? AND node_kind = 'static' AND custom_label = ? AND ABS(x - ?) < 1 AND ABS(y - ?) < 1`, newMapID, label, float64(x), float64(y)).Scan(&existingID); err == nil && existingID > 0 {
+					elemToNodeID[elemID] = existingID
+					continue
 				}
 				res, err := tx.Exec(
 					`INSERT INTO map_nodes (map_id, node_kind, x, y, custom_label) VALUES (?, 'static', ?, ?, ?)`,

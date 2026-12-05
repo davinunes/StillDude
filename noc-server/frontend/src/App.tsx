@@ -58,6 +58,8 @@ interface Topology {
   links: Link[]
 }
 
+const SPREAD = 1.65
+
 function statusColor(status?: string) {
   switch (status) {
     case 'up':
@@ -137,8 +139,8 @@ export default function App() {
           if (centerView && data.nodes && data.nodes.length > 0) {
             const xs = data.nodes.map((n) => n.x)
             const ys = data.nodes.map((n) => n.y)
-            const minX = Math.min(...xs)
-            const minY = Math.min(...ys)
+            const minX = Math.min(...xs) * SPREAD
+            const minY = Math.min(...ys) * SPREAD
             setPan({ x: 120 - minX, y: 120 - minY })
             setZoom(1)
           }
@@ -291,8 +293,8 @@ export default function App() {
         }}
         onMouseMove={(e) => {
           if (draggingNode.current && topo) {
-            const dx = (e.clientX - draggingNode.current.startX) / zoom
-            const dy = (e.clientY - draggingNode.current.startY) / zoom
+            const dx = (e.clientX - draggingNode.current.startX) / (zoom * SPREAD)
+            const dy = (e.clientY - draggingNode.current.startY) / (zoom * SPREAD)
             const nx = Math.round(draggingNode.current.origX + dx)
             const ny = Math.round(draggingNode.current.origY + dy)
             const targetId = draggingNode.current.nodeId
@@ -349,30 +351,30 @@ export default function App() {
               const src = nodeById.get(l.src_node_id)
               const dst = nodeById.get(l.dst_node_id)
               if (!src || !dst) return null
-              const { path, midX, midY } = bezierGeometry(src.x, src.y, dst.x, dst.y, l.curve_offset)
+              const { path, midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, l.curve_offset)
               const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
               const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
               const topLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
               const strokeCol = l.oper_status === 'down' ? '#ef4444' : hasTraffic ? '#38bdf8' : '#475569'
-              const boxH = hasTraffic ? 32 : 22
+              const boxH = hasTraffic ? 28 : 19
               return (
                 <g key={l.id}>
                   <path d={path} fill="none" stroke={strokeCol} strokeWidth={2} />
                   <rect
-                    x={midX - 58}
+                    x={midX - 48}
                     y={midY - boxH / 2}
-                    width={116}
+                    width={96}
                     height={boxH}
                     rx={4}
-                    fill="#0f172a"
+                    fill="rgba(15, 23, 42, 0.92)"
                     stroke="#334155"
                     strokeWidth={1}
                   />
-                  <text x={midX} y={hasTraffic ? midY - 2 : midY + 4} textAnchor="middle" fill="#cbd5e1" fontSize={10}>
-                    {topLabel.slice(0, 19)}
+                  <text x={midX} y={hasTraffic ? midY - 2 : midY + 3.5} textAnchor="middle" fill="#cbd5e1" fontSize={9.5}>
+                    {topLabel.slice(0, 17)}
                   </text>
                   {hasTraffic && (
-                    <text x={midX} y={midY + 11} textAnchor="middle" fill="#38bdf8" fontSize={10} fontWeight={600}>
+                    <text x={midX} y={midY + 9.5} textAnchor="middle" fill="#38bdf8" fontSize={9.5} fontWeight={600}>
                       {trafficStr}
                     </text>
                   )}
@@ -392,7 +394,7 @@ export default function App() {
                 return (
                   <g
                     key={n.id}
-                    transform={`translate(${n.x}, ${n.y})`}
+                    transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
                     style={{ cursor: 'pointer' }}
                     onMouseDown={handleDown}
                     onDoubleClick={(e) => {
@@ -400,17 +402,15 @@ export default function App() {
                       if (n.target_map_id) setActiveMapId(n.target_map_id)
                     }}
                   >
+                    <title>Duplo clique para abrir: {label}</title>
                     <path
-                      d="M -22 10 C -30 10 -34 2 -30 -5 C -27 -11 -20 -13 -15 -10 C -11 -20 4 -22 12 -14 C 19 -17 28 -12 28 -3 C 34 0 33 10 24 10 Z"
+                      d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
                       fill="#0f172a"
                       stroke="#818cf8"
                       strokeWidth={2}
                     />
-                    <text y={28} textAnchor="middle" fill="#c7d2fe" fontSize={12} fontWeight={600}>
+                    <text y={24} textAnchor="middle" fill="#c7d2fe" fontSize={11} fontWeight={600}>
                       {label}
-                    </text>
-                    <text y={41} textAnchor="middle" fill="#6366f1" fontSize={10}>
-                      Submapa (2x clique)
                     </text>
                   </g>
                 )
@@ -418,26 +418,26 @@ export default function App() {
 
               if (n.node_kind === 'static') {
                 const label = (n.custom_label || 'Static').split(/\r?\n/)[0].slice(0, 32)
-                const boxW = Math.max(84, label.length * 7.2 + 20)
+                const boxW = Math.max(76, label.length * 6.8 + 16)
                 return (
                   <g
                     key={n.id}
-                    transform={`translate(${n.x}, ${n.y})`}
+                    transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
                     style={{ cursor: 'move' }}
                     onMouseDown={handleDown}
                   >
                     <rect
                       x={-boxW / 2}
-                      y={-15}
+                      y={-13}
                       width={boxW}
-                      height={30}
+                      height={26}
                       rx={6}
                       fill="#0f172a"
                       stroke="#475569"
                       strokeDasharray="4 3"
-                      strokeWidth={1.5}
+                      strokeWidth={1.3}
                     />
-                    <text y={4} textAnchor="middle" fill="#cbd5e1" fontSize={11} fontWeight={500}>
+                    <text y={4} textAnchor="middle" fill="#cbd5e1" fontSize={10.5} fontWeight={500}>
                       {label}
                     </text>
                   </g>
@@ -448,19 +448,19 @@ export default function App() {
               return (
                 <g
                   key={n.id}
-                  transform={`translate(${n.x}, ${n.y})`}
+                  transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
                   style={{ cursor: 'move' }}
                   onMouseDown={handleDown}
                 >
-                  <circle r={24} fill="#091122" stroke={color} strokeWidth={2.5} />
-                  <text y={40} textAnchor="middle" fill="#e2e8f0" fontSize={12} fontWeight={600}>
+                  <circle r={19} fill="#091122" stroke={color} strokeWidth={2.5} />
+                  <text y={33} textAnchor="middle" fill="#e2e8f0" fontSize={11} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
-                  <text y={54} textAnchor="middle" fill="#38bdf8" fontSize={11}>
+                  <text y={46} textAnchor="middle" fill="#38bdf8" fontSize={10}>
                     {n.device?.primary_ip}
                   </text>
                   {n.device?.status === 'up' && (n.device?.latency_ms ?? 0) > 0 && (
-                    <text y={67} textAnchor="middle" fill="#22c55e" fontSize={10}>
+                    <text y={58} textAnchor="middle" fill="#22c55e" fontSize={9.5}>
                       {n.device!.latency_ms!.toFixed(1)} ms
                     </text>
                   )}
