@@ -9,11 +9,9 @@ RUN mkdir -p /app/backend/cmd/noc-server/webdist && npm run build
 # Stage 2: Build Backend Go (Binário único estático com frontend embutido)
 FROM golang:1.23-alpine AS backend-builder
 WORKDIR /app/backend
-COPY backend/go.mod ./
-RUN go mod download
 COPY backend/ ./
 COPY --from=frontend-builder /app/backend/cmd/noc-server/webdist ./cmd/noc-server/webdist
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /noc-server ./cmd/noc-server
+RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /noc-server ./cmd/noc-server
 
 # Stage 3: Imagem Final Ultra-Leve (Alpine Linux)
 FROM alpine:3.20

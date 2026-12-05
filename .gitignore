@@ -21,9 +21,13 @@ noc-server/backend/noc-server
 *.out
 *.test
 
-# Variáveis de ambiente e segredos locais
+# Variáveis de ambiente, chaves e segredos locais
 .env
 .env.local
+id_rsa.priv
+*.priv
+*.pem
+*.key
 
 # Logs e arquivos temporários de IDE/SO
 *.log
