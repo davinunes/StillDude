@@ -85,10 +85,12 @@ func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		HostKeyAlgorithms: []string{
 			ssh.KeyAlgoED25519,
+			ssh.KeyAlgoECDSA521,
+			ssh.KeyAlgoECDSA384,
+			ssh.KeyAlgoECDSA256,
 			ssh.KeyAlgoRSASHA512,
 			ssh.KeyAlgoRSASHA256,
 			ssh.KeyAlgoRSA,
-			ssh.KeyAlgoECDSA256,
 		},
 		Timeout: 6 * time.Second,
 	}
