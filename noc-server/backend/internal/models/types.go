@@ -111,3 +111,12 @@ type MapTopology struct {
 	Links  []Link     `json:"links"`
 	Lags   []Lag      `json:"lags"`
 }
+
+// Note representa uma anotação relacional vinculada a qualquer entidade (device, service, probe, link, map).
+type Note struct {
+	ID         int64  `json:"id"`
+	EntityType string `json:"entity_type"`
+	EntityID   int64  `json:"entity_id"`
+	Content    string `json:"content"`
+	CreatedAt  int64  `json:"created_at"`
+}

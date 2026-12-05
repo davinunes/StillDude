@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { SearchSelect } from './SearchSelect'
+import { NotesBox } from './NotesBox'
 
 interface LinkItem {
   id: number
@@ -252,6 +253,8 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Excluir Link
       </button>
+
+      <NotesBox entityType="link" entityId={link.id} />
     </aside>
   )
 }

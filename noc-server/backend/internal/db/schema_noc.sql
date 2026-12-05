@@ -233,3 +233,16 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     notify_recovery INTEGER NOT NULL DEFAULT 1, -- Notificar quando voltar (UP)
     enabled         INTEGER NOT NULL DEFAULT 1
 );
+
+-- ============================================================================
+-- 8. NOTAS RELACIONAIS (Polimórfico: device, service, probe, link, map)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS notes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL, -- device | service | probe | link | map
+    entity_id   INTEGER NOT NULL,
+    content     TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_entity ON notes(entity_type, entity_id);

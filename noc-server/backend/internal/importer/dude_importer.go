@@ -14,9 +14,11 @@ import (
 )
 
 const (
+	dudeTypeNote       uint32 = 9
 	dudeTypeMap        uint32 = 10
 	dudeTypeProbe      uint32 = 13
 	dudeTypeDevice     uint32 = 15
+	dudeTypeService    uint32 = 17
 	dudeTypeNotif      uint32 = 24
 	dudeTypeLink       uint32 = 31
 	dudeTypeDataSource uint32 = 41
@@ -32,6 +34,17 @@ const (
 	tagDevUsername    uint32 = 0x101f46
 	tagDevPassword    uint32 = 0x101f47
 	tagDevSnmpProfile uint32 = 0x101f4e
+	tagDevCustom1     uint32 = 0x101f58
+	tagDevCustom2     uint32 = 0x101f59
+	tagDevCustom3     uint32 = 0x101f5a
+
+	// Tags Note (Type 9)
+	tagNoteParentID  uint32 = 0x105208
+	tagNoteCreatedAt uint32 = 0x105209
+
+	// Tags Service (Type 17)
+	tagSvcDeviceID uint32 = 0x102ee1
+	tagSvcProbeID  uint32 = 0x102ee3
 
 	// Tags SnmpProfile (Type 58)
 	tagSnmpVer       uint32 = 0x113c68
@@ -75,6 +88,7 @@ type ImportSummary struct {
 	Probes        int `json:"probes"`
 	Services      int `json:"services"`
 	Notifications int `json:"notifications"`
+	Notes         int `json:"notes"`
 	ParseErrors   int `json:"parse_errors"`
 }
 
@@ -110,7 +124,9 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 	links := make(map[uint32]*M2Object)
 	dataSources := make(map[uint32]*M2Object)
 	dudeProbes := make(map[uint32]*M2Object)
+	dudeServices := make(map[uint32]*M2Object)
 	dudeNotifs := make(map[uint32]*M2Object)
+	dudeNotes := make(map[uint32]*M2Object)
 	otherObjects := make(map[uint32]*M2Object)
 
 	for rows.Next() {
@@ -139,8 +155,12 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 			dataSources[id] = m2
 		case dudeTypeProbe:
 			dudeProbes[id] = m2
+		case dudeTypeService:
+			dudeServices[id] = m2
 		case dudeTypeNotif:
 			dudeNotifs[id] = m2
+		case dudeTypeNote:
+			dudeNotes[id] = m2
 		default:
 			otherObjects[id] = m2
 		}
@@ -243,9 +263,22 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 			primaryIP = Uint32ToIPv4(addrs[0])
 		}
 
+		customNotes := buildDeviceCustomFieldsNote(obj)
 		if primaryIP != "0.0.0.0" {
 			if existingID, found := ipToDeviceID[primaryIP]; found {
 				dudeDevToNewID[legacyID] = existingID
+				if customNotes != "" {
+					var curNotes string
+					if tx.QueryRow(`SELECT COALESCE(notes, '') FROM devices WHERE id = ?`, existingID).Scan(&curNotes) == nil {
+						if !strings.Contains(curNotes, customNotes) {
+							merged := customNotes
+							if strings.TrimSpace(curNotes) != "" {
+								merged = strings.TrimSpace(curNotes) + "\n" + customNotes
+							}
+							_, _ = tx.Exec(`UPDATE devices SET notes = ?, updated_at = ? WHERE id = ?`, merged, now, existingID)
+						}
+					}
+				}
 				summary.DevicesReuse++
 				continue
 			}
@@ -261,9 +294,9 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 
 		devType := guessDeviceType(name)
 		res, err := tx.Exec(`
-			INSERT INTO devices (name, primary_ip, device_type, snmp_profile_id, legacy_dude_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			name, primaryIP, devType, snmpProfileID, legacyID, now, now,
+			INSERT INTO devices (name, primary_ip, device_type, notes, snmp_profile_id, legacy_dude_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			name, primaryIP, devType, customNotes, snmpProfileID, legacyID, now, now,
 		)
 		if err != nil {
 			continue
@@ -403,6 +436,7 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 	// 5. Links (Type 74 cujo tagElemLinkID 0x105ddd aponta para um Link Type 31)
 	// Controla múltiplos cabos entre o mesmo par de nós para aplicar curve_offset automático!
 	pairCount := make(map[string]int)
+	dudeLinkToNewID := make(map[uint32]int64)
 	for _, elem := range mapElements {
 		dudeMapID, _ := elem.U32(tagElemMapID)
 		dudeLinkID, okLinkTag := elem.U32(tagElemLinkID)
@@ -425,6 +459,7 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 
 		var existingLinkID int64
 		if err := tx.QueryRow(`SELECT id FROM links WHERE map_id = ? AND legacy_dude_id = ?`, newMapID, dudeLinkID).Scan(&existingLinkID); err == nil {
+			dudeLinkToNewID[dudeLinkID] = existingLinkID
 			continue
 		}
 		var masterDevID *int64
@@ -471,12 +506,15 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 			curveOffset = sign * step * 55.0
 		}
 
-		_, err := tx.Exec(`
+		resLink, err := tx.Exec(`
 			INSERT INTO links (map_id, src_node_id, dst_node_id, master_device_id, src_if_index, src_if_name, curve_offset, speed_mbps, legacy_dude_id, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			newMapID, srcNodeID, dstNodeID, masterDevID, ifIndex, ifName, curveOffset, speedMbps, dudeLinkID, now,
 		)
 		if err == nil {
+			if lid, _ := resLink.LastInsertId(); lid > 0 {
+				dudeLinkToNewID[dudeLinkID] = lid
+			}
 			summary.Links++
 		}
 	}
@@ -493,10 +531,21 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		}
 		_ = pRows.Close()
 	}
-	for _, pobj := range dudeProbes {
+	dudeProbeToNewID := make(map[uint32]int64)
+	for legacyProbeID, pobj := range dudeProbes {
 		pname := strings.TrimSpace(pobj.Str(tagName))
 		if pname == "" {
 			continue
+		}
+		low := strings.ToLower(pname)
+		if existingPID, exists := probeNameToID[low]; exists {
+			dudeProbeToNewID[legacyProbeID] = existingPID
+			continue
+		}
+		if low == "ping" {
+			if pingPID, exists := probeNameToID["ping (icmp)"]; exists {
+				dudeProbeToNewID[legacyProbeID] = pingPID
+			}
 		}
 		kind, _ := pobj.U32(tagProbeKind)
 		port, _ := pobj.U32(tagProbePort)
@@ -514,14 +563,11 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		} else {
 			continue
 		}
-		low := strings.ToLower(pname)
-		if _, exists := probeNameToID[low]; exists {
-			continue
-		}
 		res, err := tx.Exec(`INSERT OR IGNORE INTO probes (name, probe_type, config_json, interval_s, builtin) VALUES (?, ?, ?, 30, 0)`, pname, pType, cfgJSON)
 		if err == nil {
 			if pid, _ := res.LastInsertId(); pid > 0 {
 				probeNameToID[low] = pid
+				dudeProbeToNewID[legacyProbeID] = pid
 				summary.Probes++
 			}
 		}
@@ -606,10 +652,81 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		}
 	}
 
+	// 9. Notas Relacionais (Type 9: anexadas a devices, maps, links, probes ou services)
+	dudeServiceToNewID := make(map[uint32]int64)
+	for legacySvcID, sobj := range dudeServices {
+		dLeg, okD := sobj.U32(tagSvcDeviceID)
+		pLeg, okP := sobj.U32(tagSvcProbeID)
+		if !okD || !okP {
+			continue
+		}
+		newDevID, okND := dudeDevToNewID[dLeg]
+		newProbeID, okNP := dudeProbeToNewID[pLeg]
+		if !okND || !okNP {
+			continue
+		}
+		var dpID int64
+		if tx.QueryRow(`SELECT id FROM device_probes WHERE device_id = ? AND probe_id = ?`, newDevID, newProbeID).Scan(&dpID) == nil && dpID > 0 {
+			dudeServiceToNewID[legacySvcID] = dpID
+		}
+	}
+
+	for _, noteObj := range dudeNotes {
+		content := strings.TrimSpace(noteObj.Str(tagName))
+		if content == "" {
+			continue
+		}
+		parentLegacyID, okPar := noteObj.U32(tagNoteParentID)
+		if !okPar {
+			continue
+		}
+		var entityType string
+		var entityID int64
+		switch {
+		case dudeDevToNewID[parentLegacyID] > 0:
+			entityType, entityID = "device", dudeDevToNewID[parentLegacyID]
+		case mapIDMap[parentLegacyID] > 0:
+			entityType, entityID = "map", mapIDMap[parentLegacyID]
+		case dudeLinkToNewID[parentLegacyID] > 0:
+			entityType, entityID = "link", dudeLinkToNewID[parentLegacyID]
+		case dudeProbeToNewID[parentLegacyID] > 0:
+			entityType, entityID = "probe", dudeProbeToNewID[parentLegacyID]
+		case dudeServiceToNewID[parentLegacyID] > 0:
+			entityType, entityID = "service", dudeServiceToNewID[parentLegacyID]
+		default:
+			continue
+		}
+		createdAt := now
+		if ts, okTs := noteObj.U32(tagNoteCreatedAt); okTs && ts > 0 {
+			createdAt = int64(ts)
+		}
+		var exists int
+		if tx.QueryRow(`SELECT COUNT(*) FROM notes WHERE entity_type = ? AND entity_id = ? AND content = ?`, entityType, entityID, content).Scan(&exists) == nil && exists > 0 {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO notes (entity_type, entity_id, content, created_at) VALUES (?, ?, ?, ?)`,
+			entityType, entityID, content, createdAt,
+		); err == nil {
+			summary.Notes++
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return summary, nil
+}
+
+func buildDeviceCustomFieldsNote(obj *M2Object) string {
+	var lines []string
+	for i, tag := range []uint32{tagDevCustom1, tagDevCustom2, tagDevCustom3} {
+		val := strings.TrimSpace(obj.Str(tag))
+		if val != "" {
+			lines = append(lines, fmt.Sprintf("Campo %d: %s", i+1, val))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func extractIfName(dsName string) string {

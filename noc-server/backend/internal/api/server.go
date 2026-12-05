@@ -89,6 +89,11 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/devices/{deviceID}/probes", s.handleAddDeviceProbe)
 		r.Delete("/device-probes/{dpID}", s.handleDeleteDeviceProbe)
 
+		// Notas relacionais (device, service, probe, link, map)
+		r.Get("/notes", s.handleListNotes)
+		r.Post("/notes", s.handleCreateNote)
+		r.Delete("/notes/{noteID}", s.handleDeleteNote)
+
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
 		r.Post("/admin/reset-db", s.handleResetDB)
@@ -1571,4 +1576,87 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func isValidNoteEntityType(t string) bool {
+	switch t {
+	case "device", "service", "probe", "link", "map":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) handleListNotes(w http.ResponseWriter, r *http.Request) {
+	entityType := strings.TrimSpace(r.URL.Query().Get("entity_type"))
+	entityID, err := strconv.ParseInt(r.URL.Query().Get("entity_id"), 10, 64)
+	if !isValidNoteEntityType(entityType) || err != nil || entityID <= 0 {
+		writeErr(w, http.StatusBadRequest, "entity_type e entity_id válidos são obrigatórios")
+		return
+	}
+	rows, err := s.store.Noc.Query(
+		`SELECT id, entity_type, entity_id, content, created_at FROM notes WHERE entity_type = ? AND entity_id = ? ORDER BY created_at DESC, id DESC`,
+		entityType, entityID,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]models.Note, 0)
+	for rows.Next() {
+		var n models.Note
+		if rows.Scan(&n.ID, &n.EntityType, &n.EntityID, &n.Content, &n.CreatedAt) == nil {
+			out = append(out, n)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		EntityType string `json:"entity_type"`
+		EntityID   int64  `json:"entity_id"`
+		Content    string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	req.EntityType = strings.TrimSpace(req.EntityType)
+	req.Content = strings.TrimSpace(req.Content)
+	if !isValidNoteEntityType(req.EntityType) || req.EntityID <= 0 || req.Content == "" {
+		writeErr(w, http.StatusBadRequest, "entity_type, entity_id e content são obrigatórios")
+		return
+	}
+	now := time.Now().Unix()
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO notes (entity_type, entity_id, content, created_at) VALUES (?, ?, ?, ?)`,
+		req.EntityType, req.EntityID, req.Content, now,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, models.Note{
+		ID:         id,
+		EntityType: req.EntityType,
+		EntityID:   req.EntityID,
+		Content:    req.Content,
+		CreatedAt:  now,
+	})
+}
+
+func (s *Server) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
+	noteID, err := strconv.ParseInt(chi.URLParam(r, "noteID"), 10, 64)
+	if err != nil || noteID <= 0 {
+		writeErr(w, http.StatusBadRequest, "noteID inválido")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`DELETE FROM notes WHERE id = ?`, noteID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { NotesBox } from './NotesBox'
 
 interface DeviceDetail {
   id: number
@@ -404,6 +405,8 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
       >
         {saving ? 'Salvando...' : 'Salvar Alterações'}
       </button>
+
+      <NotesBox entityType="device" entityId={dev.id} />
     </aside>
   )
 }
