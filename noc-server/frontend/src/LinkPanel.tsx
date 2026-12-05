@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SearchSelect } from './SearchSelect'
 
 interface LinkItem {
   id: number
@@ -159,65 +160,69 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       )}
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Dispositivo Master (Origem - Coleta SNMP)</label>
-      <select style={inputStyle} value={masterDevId} onChange={(e) => { setMasterDevId(Number(e.target.value)); setInterfaces([]) }}>
-        <option value={0}>Selecione um dispositivo...</option>
-        {devices.map((d) => (
-          <option key={d.id} value={d.id}>{d.name} ({d.primary_ip})</option>
-        ))}
-      </select>
+      <SearchSelect
+        value={masterDevId}
+        placeholder="Selecione um dispositivo..."
+        options={devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))}
+        onChange={(v) => {
+          setMasterDevId(Number(v))
+          setInterfaces([])
+        }}
+      />
       <button disabled={!masterDevId || loadingIfs} onClick={() => discoverInterfaces(masterDevId, false)} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
         {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces Master (SNMP)'}
       </button>
 
       {sortedMaster.length > 0 && (
-        <select
-          style={{ ...inputStyle, marginTop: 6 }}
-          value={ifIndex}
-          onChange={(e) => {
-            const idx = Number(e.target.value)
-            const found = sortedMaster.find((it) => it.if_index === idx)
-            if (found) {
-              setIfIndex(found.if_index)
-              setIfName(found.name)
-              if (found.speed_mbps > 0) setSpeed(found.speed_mbps)
-            }
-          }}
-        >
-          <option value={0}>Escolha a interface Master ({sortedMaster.length})...</option>
-          {sortedMaster.map((it) => (
-            <option key={it.if_index} value={it.if_index} style={{ color: it.status === 'up' ? '#22c55e' : '#ef4444' }}>
-              {it.name} ({it.speed_mbps}M) • {it.status.toUpperCase()}
-            </option>
-          ))}
-        </select>
+        <div style={{ marginTop: 6 }}>
+          <SearchSelect
+            value={ifIndex}
+            placeholder={`Escolha a interface Master (${sortedMaster.length})...`}
+            options={sortedMaster.map((it) => ({
+              value: it.if_index,
+              label: `${it.name} (${it.speed_mbps}M) • ${it.status.toUpperCase()}`,
+              color: it.status === 'up' ? '#22c55e' : '#ef4444'
+            }))}
+            onChange={(v) => {
+              const idx = Number(v)
+              const found = sortedMaster.find((it) => it.if_index === idx)
+              if (found) {
+                setIfIndex(found.if_index)
+                setIfName(found.name)
+                if (found.speed_mbps > 0) setSpeed(found.speed_mbps)
+              }
+            }}
+          />
+        </div>
       )}
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 12, marginBottom: 4 }}>Dispositivo Slave (Destino - Descoberta)</label>
-      <select style={inputStyle} value={slaveDevId} onChange={(e) => { setSlaveDevId(Number(e.target.value)); setSlaveInterfaces([]) }}>
-        <option value={0}>Opcional: selecione o destino...</option>
-        {devices.map((d) => (
-          <option key={d.id} value={d.id}>{d.name} ({d.primary_ip})</option>
-        ))}
-      </select>
+      <SearchSelect
+        value={slaveDevId}
+        placeholder="Opcional: selecione o destino..."
+        options={devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))}
+        onChange={(v) => {
+          setSlaveDevId(Number(v))
+          setSlaveInterfaces([])
+        }}
+      />
       <button disabled={!slaveDevId || loadingSlaveIfs} onClick={() => discoverInterfaces(slaveDevId, true)} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
         {loadingSlaveIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces Slave (SNMP)'}
       </button>
 
       {sortedSlave.length > 0 && (
-        <select
-          style={{ ...inputStyle, marginTop: 6 }}
-          defaultValue=""
-          onChange={(e) => {
-            if (e.target.value) setDstIfName(e.target.value)
-          }}
-        >
-          <option value="">Escolha a interface Slave ({sortedSlave.length})...</option>
-          {sortedSlave.map((it) => (
-            <option key={it.if_index} value={it.name} style={{ color: it.status === 'up' ? '#22c55e' : '#ef4444' }}>
-              {it.name} ({it.speed_mbps}M) • {it.status.toUpperCase()}
-            </option>
-          ))}
-        </select>
+        <div style={{ marginTop: 6 }}>
+          <SearchSelect
+            value={dstIfName}
+            placeholder={`Escolha a interface Slave (${sortedSlave.length})...`}
+            options={sortedSlave.map((it) => ({
+              value: it.name,
+              label: `${it.name} (${it.speed_mbps}M) • ${it.status.toUpperCase()}`,
+              color: it.status === 'up' ? '#22c55e' : '#ef4444'
+            }))}
+            onChange={(v) => setDstIfName(String(v))}
+          />
+        </div>
       )}
 
       {errMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#f87171' }}>{errMsg}</div>}

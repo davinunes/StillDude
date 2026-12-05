@@ -139,7 +139,7 @@ export default function App() {
   const [showAlerts, setShowAlerts] = useState(false)
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
-  const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string } | null>(null)
+  const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string; childrenLinks?: { id: number; label: string }[] } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
   const [showAddModal, setShowAddModal] = useState(false)
   const [allDevices, setAllDevices] = useState<Device[]>([])
@@ -782,7 +782,10 @@ export default function App() {
                     onDoubleClick={(e) => {
                       e.stopPropagation()
                       const lagObj = topo.lags?.find((lg) => lg.id === lagId)
-                      setChartTarget({ type: 'lag', id: lagId, title: lagObj ? `${lagObj.name} (${lagObj.if_name || 'LAG'})` : `LAG #${lagId}` })
+                      const children = topo.links
+                        .filter((lk) => lk.lag_id === lagId)
+                        .map((lk) => ({ id: lk.id, label: lk.src_if_name || `Link #${lk.id}` }))
+                      setChartTarget({ type: 'lag', id: lagId, title: lagObj ? `${lagObj.name} (${lagObj.if_name || 'LAG'})` : `LAG #${lagId}`, childrenLinks: children })
                     }}
                     onMouseEnter={(e) => {
                       const lagObj = topo.lags?.find((lg) => lg.id === lagId)
@@ -849,7 +852,10 @@ export default function App() {
                     e.stopPropagation()
                     const lagObj = l.lag_id ? topo.lags?.find((lg) => lg.id === l.lag_id) : undefined
                     if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
-                      setChartTarget({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})` })
+                      const children = topo.links
+                        .filter((lk) => lk.lag_id === lagObj.id)
+                        .map((lk) => ({ id: lk.id, label: lk.src_if_name || `Link #${lk.id}` }))
+                      setChartTarget({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, childrenLinks: children })
                     } else {
                       setChartTarget({ type: 'link', id: l.id, title: topLabel })
                     }
@@ -1524,7 +1530,7 @@ export default function App() {
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
-      {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} onClose={() => setChartTarget(null)} />}
+      {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}
     </div>
   )
 }

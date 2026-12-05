@@ -5,10 +5,16 @@ interface Pt {
   val: number
 }
 
+interface ChildTarget {
+  id: number
+  label: string
+}
+
 interface Props {
   type: 'link' | 'lag' | 'device'
   id: number
   title: string
+  childrenLinks?: ChildTarget[]
   onClose: () => void
 }
 
@@ -57,16 +63,21 @@ function stats(pts: Pt[]) {
   return { min: Math.min(...vals), avg: sum / vals.length, max: Math.max(...vals), cur: vals[vals.length - 1] }
 }
 
-export function ChartModal({ type, id, title, onClose }: Props) {
+export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
   const [winIdx, setWinIdx] = useState(2) // padrão 6h
+  const [activeTarget, setActiveTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string }>({ type, id, title })
   const [rx, setRx] = useState<Pt[]>([])
   const [tx, setTx] = useState<Pt[]>([])
   const [rtt, setRtt] = useState<Pt[]>([])
   const win = WINDOWS[winIdx]
 
   useEffect(() => {
+    setActiveTarget({ type, id, title })
+  }, [type, id, title])
+
+  useEffect(() => {
     let cancel = false
-    fetch(`/api/metrics/series?type=${type}&id=${id}&hours=${win.hours}`)
+    fetch(`/api/metrics/series?type=${activeTarget.type}&id=${activeTarget.id}&hours=${win.hours}`)
       .then((r) => r.json())
       .then((d) => {
         if (cancel) return
@@ -78,7 +89,7 @@ export function ChartModal({ type, id, title, onClose }: Props) {
     return () => {
       cancel = true
     }
-  }, [type, id, win.hours])
+  }, [activeTarget.type, activeTarget.id, win.hours])
 
   const w = 680
   const h = 230
@@ -97,13 +108,53 @@ export function ChartModal({ type, id, title, onClose }: Props) {
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 80 }} onClick={onClose}>
       <div style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 12, padding: 18, width: 740, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <div>
-            <strong style={{ fontSize: 15, color: '#38bdf8' }}>{title}</strong>
+            <strong style={{ fontSize: 15, color: '#38bdf8' }}>{activeTarget.title}</strong>
             <span style={{ marginLeft: 10, fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>Janela: {win.label}</span>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
         </div>
+
+        {childrenLinks && childrenLinks.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+            <button
+              onClick={() => setActiveTarget({ type, id, title })}
+              style={{
+                background: activeTarget.type === type && activeTarget.id === id ? '#7e22ce' : 'var(--noc-input, #0f172a)',
+                color: activeTarget.type === type && activeTarget.id === id ? '#fff' : 'var(--noc-text, #e2e8f0)',
+                border: '1px solid var(--noc-border, #334155)',
+                borderRadius: 6,
+                padding: '4px 10px',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              Agregado (LAG)
+            </button>
+            {childrenLinks.map((cl) => {
+              const isSel = activeTarget.type === 'link' && activeTarget.id === cl.id
+              return (
+                <button
+                  key={cl.id}
+                  onClick={() => setActiveTarget({ type: 'link', id: cl.id, title: cl.label })}
+                  style={{
+                    background: isSel ? '#1d4ed8' : 'var(--noc-input, #0f172a)',
+                    color: isSel ? '#fff' : 'var(--noc-text, #e2e8f0)',
+                    border: '1px solid var(--noc-border, #334155)',
+                    borderRadius: 6,
+                    padding: '4px 10px',
+                    fontSize: 11,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {cl.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
           <span style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>1h</span>

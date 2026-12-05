@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SearchSelect } from './SearchSelect'
 
 export interface LagItem {
   id: number
@@ -122,12 +123,12 @@ export function LagPanel({ lag, onClose, onChanged }: Props) {
       <input type="color" value={color} onChange={(e) => setColor(e.target.value)} style={{ width: 60, height: 28, border: 'none', background: 'none', cursor: 'pointer' }} />
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Dispositivo Master (SNMP da Interface Agregada)</label>
-      <select style={inputStyle} value={masterDevId} onChange={(e) => { setMasterDevId(Number(e.target.value)); setInterfaces([]) }}>
-        <option value={0}>Selecione um dispositivo...</option>
-        {devices.map((d) => (
-          <option key={d.id} value={d.id}>{d.name} ({d.primary_ip})</option>
-        ))}
-      </select>
+      <SearchSelect
+        value={masterDevId}
+        placeholder="Selecione um dispositivo..."
+        options={devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))}
+        onChange={(v) => { setMasterDevId(Number(v)); setInterfaces([]) }}
+      />
 
       <button disabled={!masterDevId || loadingIfs} onClick={discoverInterfaces} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
         {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces (SNMP)'}
@@ -136,21 +137,23 @@ export function LagPanel({ lag, onClose, onChanged }: Props) {
       {errMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#f87171' }}>{errMsg}</div>}
 
       {interfaces.length > 0 && (
-        <>
-          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 8, marginBottom: 4 }}>Interface Lógica ({interfaces.length})</label>
-          <select style={inputStyle} value={ifIndex} onChange={(e) => {
-            const idx = Number(e.target.value)
-            const found = interfaces.find((it) => it.if_index === idx)
-            if (found) { setIfIndex(found.if_index); setIfName(found.name) }
-          }}>
-            <option value={0}>Escolha (ex: Eth-Trunk / bonding)...</option>
-            {interfaces.map((it) => (
-              <option key={it.if_index} value={it.if_index} style={{ color: it.status === 'up' ? '#22c55e' : '#ef4444' }}>
-                {it.name} ({it.speed_mbps}M) • {it.status.toUpperCase()}
-              </option>
-            ))}
-          </select>
-        </>
+        <div style={{ marginTop: 8 }}>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Lógica ({interfaces.length})</label>
+          <SearchSelect
+            value={ifIndex}
+            placeholder="Escolha (ex: Eth-Trunk / bonding)..."
+            options={interfaces.map((it) => ({
+              value: it.if_index,
+              label: `${it.name} (${it.speed_mbps}M) • ${it.status.toUpperCase()}`,
+              color: it.status === 'up' ? '#22c55e' : '#ef4444'
+            }))}
+            onChange={(v) => {
+              const idx = Number(v)
+              const found = interfaces.find((it) => it.if_index === idx)
+              if (found) { setIfIndex(found.if_index); setIfName(found.name) }
+            }}
+          />
+        </div>
       )}
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Interface Lógica (Nome)</label>
