@@ -14,6 +14,8 @@ interface NodeItem {
 interface MapOpt {
   id: number
   name: string
+  latitude?: number | null
+  longitude?: number | null
 }
 
 interface Props {
@@ -39,23 +41,44 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
   const [label, setLabel] = useState(node.custom_label || '')
   const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
   const [badge, setBadge] = useState(node.badge || '')
+  const [mapLat, setMapLat] = useState<string>('')
+  const [mapLng, setMapLng] = useState<string>('')
 
   useEffect(() => {
     setLabel(node.custom_label || '')
     setTargetMapId(node.target_map_id ?? '')
     setBadge(node.badge || '')
+    const tm = maps.find((m) => m.id === node.target_map_id)
+    setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
+    setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
   }, [node.id, node.custom_label, node.target_map_id, node.badge])
 
   const save = () => {
-    fetch(`/api/nodes/${node.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        custom_label: label,
-        target_map_id: node.node_kind === 'submap' && targetMapId ? Number(targetMapId) : null,
-        badge
+    const reqs: Promise<unknown>[] = [
+      fetch(`/api/nodes/${node.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          custom_label: label,
+          target_map_id: node.node_kind === 'submap' && targetMapId ? Number(targetMapId) : null,
+          badge
+        })
       })
-    }).then(() => onChanged())
+    ]
+    if (node.node_kind === 'submap' && targetMapId && mapLat.trim() !== '' && mapLng.trim() !== '') {
+      const latN = Number(mapLat)
+      const lngN = Number(mapLng)
+      if (!Number.isNaN(latN) && !Number.isNaN(lngN)) {
+        reqs.push(
+          fetch(`/api/maps/${targetMapId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ latitude: latN, longitude: lngN })
+          })
+        )
+      }
+    }
+    Promise.all(reqs).then(() => onChanged())
   }
 
   const remove = () => {
@@ -100,12 +123,24 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
             ))}
           </select>
           {targetMapId && (
-            <button
-              onClick={() => onOpenMap(Number(targetMapId))}
-              style={{ width: '100%', background: '#312e81', color: '#c7d2fe', border: '1px solid #4f46e5', borderRadius: 6, padding: '6px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}
-            >
-              Abrir Submapa →
-            </button>
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude Mapa</label>
+                  <input type="number" step="any" style={inputStyle} value={mapLat} onChange={(e) => setMapLat(e.target.value)} placeholder="-15.79" />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Longitude Mapa</label>
+                  <input type="number" step="any" style={inputStyle} value={mapLng} onChange={(e) => setMapLng(e.target.value)} placeholder="-47.88" />
+                </div>
+              </div>
+              <button
+                onClick={() => onOpenMap(Number(targetMapId))}
+                style={{ width: '100%', background: '#312e81', color: '#c7d2fe', border: '1px solid #4f46e5', borderRadius: 6, padding: '6px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}
+              >
+                Abrir Submapa →
+              </button>
+            </>
           )}
         </>
       )}

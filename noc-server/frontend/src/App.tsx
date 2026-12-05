@@ -138,8 +138,17 @@ function bezierGeometry(x1: number, y1: number, x2: number, y2: number, offset: 
   const cy = my + (dx / len) * offset
   const midX = 0.25 * x1 + 0.5 * cx + 0.25 * x2
   const midY = 0.25 * y1 + 0.5 * cy + 0.25 * y2
+  const ptAt = (t: number) => {
+    const u = 1 - t
+    return {
+      x: u * u * x1 + 2 * u * t * cx + t * t * x2,
+      y: u * u * y1 + 2 * u * t * cy + t * t * y2
+    }
+  }
+  const srcPt = ptAt(0.22)
+  const dstPt = ptAt(0.78)
   const path = offset === 0 ? `M ${x1} ${y1} L ${x2} ${y2}` : `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`
-  return { path, midX, midY }
+  return { path, midX, midY, srcPt, dstPt }
 }
 
 export default function App() {
@@ -462,6 +471,42 @@ export default function App() {
           >
             + Mapa
           </button>
+          {topo?.map && (
+            <button
+              onClick={() => {
+                const m = topo.map
+                const cur = m.latitude != null && m.longitude != null ? `${m.latitude}, ${m.longitude}` : ''
+                const raw = window.prompt(`Coordenadas do mapa "${m.name}" (Latitude, Longitude):`, cur)
+                if (raw == null) return
+                const parts = raw.split(',').map((s) => Number(s.trim()))
+                if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return
+                fetch(`/api/maps/${m.id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ latitude: parts[0], longitude: parts[1] })
+                }).then(() => {
+                  loadMaps()
+                  reloadCurrentTopo()
+                })
+              }}
+              title={
+                topo.map.latitude != null && topo.map.longitude != null
+                  ? `Lat: ${topo.map.latitude}, Lng: ${topo.map.longitude}`
+                  : 'Definir Latitude e Longitude deste mapa'
+              }
+              style={{
+                background: t.inputBg,
+                color: topo.map.latitude != null ? '#38bdf8' : t.muted,
+                border: `1px solid ${t.border}`,
+                borderRadius: 6,
+                padding: '4px 8px',
+                fontSize: 11.5,
+                cursor: 'pointer'
+              }}
+            >
+              📍 {topo.map.latitude != null && topo.map.longitude != null ? `${topo.map.latitude.toFixed(3)}, ${topo.map.longitude.toFixed(3)}` : 'Lat/Lng'}
+            </button>
+          )}
           {activeMapId != null && (
             <button
               onClick={() => openAddDeviceModal()}
@@ -1156,13 +1201,16 @@ export default function App() {
               const dst = nodeById.get(l.dst_node_id)
               if (!src || !dst) return null
               const off = effectiveCurveOffset.get(l.id) ?? l.curve_offset
-              const { path, midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, off)
+              const { path, midX, midY, srcPt, dstPt } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, off)
               const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
-              const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
               const ifPair = l.src_if_name && l.dst_if_name ? `${l.src_if_name}↔${l.dst_if_name}` : (l.src_if_name || l.dst_if_name || '')
               const baseLabel = ifPair ? `${ifPair} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
               const topLabel = l.lag_id ? `[LAG] ${baseLabel}` : baseLabel
               const utilRatio = Math.max(l.rx_bps, l.tx_bps) / (Math.max(1, l.speed_mbps) * 1_000_000)
+              const pct = Math.min(100, Math.round(utilRatio * 100))
+              const line1 = hasTraffic
+                ? `▼${formatBps(l.rx_bps)} ▲${formatBps(l.tx_bps)} ${formatSpeed(l.speed_mbps)} ${pct}%`
+                : `${l.lag_id ? '[LAG] ' : ''}${formatSpeed(l.speed_mbps)}`
               const heatCol = utilRatio >= 0.85 ? '#ef4444' : utilRatio >= 0.6 ? '#f59e0b' : utilRatio >= 0.25 ? '#22c55e' : '#38bdf8'
               const strokeCol =
                 l.oper_status === 'down'
@@ -1175,7 +1223,6 @@ export default function App() {
                         ? '#0284c7'
                         : t.linkIdle
               const hasDdm = Boolean(l.ddm_enabled)
-              const boxH = 19 + (hasTraffic ? 10 : 0) + (hasDdm ? 11 : 0)
               const ddmCol =
                 l.rx_dbm == null
                   ? '#94a3b8'
@@ -1184,10 +1231,11 @@ export default function App() {
                     : l.rx_dbm >= -27
                       ? '#f59e0b'
                       : '#ef4444'
-              const ddmText =
-                l.rx_dbm != null
-                  ? `Rx ${l.rx_dbm.toFixed(1)}${l.tx_dbm != null ? ` Tx ${l.tx_dbm.toFixed(1)}` : ''} dBm`
-                  : 'DDM...'
+              const txPart = l.tx_dbm != null ? `Tx${l.tx_dbm >= 0 ? '+' : ''}${l.tx_dbm.toFixed(1)}dBm` : ''
+              const rxPart = l.rx_dbm != null ? `Rx${l.rx_dbm >= 0 ? '+' : ''}${l.rx_dbm.toFixed(1)}dBm` : ''
+              const ddmText = txPart || rxPart ? [txPart, rxPart].filter(Boolean).join(' ') : 'DDM...'
+              const boxW = Math.max(58, Math.max(line1.length, hasDdm ? ddmText.length : 0) * 5.6 + 14)
+              const boxH = hasDdm ? 30 : 19
               return (
                 <g
                   key={l.id}
@@ -1277,26 +1325,57 @@ export default function App() {
                   {settings.link_appearance === 'animated_heat' && hasTraffic && l.oper_status !== 'down' && (
                     <path d={path} fill="none" stroke="#ffffff" strokeOpacity={0.45} strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite', pointerEvents: 'none' }} />
                   )}
+                  {l.src_if_name && (
+                    <g transform={`translate(${srcPt.x}, ${srcPt.y})`} style={{ pointerEvents: 'none' }}>
+                      <rect
+                        x={-(l.src_if_name.length * 4.5 + 8) / 2}
+                        y={-7}
+                        width={l.src_if_name.length * 4.5 + 8}
+                        height={14}
+                        rx={3}
+                        fill={t.linkBoxFill}
+                        fillOpacity={0.88}
+                        stroke={t.border}
+                        strokeWidth={0.7}
+                      />
+                      <text y={3} textAnchor="middle" fill={t.muted} fontSize={8}>
+                        {l.src_if_name}
+                      </text>
+                    </g>
+                  )}
+                  {l.dst_if_name && (
+                    <g transform={`translate(${dstPt.x}, ${dstPt.y})`} style={{ pointerEvents: 'none' }}>
+                      <rect
+                        x={-(l.dst_if_name.length * 4.5 + 8) / 2}
+                        y={-7}
+                        width={l.dst_if_name.length * 4.5 + 8}
+                        height={14}
+                        rx={3}
+                        fill={t.linkBoxFill}
+                        fillOpacity={0.88}
+                        stroke={t.border}
+                        strokeWidth={0.7}
+                      />
+                      <text y={3} textAnchor="middle" fill={t.muted} fontSize={8}>
+                        {l.dst_if_name}
+                      </text>
+                    </g>
+                  )}
                   <rect
-                    x={midX - 48}
+                    x={midX - boxW / 2}
                     y={midY - boxH / 2}
-                    width={96}
+                    width={boxW}
                     height={boxH}
                     rx={4}
                     fill={t.linkBoxFill}
                     stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
                     strokeWidth={l.lag_id ? 1.5 : 1}
                   />
-                  <text x={midX} y={midY - boxH / 2 + 11} textAnchor="middle" fill={t.text} fontSize={9.5}>
-                    {topLabel.slice(0, 17)}
+                  <text x={midX} y={midY - boxH / 2 + 12} textAnchor="middle" fill={hasTraffic ? '#38bdf8' : t.text} fontSize={9.2} fontWeight={600}>
+                    {line1}
                   </text>
-                  {hasTraffic && (
-                    <text x={midX} y={midY - boxH / 2 + 21} textAnchor="middle" fill="#38bdf8" fontSize={9.5} fontWeight={600}>
-                      {trafficStr}
-                    </text>
-                  )}
                   {hasDdm && (
-                    <text x={midX} y={midY - boxH / 2 + (hasTraffic ? 31 : 21)} textAnchor="middle" fill={ddmCol} fontSize={8.8} fontWeight={600}>
+                    <text x={midX} y={midY - boxH / 2 + 24} textAnchor="middle" fill={ddmCol} fontSize={8.8} fontWeight={600}>
                       {ddmText}
                     </text>
                   )}
