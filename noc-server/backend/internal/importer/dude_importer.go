@@ -1,0 +1,401 @@
+package importer
+
+import (
+	"database/sql"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"noc-server/internal/db"
+	"noc-server/internal/vault"
+)
+
+const (
+	dudeTypeMap        uint32 = 10
+	dudeTypeDevice     uint32 = 15
+	dudeTypeLink       uint32 = 31
+	dudeTypeDataSource uint32 = 41
+	dudeTypeSnmpProf   uint32 = 58
+	dudeTypeMapElement uint32 = 74
+
+	// Tags comuns M2
+	tagID   uint32 = 0xfe0001
+	tagName uint32 = 0xfe0010
+
+	// Tags Device (Type 15)
+	tagDevAddrs       uint32 = 0x101f40
+	tagDevUsername    uint32 = 0x101f46
+	tagDevPassword    uint32 = 0x101f47
+	tagDevSnmpProfile uint32 = 0x101f4e
+
+	// Tags SnmpProfile (Type 58)
+	tagSnmpVer       uint32 = 0x113c68
+	tagSnmpCommunity uint32 = 0x113c69
+	tagSnmpPort      uint32 = 0x113c6a
+
+	// Tags MapElement (Type 74)
+	tagElemMapID    uint32 = 0x105dc0
+	tagElemItemID   uint32 = 0x105dc4
+	tagElemX        uint32 = 0x105dc5
+	tagElemY        uint32 = 0x105dc6
+	tagElemItemType uint32 = 0x105dc7
+	tagElemFirstID  uint32 = 0x105ddb
+	tagElemSecondID uint32 = 0x105ddc
+
+	// Tags Link (Type 31)
+	tagLinkMasterDev uint32 = 0x1055f1
+	tagLinkMasterIf  uint32 = 0x1055f2
+	tagLinkSpeed     uint32 = 0x1055f3
+	tagLinkMapID     uint32 = 0x1055f4
+	tagLinkTxDataID  uint32 = 0x1055f8
+)
+
+// ImportSummary resume o resultado da importação do dude.db.
+type ImportSummary struct {
+	SnmpProfiles int `json:"snmp_profiles"`
+	Maps         int `json:"maps"`
+	DevicesNew   int `json:"devices_new"`
+	DevicesReuse int `json:"devices_reused"`
+	Nodes        int `json:"nodes"`
+	Links        int `json:"links"`
+	ParseErrors  int `json:"parse_errors"`
+}
+
+var ifNameCleanRegex = regexp.MustCompile(`^!?\s*(.+?)\s*(?:\(\d+\))?\s+@\s+.*$`)
+
+// ImportDudeDB lê um arquivo dude.db (read-only) e importa perfis SNMP, dispositivos
+// (deduplicados por IP), mapas, nós e links para o noc.db.
+func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*ImportSummary, error) {
+	dsn := fmt.Sprintf("file:%s?mode=ro", dudeDBPath)
+	srcDB, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao abrir dude.db: %w", err)
+	}
+	defer srcDB.Close()
+
+	rows, err := srcDB.Query(`SELECT id, obj FROM objs`)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao consultar tabela objs do dude.db: %w", err)
+	}
+	defer rows.Close()
+
+	summary := &ImportSummary{}
+
+	snmpProfiles := make(map[uint32]*M2Object)
+	maps := make(map[uint32]*M2Object)
+	devices := make(map[uint32]*M2Object)
+	mapElements := make(map[uint32]*M2Object)
+	links := make(map[uint32]*M2Object)
+	dataSources := make(map[uint32]*M2Object)
+
+	for rows.Next() {
+		var id uint32
+		var blob []byte
+		if err := rows.Scan(&id, &blob); err != nil {
+			continue
+		}
+		m2, err := ParseM2(blob)
+		if err != nil {
+			summary.ParseErrors++
+			continue
+		}
+		switch m2.TypeID {
+		case dudeTypeSnmpProf:
+			snmpProfiles[id] = m2
+		case dudeTypeMap:
+			maps[id] = m2
+		case dudeTypeDevice:
+			devices[id] = m2
+		case dudeTypeMapElement:
+			mapElements[id] = m2
+		case dudeTypeLink:
+			links[id] = m2
+		case dudeTypeDataSource:
+			dataSources[id] = m2
+		}
+	}
+
+	now := time.Now().Unix()
+
+	tx, err := store.Noc.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// 1. Perfis SNMP
+	snmpIDMap := make(map[uint32]int64)
+	for legacyID, obj := range snmpProfiles {
+		name := strings.TrimSpace(obj.Str(tagName))
+		if name == "" {
+			name = fmt.Sprintf("dude-snmp-%d", legacyID)
+		}
+		verCode, _ := obj.U32(tagSnmpVer)
+		ver := "v2c"
+		if verCode == 0 {
+			ver = "v1"
+		} else if verCode == 3 {
+			ver = "v3"
+		}
+		port, ok := obj.U32(tagSnmpPort)
+		if !ok || port == 0 {
+			port = 161
+		}
+		comm := obj.Str(tagSnmpCommunity)
+		commEnc, _ := cipher.Encrypt([]byte(comm))
+
+		var newID int64
+		err := tx.QueryRow(`SELECT id FROM snmp_profiles WHERE name = ?`, name).Scan(&newID)
+		if err != nil {
+			res, err := tx.Exec(
+				`INSERT INTO snmp_profiles (name, version, port, community_enc, legacy_dude_id) VALUES (?, ?, ?, ?, ?)`,
+				name, ver, port, commEnc, legacyID,
+			)
+			if err == nil {
+				newID, _ = res.LastInsertId()
+				summary.SnmpProfiles++
+			}
+		}
+		if newID > 0 {
+			snmpIDMap[legacyID] = newID
+		}
+	}
+
+	// 2. Mapas
+	mapIDMap := make(map[uint32]int64)
+	for legacyID, obj := range maps {
+		name := strings.TrimSpace(obj.Str(tagName))
+		if name == "" {
+			name = fmt.Sprintf("Mapa %d", legacyID)
+		}
+		res, err := tx.Exec(
+			`INSERT INTO maps (name, description, legacy_dude_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			name, "Importado do The Dude", legacyID, now, now,
+		)
+		if err == nil {
+			id, _ := res.LastInsertId()
+			mapIDMap[legacyID] = id
+			summary.Maps++
+		}
+	}
+
+	// 3. Dispositivos Globais (Deduplicação automática por primary_ip!)
+	ipToDeviceID := make(map[string]int64)
+	dudeDevToNewID := make(map[uint32]int64)
+
+	// Carregar IPs já existentes no noc.db
+	existingRows, err := tx.Query(`SELECT id, primary_ip FROM devices`)
+	if err == nil {
+		for existingRows.Next() {
+			var did int64
+			var dip string
+			if err := existingRows.Scan(&did, &dip); err == nil {
+				ipToDeviceID[dip] = did
+			}
+		}
+		existingRows.Close()
+	}
+
+	for legacyID, obj := range devices {
+		name := strings.TrimSpace(obj.Str(tagName))
+		if name == "" {
+			name = fmt.Sprintf("Device-%d", legacyID)
+		}
+		addrs := obj.U32Arr(tagDevAddrs)
+		primaryIP := "0.0.0.0"
+		if len(addrs) > 0 {
+			primaryIP = Uint32ToIPv4(addrs[0])
+		}
+
+		if primaryIP != "0.0.0.0" {
+			if existingID, found := ipToDeviceID[primaryIP]; found {
+				dudeDevToNewID[legacyID] = existingID
+				summary.DevicesReuse++
+				continue
+			}
+		}
+
+		var snmpProfileID *int64
+		if profLegacy, ok := obj.U32(tagDevSnmpProfile); ok {
+			if mapped, exists := snmpIDMap[profLegacy]; exists {
+				v := mapped
+				snmpProfileID = &v
+			}
+		}
+
+		devType := guessDeviceType(name)
+		res, err := tx.Exec(`
+			INSERT INTO devices (name, primary_ip, device_type, snmp_profile_id, legacy_dude_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			name, primaryIP, devType, snmpProfileID, legacyID, now, now,
+		)
+		if err != nil {
+			continue
+		}
+		newDevID, _ := res.LastInsertId()
+		if primaryIP != "0.0.0.0" {
+			ipToDeviceID[primaryIP] = newDevID
+		}
+		dudeDevToNewID[legacyID] = newDevID
+		summary.DevicesNew++
+
+		// Salvar credenciais do cofre se presentes no dispositivo do Dude
+		user := obj.Str(tagDevUsername)
+		pass := obj.Str(tagDevPassword)
+		if user != "" || pass != "" {
+			passEnc, _ := cipher.Encrypt([]byte(pass))
+			_, _ = tx.Exec(
+				`INSERT OR IGNORE INTO device_credentials (device_id, username, password_enc, updated_at) VALUES (?, ?, ?, ?)`,
+				newDevID, user, passEnc, now,
+			)
+		}
+	}
+
+	// 4. Nós no Mapa (Type 74 com itemType == 15)
+	elemToNodeID := make(map[uint32]int64)
+	for elemID, elem := range mapElements {
+		itemType, ok := elem.U32(tagElemItemType)
+		if !ok || itemType != dudeTypeDevice {
+			continue
+		}
+		dudeMapID, _ := elem.U32(tagElemMapID)
+		dudeDevID, _ := elem.U32(tagElemItemID)
+		newMapID, okMap := mapIDMap[dudeMapID]
+		newDevID, okDev := dudeDevToNewID[dudeDevID]
+		if !okMap || !okDev {
+			continue
+		}
+
+		x, _ := elem.I32(tagElemX)
+		y, _ := elem.I32(tagElemY)
+
+		res, err := tx.Exec(
+			`INSERT OR IGNORE INTO map_nodes (map_id, device_id, x, y) VALUES (?, ?, ?, ?)`,
+			newMapID, newDevID, float64(x), float64(y),
+		)
+		if err == nil {
+			nodeID, _ := res.LastInsertId()
+			if nodeID == 0 {
+				// Caso já exista (dispositivo duplicado no mesmo mapa do Dude), reutiliza o nó
+				_ = tx.QueryRow(`SELECT id FROM map_nodes WHERE map_id = ? AND device_id = ?`, newMapID, newDevID).Scan(&nodeID)
+			} else {
+				summary.Nodes++
+			}
+			if nodeID > 0 {
+				elemToNodeID[elemID] = nodeID
+			}
+		}
+	}
+
+	// 5. Links (Type 74 com itemType == 31 + objeto Link Type 31)
+	// Controla múltiplos cabos entre o mesmo par de nós para aplicar curve_offset automático!
+	pairCount := make(map[string]int)
+	for _, elem := range mapElements {
+		itemType, ok := elem.U32(tagElemItemType)
+		if !ok || itemType != dudeTypeLink {
+			continue
+		}
+		dudeMapID, _ := elem.U32(tagElemMapID)
+		dudeLinkID, _ := elem.U32(tagElemItemID)
+		firstElemID, _ := elem.U32(tagElemFirstID)
+		secondElemID, _ := elem.U32(tagElemSecondID)
+
+		newMapID, okMap := mapIDMap[dudeMapID]
+		srcNodeID, okSrc := elemToNodeID[firstElemID]
+		dstNodeID, okDst := elemToNodeID[secondElemID]
+		if !okMap || !okSrc || !okDst {
+			continue
+		}
+
+		linkObj := links[dudeLinkID]
+		var masterDevID *int64
+		var ifIndex int
+		var ifName string
+		speedMbps := 1000
+
+		if linkObj != nil {
+			if mDevLegacy, ok := linkObj.U32(tagLinkMasterDev); ok {
+				if mapped, exists := dudeDevToNewID[mDevLegacy]; exists {
+					v := mapped
+					masterDevID = &v
+				}
+			}
+			if idx, ok := linkObj.U32(tagLinkMasterIf); ok {
+				ifIndex = int(idx)
+			}
+			if spd, ok := linkObj.U64(tagLinkSpeed); ok && spd > 0 {
+				speedMbps = int(spd / 1_000_000)
+			}
+			if txDataID, ok := linkObj.U32(tagLinkTxDataID); ok {
+				if ds, exists := dataSources[txDataID]; exists {
+					ifName = extractIfName(ds.Str(tagName))
+				}
+			}
+		}
+
+		// Gera curve_offset automático para múltiplos cabos entre o mesmo par
+		a, b := srcNodeID, dstNodeID
+		if a > b {
+			a, b = b, a
+		}
+		pairKey := fmt.Sprintf("%d:%d:%d", newMapID, a, b)
+		cnt := pairCount[pairKey]
+		pairCount[pairKey] = cnt + 1
+
+		var curveOffset float64
+		if cnt > 0 {
+			sign := 1.0
+			if cnt%2 == 0 {
+				sign = -1.0
+			}
+			step := float64((cnt + 1) / 2)
+			curveOffset = sign * step * 55.0
+		}
+
+		_, err := tx.Exec(`
+			INSERT INTO links (map_id, src_node_id, dst_node_id, master_device_id, src_if_index, src_if_name, curve_offset, speed_mbps, legacy_dude_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			newMapID, srcNodeID, dstNodeID, masterDevID, ifIndex, ifName, curveOffset, speedMbps, dudeLinkID, now,
+		)
+		if err == nil {
+			summary.Links++
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return summary, nil
+}
+
+func extractIfName(dsName string) string {
+	// Ex: "!%Eth-Trunk100 (39) @ 6730 Ceilandia tx" -> "Eth-Trunk100"
+	clean := strings.TrimSuffix(strings.TrimSuffix(dsName, " tx"), " rx")
+	// Remove prefixo tipo "!%" ou "!6" que o Dude coloca
+	if strings.HasPrefix(clean, "!") && len(clean) > 2 {
+		clean = clean[2:]
+	}
+	if m := ifNameCleanRegex.FindStringSubmatch(clean); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	return strings.TrimSpace(clean)
+}
+
+func guessDeviceType(name string) string {
+	u := strings.ToUpper(name)
+	switch {
+	case strings.Contains(u, "OLT"):
+		return "olt"
+	case strings.Contains(u, "ONU"):
+		return "onu"
+	case strings.Contains(u, "SW") || strings.Contains(u, "CRS") || strings.Contains(u, "6730") || strings.Contains(u, "6720") || strings.Contains(u, "NEXUS"):
+		return "switch"
+	case strings.Contains(u, "PROXMOX") || strings.Contains(u, "SRV") || strings.Contains(u, "ZABBIX") || strings.Contains(u, "VM"):
+		return "server"
+	default:
+		return "router"
+	}
+}

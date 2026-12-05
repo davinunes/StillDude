@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 interface NocMap {
   id: number
@@ -44,8 +44,6 @@ interface Link {
   speed_mbps: number
   rx_bps: number
   tx_bps: number
-  rx_dbm?: number | null
-  tx_dbm?: number | null
 }
 
 interface Topology {
@@ -68,8 +66,12 @@ function statusColor(status?: string) {
   }
 }
 
-function bezierPath(x1: number, y1: number, x2: number, y2: number, offset: number) {
-  if (offset === 0) return `M ${x1} ${y1} L ${x2} ${y2}`
+function formatSpeed(mbps: number) {
+  if (mbps >= 1000) return `${mbps / 1000}G`
+  return `${mbps}M`
+}
+
+function bezierGeometry(x1: number, y1: number, x2: number, y2: number, offset: number) {
   const mx = (x1 + x2) / 2
   const my = (y1 + y2) / 2
   const dx = x2 - x1
@@ -77,46 +79,93 @@ function bezierPath(x1: number, y1: number, x2: number, y2: number, offset: numb
   const len = Math.hypot(dx, dy) || 1
   const cx = mx - (dy / len) * offset
   const cy = my + (dx / len) * offset
-  return `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`
+  const midX = 0.25 * x1 + 0.5 * cx + 0.25 * x2
+  const midY = 0.25 * y1 + 0.5 * cy + 0.25 * y2
+  const path = offset === 0 ? `M ${x1} ${y1} L ${x2} ${y2}` : `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`
+  return { path, midX, midY }
 }
 
 export default function App() {
   const [maps, setMaps] = useState<NocMap[]>([])
   const [activeMapId, setActiveMapId] = useState<number | null>(null)
   const [topo, setTopo] = useState<Topology | null>(null)
+  const [pan, setPan] = useState({ x: 80, y: 80 })
+  const [zoom, setZoom] = useState(1)
+  const [importing, setImporting] = useState(false)
+  const [importMsg, setImportMsg] = useState<string | null>(null)
+  const draggingCanvas = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const draggingNode = useRef<{ nodeId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
+  const loadMaps = (selectLast = false) => {
     fetch('/api/maps')
       .then((r) => r.json())
       .then((list: NocMap[]) => {
         setMaps(list)
-        if (list.length > 0) setActiveMapId(list[0].id)
+        if (list.length > 0 && (activeMapId == null || selectLast)) {
+          setActiveMapId(selectLast ? list[list.length - 1].id : list[0].id)
+        }
       })
       .catch(() => {})
+  }
+
+  useEffect(() => {
+    loadMaps()
   }, [])
 
   useEffect(() => {
     if (activeMapId == null) return
     fetch(`/api/maps/${activeMapId}/topology`)
       .then((r) => r.json())
-      .then(setTopo)
+      .then((data: Topology) => {
+        setTopo(data)
+        if (data.nodes && data.nodes.length > 0) {
+          const xs = data.nodes.map((n) => n.x)
+          const ys = data.nodes.map((n) => n.y)
+          const minX = Math.min(...xs)
+          const minY = Math.min(...ys)
+          setPan({ x: 120 - minX, y: 120 - minY })
+          setZoom(1)
+        }
+      })
       .catch(() => {})
   }, [activeMapId])
+
+  const handleImportFile = async (file: File) => {
+    setImporting(true)
+    setImportMsg(null)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await fetch('/api/import/dude', { method: 'POST', body: fd })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Erro ao importar')
+      setImportMsg(
+        `Importado: ${data.maps} mapas, ${data.devices_new} devices novos (${data.devices_reused} reutilizados), ${data.links} links`
+      )
+      loadMaps(true)
+    } catch (err: unknown) {
+      setImportMsg(`Erro: ${err instanceof Error ? err.message : 'falha na importação'}`)
+    } finally {
+      setImporting(false)
+    }
+  }
 
   const nodeById = new Map<number, MapNode>()
   topo?.nodes.forEach((n) => nodeById.set(n.id, n))
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#060b16' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#060b16', userSelect: 'none' }}>
       <header
         style={{
-          height: 48,
+          height: 50,
           borderBottom: '1px solid #1e293b',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0 16px',
-          background: '#091122'
+          background: '#091122',
+          gap: 12
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -129,7 +178,8 @@ export default function App() {
               color: '#e2e8f0',
               border: '1px solid #334155',
               borderRadius: 6,
-              padding: '4px 10px'
+              padding: '5px 10px',
+              maxWidth: 280
             }}
           >
             {maps.map((m) => (
@@ -138,10 +188,41 @@ export default function App() {
               </option>
             ))}
           </select>
+          <span style={{ fontSize: 12, color: '#64748b' }}>
+            {topo ? `${topo.nodes.length} nós • ${topo.links.length} links` : ''}
+          </span>
         </div>
-        <span style={{ fontSize: 12, color: '#64748b' }}>
-          Etapa 1 • Base Dark NOC (SVG + Curvas Bezier)
-        </span>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {importMsg && <span style={{ fontSize: 12, color: '#34d399' }}>{importMsg}</span>}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".db"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) handleImportFile(f)
+              e.target.value = ''
+            }}
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importing}
+            style={{
+              background: '#1d4ed8',
+              color: '#fff',
+              border: 'none',
+              borderRadius: 6,
+              padding: '6px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            {importing ? 'Importando...' : 'Importar dude.db'}
+          </button>
+        </div>
       </header>
 
       <main
@@ -149,59 +230,125 @@ export default function App() {
           flex: 1,
           position: 'relative',
           overflow: 'hidden',
+          cursor: draggingCanvas.current ? 'grabbing' : 'grab',
           backgroundImage: 'radial-gradient(#1e293b 1px, transparent 1px)',
-          backgroundSize: '24px 24px'
+          backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
+          backgroundPosition: `${pan.x}px ${pan.y}px`
+        }}
+        onWheel={(e) => {
+          e.preventDefault()
+          const factor = e.deltaY < 0 ? 1.1 : 0.9
+          setZoom((z) => Math.min(3, Math.max(0.2, z * factor)))
+        }}
+        onMouseDown={(e) => {
+          if (e.button !== 0) return
+          draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+        }}
+        onMouseMove={(e) => {
+          if (draggingNode.current && topo) {
+            const dx = (e.clientX - draggingNode.current.startX) / zoom
+            const dy = (e.clientY - draggingNode.current.startY) / zoom
+            const nx = Math.round(draggingNode.current.origX + dx)
+            const ny = Math.round(draggingNode.current.origY + dy)
+            const targetId = draggingNode.current.nodeId
+            setTopo({
+              ...topo,
+              nodes: topo.nodes.map((n) => (n.id === targetId ? { ...n, x: nx, y: ny } : n))
+            })
+            return
+          }
+          if (draggingCanvas.current) {
+            setPan({
+              x: draggingCanvas.current.origX + (e.clientX - draggingCanvas.current.startX),
+              y: draggingCanvas.current.origY + (e.clientY - draggingCanvas.current.startY)
+            })
+          }
+        }}
+        onMouseUp={() => {
+          if (draggingNode.current && topo) {
+            const moved = topo.nodes.find((n) => n.id === draggingNode.current?.nodeId)
+            if (moved) {
+              fetch(`/api/nodes/${moved.id}/position`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ x: moved.x, y: moved.y })
+              }).catch(() => {})
+            }
+          }
+          draggingNode.current = null
+          draggingCanvas.current = null
         }}
       >
         <svg width="100%" height="100%">
-          {topo?.groups.map((g) => (
-            <g key={g.id}>
-              <rect
-                x={g.x}
-                y={g.y}
-                width={g.width}
-                height={g.height}
-                rx={10}
-                fill="rgba(15, 23, 42, 0.35)"
-                stroke={g.color}
-                strokeDasharray="6 4"
-                strokeWidth={1.2}
-              />
-              <text x={g.x + 12} y={g.y - 8} fill="#93c5fd" fontSize={12} fontWeight={600}>
-                {g.title}
-              </text>
-            </g>
-          ))}
-
-          {topo?.links.map((l) => {
-            const src = nodeById.get(l.src_node_id)
-            const dst = nodeById.get(l.dst_node_id)
-            if (!src || !dst) return null
-            return (
-              <path
-                key={l.id}
-                d={bezierPath(src.x, src.y, dst.x, dst.y, l.curve_offset)}
-                fill="none"
-                stroke="#475569"
-                strokeWidth={2}
-              />
-            )
-          })}
-
-          {topo?.nodes.map((n) => {
-            const color = statusColor(n.device?.status)
-            return (
-              <g key={n.id} transform={`translate(${n.x}, ${n.y})`}>
-                <circle r={24} fill="#091122" stroke={color} strokeWidth={2.5} />
-                <text y={40} textAnchor="middle" fill="#e2e8f0" fontSize={12} fontWeight={600}>
-                  {n.custom_label || n.device?.name}
-                </text>
-                <text y={54} textAnchor="middle" fill="#38bdf8" fontSize={11}>
-                  {n.device?.primary_ip}
+          <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+            {topo?.groups.map((g) => (
+              <g key={g.id}>
+                <rect
+                  x={g.x}
+                  y={g.y}
+                  width={g.width}
+                  height={g.height}
+                  rx={10}
+                  fill="rgba(15, 23, 42, 0.35)"
+                  stroke={g.color}
+                  strokeDasharray="6 4"
+                  strokeWidth={1.2}
+                />
+                <text x={g.x + 12} y={g.y - 8} fill="#93c5fd" fontSize={12} fontWeight={600}>
+                  {g.title}
                 </text>
               </g>
-            )
-          })}
+            ))}
+
+            {topo?.links.map((l) => {
+              const src = nodeById.get(l.src_node_id)
+              const dst = nodeById.get(l.dst_node_id)
+              if (!src || !dst) return null
+              const { path, midX, midY } = bezierGeometry(src.x, src.y, dst.x, dst.y, l.curve_offset)
+              const label = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
+              return (
+                <g key={l.id}>
+                  <path d={path} fill="none" stroke="#475569" strokeWidth={2} />
+                  <rect
+                    x={midX - 54}
+                    y={midY - 11}
+                    width={108}
+                    height={22}
+                    rx={4}
+                    fill="#0f172a"
+                    stroke="#334155"
+                    strokeWidth={1}
+                  />
+                  <text x={midX} y={midY + 4} textAnchor="middle" fill="#cbd5e1" fontSize={10}>
+                    {label.slice(0, 18)}
+                  </text>
+                </g>
+              )
+            })}
+
+            {topo?.nodes.map((n) => {
+              const color = statusColor(n.device?.status)
+              return (
+                <g
+                  key={n.id}
+                  transform={`translate(${n.x}, ${n.y})`}
+                  style={{ cursor: 'move' }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation()
+                    draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
+                  }}
+                >
+                  <circle r={24} fill="#091122" stroke={color} strokeWidth={2.5} />
+                  <text y={40} textAnchor="middle" fill="#e2e8f0" fontSize={12} fontWeight={600}>
+                    {n.custom_label || n.device?.name}
+                  </text>
+                  <text y={54} textAnchor="middle" fill="#38bdf8" fontSize={11}>
+                    {n.device?.primary_ip}
+                  </text>
+                </g>
+              )
+            })}
+          </g>
         </svg>
       </main>
     </div>
