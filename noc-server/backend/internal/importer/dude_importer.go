@@ -15,7 +15,9 @@ import (
 
 const (
 	dudeTypeMap        uint32 = 10
+	dudeTypeProbe      uint32 = 13
 	dudeTypeDevice     uint32 = 15
+	dudeTypeNotif      uint32 = 24
 	dudeTypeLink       uint32 = 31
 	dudeTypeDataSource uint32 = 41
 	dudeTypeSnmpProf   uint32 = 58
@@ -52,6 +54,14 @@ const (
 	tagLinkSpeed     uint32 = 0x1055f3
 	tagLinkMapID     uint32 = 0x1055f4
 	tagLinkTxDataID  uint32 = 0x1055f8
+
+	// Tags Probe (Type 13) e Notification (Type 24)
+	tagProbeKind    uint32 = 0x1036b0
+	tagProbePort    uint32 = 0x1036b2
+	tagProbeTimeout uint32 = 0x1036b6
+
+	tagNotifKind uint32 = 0x103e81
+	tagNotifCmd  uint32 = 0x103e83
 )
 
 // ImportSummary resume o resultado da importação do dude.db.
@@ -60,12 +70,20 @@ type ImportSummary struct {
 	Maps         int `json:"maps"`
 	DevicesNew   int `json:"devices_new"`
 	DevicesReuse int `json:"devices_reused"`
-	Nodes        int `json:"nodes"`
-	Links        int `json:"links"`
-	ParseErrors  int `json:"parse_errors"`
+	Nodes         int `json:"nodes"`
+	Links         int `json:"links"`
+	Probes        int `json:"probes"`
+	Services      int `json:"services"`
+	Notifications int `json:"notifications"`
+	ParseErrors   int `json:"parse_errors"`
 }
 
-var ifNameCleanRegex = regexp.MustCompile(`^!?\s*(.+?)\s*(?:\(\d+\))?\s+@\s+.*$`)
+var (
+	ifNameCleanRegex = regexp.MustCompile(`^!?\s*(.+?)\s*(?:\(\d+\))?\s+@\s+.*$`)
+	tgKeyRegex       = regexp.MustCompile(`:local\s+key\s+"([^"]+)"`)
+	tgChatRegex      = regexp.MustCompile(`:local\s+chat\s+"([^"]+)"`)
+	httpUrlRegex     = regexp.MustCompile(`https?://[^\s"'\)]+`)
+)
 
 // ImportDudeDB lê um arquivo dude.db (read-only) e importa perfis SNMP, dispositivos
 // (deduplicados por IP), mapas, nós e links para o noc.db.
@@ -91,6 +109,8 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 	mapElements := make(map[uint32]*M2Object)
 	links := make(map[uint32]*M2Object)
 	dataSources := make(map[uint32]*M2Object)
+	dudeProbes := make(map[uint32]*M2Object)
+	dudeNotifs := make(map[uint32]*M2Object)
 	otherObjects := make(map[uint32]*M2Object)
 
 	for rows.Next() {
@@ -117,6 +137,10 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 			links[id] = m2
 		case dudeTypeDataSource:
 			dataSources[id] = m2
+		case dudeTypeProbe:
+			dudeProbes[id] = m2
+		case dudeTypeNotif:
+			dudeNotifs[id] = m2
 		default:
 			otherObjects[id] = m2
 		}
@@ -454,6 +478,131 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		)
 		if err == nil {
 			summary.Links++
+		}
+	}
+
+	// 6. Probes (Type 13: ICMP e TCP)
+	probeNameToID := make(map[string]int64)
+	if pRows, perr := tx.Query(`SELECT id, LOWER(name) FROM probes`); perr == nil {
+		for pRows.Next() {
+			var pid int64
+			var pname string
+			if pRows.Scan(&pid, &pname) == nil {
+				probeNameToID[pname] = pid
+			}
+		}
+		_ = pRows.Close()
+	}
+	for _, pobj := range dudeProbes {
+		pname := strings.TrimSpace(pobj.Str(tagName))
+		if pname == "" {
+			continue
+		}
+		kind, _ := pobj.U32(tagProbeKind)
+		port, _ := pobj.U32(tagProbePort)
+		timeoutMs, _ := pobj.U32(tagProbeTimeout)
+		if timeoutMs == 0 {
+			timeoutMs = 2000
+		}
+		var pType, cfgJSON string
+		if kind == 1 || strings.EqualFold(pname, "ping") {
+			pType = "icmp"
+			cfgJSON = fmt.Sprintf(`{"count":3,"timeout_ms":%d}`, timeoutMs)
+		} else if kind == 3 && port > 0 {
+			pType = "tcp"
+			cfgJSON = fmt.Sprintf(`{"port":%d,"timeout_ms":%d}`, port, timeoutMs)
+		} else {
+			continue
+		}
+		low := strings.ToLower(pname)
+		if _, exists := probeNameToID[low]; exists {
+			continue
+		}
+		res, err := tx.Exec(`INSERT OR IGNORE INTO probes (name, probe_type, config_json, interval_s, builtin) VALUES (?, ?, ?, 30, 0)`, pname, pType, cfgJSON)
+		if err == nil {
+			if pid, _ := res.LastInsertId(); pid > 0 {
+				probeNameToID[low] = pid
+				summary.Probes++
+			}
+		}
+	}
+
+	// 7. Device Services (Type 41: "<probe> @ <device>")
+	devNameToID := make(map[string]int64)
+	for dudeDevID, obj := range devices {
+		if newID, ok := dudeDevToNewID[dudeDevID]; ok {
+			dName := strings.ToLower(strings.TrimSpace(obj.Str(tagName)))
+			if dName != "" {
+				devNameToID[dName] = newID
+			}
+		}
+	}
+	for _, ds := range dataSources {
+		raw := strings.TrimSpace(ds.Str(tagName))
+		if raw == "" || strings.HasPrefix(raw, "!") {
+			continue
+		}
+		parts := strings.SplitN(raw, " @ ", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		pKey := strings.ToLower(strings.TrimSpace(parts[0]))
+		dKey := strings.ToLower(strings.TrimSpace(parts[1]))
+		pid, okP := probeNameToID[pKey]
+		if !okP && pKey == "ping" {
+			pid, okP = probeNameToID["ping (icmp)"]
+		}
+		did, okD := devNameToID[dKey]
+		if !okP || !okD {
+			continue
+		}
+		if res, err := tx.Exec(`INSERT OR IGNORE INTO device_probes (device_id, probe_id, enabled) VALUES (?, ?, 1)`, did, pid); err == nil {
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				summary.Services++
+			}
+		}
+	}
+
+	// 8. Notifications "execute on server" (Type 24 com kind == 7) -> importados desabilitados por segurança
+	for _, nobj := range dudeNotifs {
+		kind, _ := nobj.U32(tagNotifKind)
+		if kind != 7 {
+			continue
+		}
+		nName := strings.TrimSpace(nobj.Str(tagName))
+		cmd := nobj.Str(tagNotifCmd)
+		if nName == "" || cmd == "" {
+			continue
+		}
+		var chType, targetURL, bodyTpl string
+		if mKey := tgKeyRegex.FindStringSubmatch(cmd); len(mKey) == 2 {
+			chType = "telegram"
+			targetURL = fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", mKey[1])
+			chatID := ""
+			if mChat := tgChatRegex.FindStringSubmatch(cmd); len(mChat) == 2 {
+				chatID = mChat[1]
+			}
+			bodyTpl = fmt.Sprintf(`{"chat_id":"%s","parse_mode":"Markdown","text":"👨‍💻 *NOC Topology*\n\nDispositivo: *{{.DeviceName}}* ({{.DeviceIP}})\n💬 {{.Notes}}\n{{.ProbeName}}: *{{.Status}}*\nTempo fora: {{.Downtime}}\n{{.Emoji}}"}`, chatID)
+		} else if u := httpUrlRegex.FindString(cmd); u != "" {
+			chType = "webhook"
+			targetURL = u
+			bodyTpl = `{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","probe":"{{.ProbeName}}","status":"{{.Status}}","message":"{{.Message}}"}`
+		} else {
+			continue
+		}
+		var exists int
+		if tx.QueryRow(`SELECT COUNT(*) FROM notification_channels WHERE name = ?`, nName).Scan(&exists) == nil && exists > 0 {
+			continue
+		}
+		urlEnc, err := cipher.Encrypt([]byte(targetURL))
+		if err != nil {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO notification_channels (name, channel_type, url_enc, method, body_template, enabled) VALUES (?, ?, ?, 'POST', ?, 0)`,
+			nName, chType, urlEnc, bodyTpl,
+		); err == nil {
+			summary.Notifications++
 		}
 	}
 

@@ -137,9 +137,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_map_nodes_unique_dev ON map_nodes(map_id, 
 -- ============================================================================
 -- 5. LINKS / CONEXÕES (Múltiplos cabos paralelos + Curvas Bezier + DDM Óptico)
 -- ============================================================================
+CREATE TABLE IF NOT EXISTS lags (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    map_id          INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    color           TEXT NOT NULL DEFAULT '#a855f7',
+    created_at      INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS links (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     map_id          INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+    lag_id          INTEGER REFERENCES lags(id) ON DELETE SET NULL,
     src_node_id     INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
     dst_node_id     INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
 

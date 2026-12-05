@@ -59,6 +59,9 @@ interface Link {
   rx_bps: number
   tx_bps: number
   oper_status?: string
+  lag_id?: number | null
+  lag_name?: string
+  lag_color?: string
 }
 
 interface Topology {
@@ -121,8 +124,10 @@ export default function App() {
   const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
+  const [aggregatingFromLinkId, setAggregatingFromLinkId] = useState<number | null>(null)
   const [mouseSvgPos, setMouseSvgPos] = useState<{ x: number; y: number } | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
+  const [linkCtx, setLinkCtx] = useState<{ x: number; y: number; link: Link } | null>(null)
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device'; id: number; title: string; x: number; y: number } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
@@ -367,6 +372,14 @@ export default function App() {
               </button>
             </span>
           )}
+          {aggregatingFromLinkId != null && (
+            <span style={{ fontSize: 12, color: '#e9d5ff', background: '#581c87', padding: '3px 8px', borderRadius: 5 }}>
+              Clique no 2º link para agregar (LAG){' '}
+              <button onClick={() => setAggregatingFromLinkId(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', marginLeft: 4 }}>
+                Cancelar
+              </button>
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -446,6 +459,7 @@ export default function App() {
           }}
           onMouseDown={(e) => {
             setCtxMenu(null)
+            setLinkCtx(null)
             setCanvasCtx(null)
             if (e.button !== 0) return
             draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
@@ -453,6 +467,7 @@ export default function App() {
           onContextMenu={(e) => {
             e.preventDefault()
             setCtxMenu(null)
+            setLinkCtx(null)
             if (activeMapId == null) return
             const rect = e.currentTarget.getBoundingClientRect()
             const mapX = Math.round((e.clientX - rect.left - pan.x) / (zoom * SPREAD))
@@ -460,7 +475,7 @@ export default function App() {
             setCanvasCtx({ screenX: e.clientX, screenY: e.clientY, mapX, mapY })
           }}
         onMouseMove={(e) => {
-          if (linkingFromNodeId != null) {
+          if (linkingFromNodeId != null || aggregatingFromLinkId != null) {
             const rect = e.currentTarget.getBoundingClientRect()
             setMouseSvgPos({
               x: (e.clientX - rect.left - pan.x) / zoom,
@@ -638,6 +653,26 @@ export default function App() {
                 />
               )
             })()}
+            {aggregatingFromLinkId != null && mouseSvgPos && (() => {
+              const lk = topo?.links.find((item) => item.id === aggregatingFromLinkId)
+              if (!lk) return null
+              const src = nodeById.get(lk.src_node_id)
+              const dst = nodeById.get(lk.dst_node_id)
+              if (!src || !dst) return null
+              const { midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, lk.curve_offset)
+              return (
+                <line
+                  x1={midX}
+                  y1={midY}
+                  x2={mouseSvgPos.x}
+                  y2={mouseSvgPos.y}
+                  stroke="#a855f7"
+                  strokeWidth={2.5}
+                  strokeDasharray="6 4"
+                  style={{ pointerEvents: 'none' }}
+                />
+              )
+            })()}
             {topo?.links.map((l) => {
               const src = nodeById.get(l.src_node_id)
               const dst = nodeById.get(l.dst_node_id)
@@ -645,24 +680,45 @@ export default function App() {
               const { path, midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, l.curve_offset)
               const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
               const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
-              const topLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
-              const strokeCol = l.oper_status === 'down' ? '#ef4444' : hasTraffic ? '#0284c7' : t.linkIdle
+              const baseLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
+              const topLabel = l.lag_id ? `[LAG] ${baseLabel}` : baseLabel
+              const strokeCol = l.oper_status === 'down' ? '#ef4444' : l.lag_id ? (l.lag_color || '#a855f7') : hasTraffic ? '#0284c7' : t.linkIdle
               const boxH = hasTraffic ? 28 : 19
               return (
                 <g
                   key={l.id}
-                  style={{ cursor: 'pointer' }}
+                  style={{ cursor: aggregatingFromLinkId ? 'crosshair' : 'pointer' }}
                   onClick={(e) => {
                     e.stopPropagation()
+                    if (aggregatingFromLinkId != null && aggregatingFromLinkId !== l.id && activeMapId != null) {
+                      const lagName = window.prompt('Nome do Link Agregado (LAG):', 'LAG-Backbone') || 'LAG'
+                      fetch(`/api/maps/${activeMapId}/lags`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: lagName, link_ids: [aggregatingFromLinkId, l.id] })
+                      }).then(() => {
+                        setAggregatingFromLinkId(null)
+                        reloadCurrentTopo()
+                      })
+                      return
+                    }
                     setSelectedDevId(null)
                     setSelectedNodeId(null)
                     setSelectedLinkId(l.id)
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setCtxMenu(null)
+                    setCanvasCtx(null)
+                    setLinkCtx({ x: e.clientX, y: e.clientY, link: l })
                   }}
                   onMouseEnter={(e) => setHoverItem({ type: 'link', id: l.id, title: topLabel, x: e.clientX, y: e.clientY })}
                   onMouseLeave={() => setHoverItem(null)}
                 >
                   <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
-                  <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id ? 3 : 2} />
+                  <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id || l.lag_id ? 3 : 2} />
+                  {l.lag_id && <circle cx={midX} cy={midY} r={16} fill="none" stroke={l.lag_color || '#a855f7'} strokeWidth={1.8} strokeDasharray="3 2" />}
                   <rect
                     x={midX - 48}
                     y={midY - boxH / 2}
@@ -670,8 +726,8 @@ export default function App() {
                     height={boxH}
                     rx={4}
                     fill={t.linkBoxFill}
-                    stroke={t.border}
-                    strokeWidth={1}
+                    stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
+                    strokeWidth={l.lag_id ? 1.5 : 1}
                   />
                   <text x={midX} y={hasTraffic ? midY - 2 : midY + 3.5} textAnchor="middle" fill={t.text} fontSize={9.5}>
                     {topLabel.slice(0, 17)}
@@ -998,6 +1054,69 @@ export default function App() {
               }}
             >
               Remover deste Mapa
+            </div>
+          </div>
+        )}
+        {linkCtx && (
+          <div
+            style={{
+              position: 'fixed',
+              left: linkCtx.x,
+              top: linkCtx.y,
+              background: t.panelBg,
+              border: `1px solid ${t.border}`,
+              borderRadius: 8,
+              padding: 4,
+              minWidth: 195,
+              zIndex: 50,
+              boxShadow: '0 10px 25px rgba(0,0,0,0.4)',
+              fontSize: 12,
+              color: t.text
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
+              onClick={() => {
+                setSelectedDevId(null)
+                setSelectedNodeId(null)
+                setSelectedLinkId(linkCtx.link.id)
+                setLinkCtx(null)
+              }}
+            >
+              Propriedades do Link
+            </div>
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c084fc', fontWeight: 600 }}
+              onClick={() => {
+                setAggregatingFromLinkId(linkCtx.link.id)
+                setLinkCtx(null)
+              }}
+            >
+              Agregar Link (LAG) →
+            </div>
+            {linkCtx.link.lag_id && (
+              <div
+                style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fde68a' }}
+                onClick={() => {
+                  const lid = linkCtx.link.lag_id!
+                  setLinkCtx(null)
+                  fetch(`/api/lags/${lid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+                }}
+              >
+                Desfazer LAG ({linkCtx.link.lag_name || 'LAG'})
+              </div>
+            )}
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fca5a5', borderTop: `1px solid ${t.border}`, marginTop: 2 }}
+              onClick={() => {
+                const lid = linkCtx.link.id
+                setLinkCtx(null)
+                if (!window.confirm('Remover este cabo/link?')) return
+                fetch(`/api/links/${lid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+              }}
+            >
+              Excluir Link
             </div>
           </div>
         )}

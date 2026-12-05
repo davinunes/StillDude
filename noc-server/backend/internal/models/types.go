@@ -85,6 +85,9 @@ type Link struct {
 	RxDbm          *float64 `json:"rx_dbm"`
 	TxDbm          *float64 `json:"tx_dbm"`
 	OperStatus     string   `json:"oper_status"`
+	LagID          *int64   `json:"lag_id,omitempty"`
+	LagName        string   `json:"lag_name,omitempty"`
+	LagColor       string   `json:"lag_color,omitempty"`
 }
 
 // MapTopology agrega tudo que o Canvas precisa para renderizar um mapa de uma só vez.

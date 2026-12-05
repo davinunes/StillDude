@@ -63,6 +63,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
 		r.Delete("/links/{linkID}", s.handleDeleteLink)
+		r.Post("/maps/{mapID}/lags", s.handleCreateLag)
+		r.Delete("/lags/{lagID}", s.handleDeleteLag)
 
 		// Métricas (Sparkline 6h), Canais de Alarme, Chaves SSH Globais e Probes
 		r.Get("/metrics/sparkline", s.handleSparkline)
@@ -70,6 +72,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/channels", s.handleCreateChannel)
 		r.Delete("/channels/{channelID}", s.handleDeleteChannel)
 		r.Post("/channels/{channelID}/test", s.handleTestChannel)
+		r.Patch("/channels/{channelID}/toggle", s.handleToggleChannel)
 		r.Get("/ssh-keys", s.handleListSSHKeys)
 		r.Post("/ssh-keys", s.handleCreateSSHKey)
 		r.Delete("/ssh-keys/{keyID}", s.handleDeleteSSHKey)
@@ -218,20 +221,29 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Links
+	// Links (com suporte a LAGs)
 	lRows, err := s.store.Noc.Query(`
-		SELECT id, map_id, src_node_id, dst_node_id, master_device_id, src_if_index, src_if_name, dst_if_index, dst_if_name,
-		       curve_offset, link_type, speed_mbps, ddm_enabled, ddm_vendor, rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status
-		FROM links WHERE map_id = ?`, mapID)
+		SELECT l.id, l.map_id, l.src_node_id, l.dst_node_id, l.master_device_id, l.src_if_index, l.src_if_name, l.dst_if_index, l.dst_if_name,
+		       l.curve_offset, l.link_type, l.speed_mbps, l.ddm_enabled, l.ddm_vendor, l.rx_bps, l.tx_bps, l.rx_dbm, l.tx_dbm, l.oper_status,
+		       l.lag_id, COALESCE(lg.name, ''), COALESCE(lg.color, '')
+		FROM links l
+		LEFT JOIN lags lg ON lg.id = l.lag_id
+		WHERE l.map_id = ?`, mapID)
 	if err == nil {
 		defer lRows.Close()
 		topo.Links = make([]models.Link, 0)
 		for lRows.Next() {
 			var l models.Link
 			var ddmInt int
+			var lagID sql.NullInt64
 			if err := lRows.Scan(&l.ID, &l.MapID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
-				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.OperStatus); err == nil {
+				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.OperStatus,
+				&lagID, &l.LagName, &l.LagColor); err == nil {
 				l.DDMEnabled = ddmInt == 1
+				if lagID.Valid {
+					v := lagID.Int64
+					l.LagID = &v
+				}
 				topo.Links = append(topo.Links, l)
 			}
 		}
@@ -508,8 +520,8 @@ func (s *Server) handleImportDude(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleResetDB(w http.ResponseWriter, r *http.Request) {
 	nocTables := []string{
-		"links", "map_nodes", "map_groups", "maps",
-		"device_credentials", "probes", "alert_rules",
+		"links", "lags", "map_nodes", "map_groups", "maps",
+		"device_credentials", "ssh_keys", "device_probes", "probes", "alert_rules",
 		"devices", "snmp_profiles",
 	}
 	tx, err := s.store.Noc.Begin()
@@ -1186,5 +1198,59 @@ func (s *Server) handleDeleteDeviceProbe(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_, _ = s.store.Noc.Exec(`DELETE FROM device_probes WHERE id = ?`, dpID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	var req struct {
+		Name    string  `json:"name"`
+		Color   string  `json:"color"`
+		LinkIDs []int64 `json:"link_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.LinkIDs) < 2 {
+		writeErr(w, http.StatusBadRequest, "informe ao menos 2 link_ids")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = "LAG"
+	}
+	if req.Color == "" {
+		req.Color = "#a855f7"
+	}
+	res, err := s.store.Noc.Exec(`INSERT INTO lags (map_id, name, color, created_at) VALUES (?, ?, ?, ?)`, mapID, strings.TrimSpace(req.Name), req.Color, time.Now().Unix())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	lagID, _ := res.LastInsertId()
+	for _, lid := range req.LinkIDs {
+		_, _ = s.store.Noc.Exec(`UPDATE links SET lag_id = ? WHERE id = ? AND map_id = ?`, lagID, lid, mapID)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": lagID, "name": req.Name})
+}
+
+func (s *Server) handleDeleteLag(w http.ResponseWriter, r *http.Request) {
+	lagID, err := strconv.ParseInt(chi.URLParam(r, "lagID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "lagID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`UPDATE links SET lag_id = NULL WHERE lag_id = ?`, lagID)
+	_, _ = s.store.Noc.Exec(`DELETE FROM lags WHERE id = ?`, lagID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleToggleChannel(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "channelID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "channelID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`UPDATE notification_channels SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?`, id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

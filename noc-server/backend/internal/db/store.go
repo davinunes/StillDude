@@ -45,6 +45,7 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN fail_streak INTEGER NOT NULL DEFAULT 0`)
 	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN alerted_down INTEGER NOT NULL DEFAULT 0`)
 	_, _ = nocDB.Exec(`ALTER TABLE device_credentials ADD COLUMN ssh_key_id INTEGER REFERENCES ssh_keys(id) ON DELETE SET NULL`)
+	_, _ = nocDB.Exec(`ALTER TABLE links ADD COLUMN lag_id INTEGER REFERENCES lags(id) ON DELETE SET NULL`)
 
 	metricsDB, err := openSQLite(metricsPath)
 	if err != nil {

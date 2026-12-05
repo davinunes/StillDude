@@ -106,12 +106,23 @@ export function AlertsModal({ onClose }: Props) {
         <div style={{ borderTop: '1px solid #1e293b', paddingTop: 10 }}>
           <strong style={{ fontSize: 12, color: '#94a3b8' }}>Canais Cadastrados ({channels.length})</strong>
           {channels.map((ch) => (
-            <div key={ch.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: '#0f172a', borderRadius: 6, marginTop: 6 }}>
+            <div key={ch.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--noc-input, #0f172a)', borderRadius: 6, marginTop: 6 }}>
               <div>
-                <div style={{ fontWeight: 600 }}>{ch.name}</div>
+                <div style={{ fontWeight: 600 }}>
+                  {ch.name}{' '}
+                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, marginLeft: 4, background: ch.enabled ? '#14532d' : '#1e293b', color: ch.enabled ? '#86efac' : '#94a3b8' }}>
+                    {ch.enabled ? 'ATIVO' : 'INATIVO'}
+                  </span>
+                </div>
                 <div style={{ fontSize: 10, color: '#64748b' }}>{ch.channel_type.toUpperCase()}</div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  onClick={() => fetch(`/api/channels/${ch.id}/toggle`, { method: 'PATCH' }).then(load)}
+                  style={{ background: '#1e293b', color: ch.enabled ? '#fde68a' : '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                >
+                  {ch.enabled ? 'Desativar' : 'Ativar'}
+                </button>
                 <button
                   onClick={() => {
                     fetch(`/api/channels/${ch.id}/test`, { method: 'POST' })
