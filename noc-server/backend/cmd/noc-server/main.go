@@ -13,6 +13,7 @@ import (
 
 	"noc-server/internal/api"
 	"noc-server/internal/db"
+	"noc-server/internal/poller"
 	"noc-server/internal/vault"
 )
 
@@ -41,6 +42,11 @@ func main() {
 	}
 
 	srv := api.NewServer(store, cipher)
+	pollerCtx, pollerCancel := context.WithCancel(context.Background())
+	defer pollerCancel()
+	mgr := poller.NewManager(store, cipher)
+	go mgr.Start(pollerCtx)
+
 	httpServer := &http.Server{
 		Addr:              listenAddr,
 		Handler:           srv.Router(staticHandler),
@@ -61,6 +67,7 @@ func main() {
 	<-stop
 
 	log.Println("[NOC-SERVER] encerrando graciosamente...")
+	pollerCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)

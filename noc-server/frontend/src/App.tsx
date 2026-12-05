@@ -12,6 +12,7 @@ interface Device {
   primary_ip: string
   device_type: string
   status: string
+  latency_ms?: number
 }
 
 interface MapNode {
@@ -47,6 +48,7 @@ interface Link {
   speed_mbps: number
   rx_bps: number
   tx_bps: number
+  oper_status?: string
 }
 
 interface Topology {
@@ -72,6 +74,13 @@ function statusColor(status?: string) {
 function formatSpeed(mbps: number) {
   if (mbps >= 1000) return `${mbps / 1000}G`
   return `${mbps}M`
+}
+
+function formatBps(bps: number) {
+  if (bps >= 1_000_000_000) return `${(bps / 1_000_000_000).toFixed(1)}G`
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(1)}M`
+  if (bps >= 1_000) return `${Math.round(bps / 1_000)}K`
+  return `${Math.round(bps)}`
 }
 
 function bezierGeometry(x1: number, y1: number, x2: number, y2: number, offset: number) {
@@ -118,20 +127,30 @@ export default function App() {
 
   useEffect(() => {
     if (activeMapId == null) return
-    fetch(`/api/maps/${activeMapId}/topology`)
-      .then((r) => r.json())
-      .then((data: Topology) => {
-        setTopo(data)
-        if (data.nodes && data.nodes.length > 0) {
-          const xs = data.nodes.map((n) => n.x)
-          const ys = data.nodes.map((n) => n.y)
-          const minX = Math.min(...xs)
-          const minY = Math.min(...ys)
-          setPan({ x: 120 - minX, y: 120 - minY })
-          setZoom(1)
-        }
-      })
-      .catch(() => {})
+    let cancelled = false
+    const fetchTopo = (centerView: boolean) => {
+      fetch(`/api/maps/${activeMapId}/topology`)
+        .then((r) => r.json())
+        .then((data: Topology) => {
+          if (cancelled || draggingNode.current) return
+          setTopo(data)
+          if (centerView && data.nodes && data.nodes.length > 0) {
+            const xs = data.nodes.map((n) => n.x)
+            const ys = data.nodes.map((n) => n.y)
+            const minX = Math.min(...xs)
+            const minY = Math.min(...ys)
+            setPan({ x: 120 - minX, y: 120 - minY })
+            setZoom(1)
+          }
+        })
+        .catch(() => {})
+    }
+    fetchTopo(true)
+    const timer = window.setInterval(() => fetchTopo(false), 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
   }, [activeMapId])
 
   const handleImportFile = (file: File) => {
@@ -331,23 +350,32 @@ export default function App() {
               const dst = nodeById.get(l.dst_node_id)
               if (!src || !dst) return null
               const { path, midX, midY } = bezierGeometry(src.x, src.y, dst.x, dst.y, l.curve_offset)
-              const label = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
+              const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
+              const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
+              const topLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
+              const strokeCol = l.oper_status === 'down' ? '#ef4444' : hasTraffic ? '#38bdf8' : '#475569'
+              const boxH = hasTraffic ? 32 : 22
               return (
                 <g key={l.id}>
-                  <path d={path} fill="none" stroke="#475569" strokeWidth={2} />
+                  <path d={path} fill="none" stroke={strokeCol} strokeWidth={2} />
                   <rect
-                    x={midX - 54}
-                    y={midY - 11}
-                    width={108}
-                    height={22}
+                    x={midX - 58}
+                    y={midY - boxH / 2}
+                    width={116}
+                    height={boxH}
                     rx={4}
                     fill="#0f172a"
                     stroke="#334155"
                     strokeWidth={1}
                   />
-                  <text x={midX} y={midY + 4} textAnchor="middle" fill="#cbd5e1" fontSize={10}>
-                    {label.slice(0, 18)}
+                  <text x={midX} y={hasTraffic ? midY - 2 : midY + 4} textAnchor="middle" fill="#cbd5e1" fontSize={10}>
+                    {topLabel.slice(0, 19)}
                   </text>
+                  {hasTraffic && (
+                    <text x={midX} y={midY + 11} textAnchor="middle" fill="#38bdf8" fontSize={10} fontWeight={600}>
+                      {trafficStr}
+                    </text>
+                  )}
                 </g>
               )
             })}
@@ -359,7 +387,8 @@ export default function App() {
               }
 
               if (n.node_kind === 'submap') {
-                const label = n.custom_label || n.target_map_name || 'Submapa'
+                const rawLabel = (n.custom_label || '').trim()
+                const label = !rawLabel || rawLabel.includes('[NetMap.') ? (n.target_map_name || 'Submapa') : rawLabel
                 return (
                   <g
                     key={n.id}
@@ -430,6 +459,11 @@ export default function App() {
                   <text y={54} textAnchor="middle" fill="#38bdf8" fontSize={11}>
                     {n.device?.primary_ip}
                   </text>
+                  {n.device?.status === 'up' && (n.device?.latency_ms ?? 0) > 0 && (
+                    <text y={67} textAnchor="middle" fill="#22c55e" fontSize={10}>
+                      {n.device!.latency_ms!.toFixed(1)} ms
+                    </text>
+                  )}
                 </g>
               )
             })}

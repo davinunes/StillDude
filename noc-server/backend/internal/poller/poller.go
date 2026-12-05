@@ -1,0 +1,432 @@
+package poller
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gosnmp/gosnmp"
+
+	"noc-server/internal/db"
+	"noc-server/internal/vault"
+)
+
+var rttRegex = regexp.MustCompile(`time[=<]([0-9.]+)\s*ms`)
+
+type counterSnap struct {
+	inOctets  uint64
+	outOctets uint64
+	is64      bool
+	ts        time.Time
+}
+
+type snmpTarget struct {
+	deviceID  int64
+	ip        string
+	version   string
+	community string
+	port      uint16
+}
+
+type linkTarget struct {
+	linkID         int64
+	masterDeviceID int64
+	ifIndex        int
+}
+
+// Manager coordena a coleta assíncrona de ICMP/TCP, SNMP (64-bit/32-bit) e compactação de séries temporais.
+type Manager struct {
+	store  *db.Store
+	cipher *vault.Cipher
+
+	mu           sync.Mutex
+	prevCounters map[int64]counterSnap
+	lastDevPoll  map[int64]time.Time
+}
+
+func NewManager(store *db.Store, cipher *vault.Cipher) *Manager {
+	return &Manager{
+		store:        store,
+		cipher:       cipher,
+		prevCounters: make(map[int64]counterSnap),
+		lastDevPoll:  make(map[int64]time.Time),
+	}
+}
+
+// Start inicia os loops de polling e compactação em background até o contexto ser cancelado.
+func (m *Manager) Start(ctx context.Context) {
+	log.Println("[POLLER] motor de coleta iniciado (ICMP + SNMP 64-bit + compactação RRD)")
+
+	go m.runCompactionLoop(ctx)
+
+	// Primeira coleta rápida após 3s da subida
+	select {
+	case <-time.After(3 * time.Second):
+		m.tick(ctx)
+	case <-ctx.Done():
+		return
+	}
+
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Println("[POLLER] encerrado.")
+			return
+		case <-ticker.C:
+			m.tick(ctx)
+		}
+	}
+}
+
+func (m *Manager) tick(ctx context.Context) {
+	m.pollDevices(ctx)
+	m.pollLinks(ctx)
+}
+
+type devJob struct {
+	id         int64
+	ip         string
+	prevStatus string
+	intervalS  int
+	sshPort    int
+	webPort    int
+}
+
+func (m *Manager) pollDevices(ctx context.Context) {
+	rows, err := m.store.Noc.Query(`
+		SELECT id, primary_ip, status, poll_interval_s, ssh_port, web_port
+		FROM devices
+		WHERE enabled = 1 AND primary_ip != '' AND primary_ip != '0.0.0.0'`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	now := time.Now()
+	var jobs []devJob
+	m.mu.Lock()
+	for rows.Next() {
+		var j devJob
+		if err := rows.Scan(&j.id, &j.ip, &j.prevStatus, &j.intervalS, &j.sshPort, &j.webPort); err != nil {
+			continue
+		}
+		if j.intervalS <= 0 {
+			j.intervalS = 10
+		}
+		if last, ok := m.lastDevPoll[j.id]; ok && now.Sub(last) < time.Duration(j.intervalS)*time.Second {
+			continue
+		}
+		m.lastDevPoll[j.id] = now
+		jobs = append(jobs, j)
+	}
+	m.mu.Unlock()
+
+	if len(jobs) == 0 {
+		return
+	}
+
+	jobCh := make(chan devJob, len(jobs))
+	for _, j := range jobs {
+		jobCh <- j
+	}
+	close(jobCh)
+
+	workers := 32
+	if len(jobs) < workers {
+		workers = len(jobs)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobCh {
+				if ctx.Err() != nil {
+					return
+				}
+				up, rttMs := probeReachability(ctx, j.ip, j.sshPort, j.webPort)
+				newStatus := "down"
+				loss := 100.0
+				if up {
+					newStatus = "up"
+					loss = 0
+				}
+				ts := time.Now().Unix()
+
+				if up {
+					_, _ = m.store.Noc.Exec(
+						`UPDATE devices SET status = ?, latency_ms = ?, packet_loss = ?, last_seen_at = ? WHERE id = ?`,
+						newStatus, rttMs, loss, ts, j.id,
+					)
+					_, _ = m.store.Metrics.Exec(
+						`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('device_rtt', ?, ?, ?)`,
+						j.id, ts, rttMs,
+					)
+				} else {
+					_, _ = m.store.Noc.Exec(
+						`UPDATE devices SET status = ?, packet_loss = ? WHERE id = ?`,
+						newStatus, loss, j.id,
+					)
+				}
+
+				m.trackOutage(j.id, j.prevStatus, newStatus, ts)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, ts int64) {
+	if prevStatus == newStatus {
+		return
+	}
+	if newStatus == "down" {
+		_, _ = m.store.Metrics.Exec(
+			`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,
+			deviceID, ts,
+		)
+	} else if newStatus == "up" && prevStatus == "down" {
+		_, _ = m.store.Metrics.Exec(
+			`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE id = (SELECT id FROM outages WHERE device_id = ? AND ended_at = 0 ORDER BY started_at DESC LIMIT 1)`,
+			ts, ts, deviceID,
+		)
+	}
+}
+
+func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bool, float64) {
+	pCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	out, err := exec.CommandContext(pCtx, "ping", "-c", "1", "-W", "1", ip).CombinedOutput()
+	if err == nil {
+		if m := rttRegex.FindStringSubmatch(string(out)); len(m) == 2 {
+			if v, perr := strconv.ParseFloat(m[1], 64); perr == nil {
+				return true, v
+			}
+		}
+		return true, float64(time.Since(start).Microseconds()) / 1000.0
+	}
+
+	// Fallback TCP leve caso ICMP esteja bloqueado no caminho
+	ports := []int{8291, sshPort, webPort, 80, 443}
+	for _, p := range ports {
+		if p <= 0 {
+			continue
+		}
+		t0 := time.Now()
+		conn, derr := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", ip, p), 600*time.Millisecond)
+		if derr == nil {
+			_ = conn.Close()
+			return true, float64(time.Since(t0).Microseconds()) / 1000.0
+		}
+	}
+	return false, 0
+}
+
+func (m *Manager) pollLinks(ctx context.Context) {
+	rows, err := m.store.Noc.Query(`
+		SELECT l.id, l.master_device_id, l.src_if_index,
+		       d.primary_ip, d.status,
+		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
+		FROM links l
+		JOIN devices d ON d.id = l.master_device_id
+		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
+		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.status != 'down'`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	targets := make(map[int64]snmpTarget)
+	linksByDev := make(map[int64][]linkTarget)
+
+	for rows.Next() {
+		var lt linkTarget
+		var ip, status, version string
+		var commEnc []byte
+		var port int
+		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &ip, &status, &version, &commEnc, &port); err != nil {
+			continue
+		}
+		if _, ok := targets[lt.masterDeviceID]; !ok {
+			comm := "public"
+			if len(commEnc) > 0 {
+				if dec, derr := m.cipher.Decrypt(commEnc); derr == nil && len(dec) > 0 {
+					comm = string(dec)
+				}
+			}
+			targets[lt.masterDeviceID] = snmpTarget{
+				deviceID:  lt.masterDeviceID,
+				ip:        ip,
+				version:   version,
+				community: comm,
+				port:      uint16(port),
+			}
+		}
+		linksByDev[lt.masterDeviceID] = append(linksByDev[lt.masterDeviceID], lt)
+	}
+
+	if len(targets) == 0 {
+		return
+	}
+
+	devCh := make(chan snmpTarget, len(targets))
+	for _, t := range targets {
+		devCh <- t
+	}
+	close(devCh)
+
+	workers := 16
+	if len(targets) < workers {
+		workers = len(targets)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for t := range devCh {
+				if ctx.Err() != nil {
+					return
+				}
+				m.pollDeviceLinksSNMP(t, linksByDev[t.deviceID])
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
+	ver := gosnmp.Version2c
+	if strings.EqualFold(t.version, "v1") {
+		ver = gosnmp.Version1
+	}
+
+	client := &gosnmp.GoSNMP{
+		Target:    t.ip,
+		Port:      t.port,
+		Community: t.community,
+		Version:   ver,
+		Timeout:   2 * time.Second,
+		Retries:   1,
+	}
+	if err := client.Connect(); err != nil {
+		return
+	}
+	defer client.Conn.Close()
+
+	for _, lt := range list {
+		in64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.6.%d", lt.ifIndex)
+		out64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.10.%d", lt.ifIndex)
+		operOID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.8.%d", lt.ifIndex)
+
+		pkt, err := client.Get([]string{in64OID, out64OID, operOID})
+		is64 := true
+		if err != nil || pkt == nil || len(pkt.Variables) < 2 ||
+			pkt.Variables[0].Type == gosnmp.NoSuchObject || pkt.Variables[0].Type == gosnmp.NoSuchInstance {
+			// Fallback 32-bit
+			in32OID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.10.%d", lt.ifIndex)
+			out32OID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.16.%d", lt.ifIndex)
+			pkt, err = client.Get([]string{in32OID, out32OID, operOID})
+			is64 = false
+			if err != nil || pkt == nil || len(pkt.Variables) < 2 {
+				continue
+			}
+		}
+
+		inOctets, okIn := pduToUint64(pkt.Variables[0])
+		outOctets, okOut := pduToUint64(pkt.Variables[1])
+		if !okIn || !okOut {
+			continue
+		}
+
+		operStatus := "up"
+		if len(pkt.Variables) >= 3 {
+			if st, ok := pduToUint64(pkt.Variables[2]); ok && st != 1 {
+				operStatus = "down"
+			}
+		}
+
+		now := time.Now()
+		ts := now.Unix()
+
+		m.mu.Lock()
+		prev, hasPrev := m.prevCounters[lt.linkID]
+		m.prevCounters[lt.linkID] = counterSnap{
+			inOctets:  inOctets,
+			outOctets: outOctets,
+			is64:      is64,
+			ts:        now,
+		}
+		m.mu.Unlock()
+
+		if !hasPrev {
+			_, _ = m.store.Noc.Exec(`UPDATE links SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
+			continue
+		}
+
+		dt := now.Sub(prev.ts).Seconds()
+		if dt <= 0.5 {
+			continue
+		}
+
+		rxBps := calcBps(prev.inOctets, inOctets, dt, prev.is64 && is64)
+		txBps := calcBps(prev.outOctets, outOctets, dt, prev.is64 && is64)
+
+		_, _ = m.store.Noc.Exec(
+			`UPDATE links SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`,
+			rxBps, txBps, operStatus, lt.linkID,
+		)
+		_, _ = m.store.Metrics.Exec(
+			`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx', ?, ?, ?), ('link_tx', ?, ?, ?)`,
+			lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
+		)
+	}
+}
+
+func calcBps(prev, curr uint64, dt float64, is64 bool) float64 {
+	var diff uint64
+	if curr >= prev {
+		diff = curr - prev
+	} else if !is64 {
+		diff = (0xFFFFFFFF - prev) + curr + 1
+	} else {
+		return 0
+	}
+	bps := (float64(diff) * 8.0) / dt
+	if bps > 100_000_000_000 { // Sanity cap 100 Gbps
+		return 0
+	}
+	return bps
+}
+
+func pduToUint64(v gosnmp.SnmpPDU) (uint64, bool) {
+	switch v.Type {
+	case gosnmp.Counter64:
+		if u, ok := v.Value.(uint64); ok {
+			return u, true
+		}
+	case gosnmp.Counter32, gosnmp.Gauge32, gosnmp.TimeTicks:
+		if u, ok := v.Value.(uint); ok {
+			return uint64(u), true
+		}
+	case gosnmp.Integer:
+		if i, ok := v.Value.(int); ok && i >= 0 {
+			return uint64(i), true
+		}
+	}
+	return 0, false
+}
