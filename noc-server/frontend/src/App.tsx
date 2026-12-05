@@ -9,6 +9,7 @@ import { SshTerminalModal } from './SshTerminalModal'
 import { ChartModal } from './ChartModal'
 import { Sidebar } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
+import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { THEMES, ThemeMode } from './theme'
 
 interface NocMap {
@@ -140,6 +141,9 @@ export default function App() {
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[] } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showDeviceTypes, setShowDeviceTypes] = useState(false)
+  const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
+  const [mapLocked, setMapLocked] = useState(() => localStorage.getItem('noc_map_locked') === '1')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('noc_sidebar_collapsed') === '1')
   const [settings, setSettings] = useState<GlobalSettings>({
     lag_display_mode: 'individual',
@@ -180,8 +184,18 @@ export default function App() {
       .catch(() => {})
   }
 
+  const loadDeviceTypes = () => {
+    fetch('/api/device-types')
+      .then((r) => r.json())
+      .then((list: DeviceTypeCfg[]) => {
+        if (Array.isArray(list)) setDeviceTypes(list)
+      })
+      .catch(() => {})
+  }
+
   useEffect(() => {
     loadMaps()
+    loadDeviceTypes()
     fetch('/api/settings')
       .then((r) => r.json())
       .then((s) => {
@@ -437,6 +451,25 @@ export default function App() {
           >
             {theme === 'dark' ? '☀️ Claro' : '🌙 Escuro'}
           </button>
+          <button
+            onClick={() => {
+              const next = !mapLocked
+              setMapLocked(next)
+              localStorage.setItem('noc_map_locked', next ? '1' : '0')
+            }}
+            title={mapLocked ? 'Mapa bloqueado (clique para destravar movimentação)' : 'Travar posição dos objetos no mapa'}
+            style={{
+              background: mapLocked ? '#7c2d12' : t.inputBg,
+              color: mapLocked ? '#fed7aa' : t.text,
+              border: `1px solid ${mapLocked ? '#ea580c' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 9px',
+              fontSize: 12,
+              cursor: 'pointer'
+            }}
+          >
+            {mapLocked ? '🔒 Travado' : '🔓 Livre'}
+          </button>
           {linkingFromNodeId != null && (
             <span style={{ fontSize: 12, color: '#fbbf24', background: '#451a03', padding: '3px 8px', borderRadius: 5 }}>
               Clique no nó de destino para conectar cabo{' '}
@@ -528,6 +561,7 @@ export default function App() {
           onSelectMap={(id) => setActiveMapId(id)}
           onCreateMap={handleCreateMap}
           onOpenAlerts={() => setShowAlerts(true)}
+          onOpenDeviceTypes={() => setShowDeviceTypes(true)}
           onOpenSettings={() => setShowSettings(true)}
           stats={
             topo
@@ -712,9 +746,9 @@ export default function App() {
                   fill="#091122"
                   stroke={g.color}
                   strokeWidth={1}
-                  style={{ cursor: 'move' }}
+                  style={{ cursor: mapLocked ? 'default' : 'move' }}
                   onMouseDown={(e) => {
-                    if (e.button !== 0) return
+                    if (e.button !== 0 || mapLocked) return
                     e.stopPropagation()
                     draggingGroup.current = { groupId: g.id, mode: 'move', startX: e.clientX, startY: e.clientY, origX: g.x, origY: g.y, origW: g.width, origH: g.height }
                   }}
@@ -771,9 +805,9 @@ export default function App() {
                   height={12}
                   rx={3}
                   fill="#3b82f6"
-                  style={{ cursor: 'nwse-resize' }}
+                  style={{ cursor: mapLocked ? 'default' : 'nwse-resize' }}
                   onMouseDown={(e) => {
-                    if (e.button !== 0) return
+                    if (e.button !== 0 || mapLocked) return
                     e.stopPropagation()
                     draggingGroup.current = { groupId: g.id, mode: 'resize', startX: e.clientX, startY: e.clientY, origX: g.x, origY: g.y, origW: g.width, origH: g.height }
                   }}
@@ -975,11 +1009,19 @@ export default function App() {
                     e.stopPropagation()
                     if (draggingLinkCurve.current?.moved) return
                     if (aggregatingFromLinkId != null && aggregatingFromLinkId !== l.id && activeMapId != null) {
-                      const lagName = window.prompt('Nome do Link Agregado (LAG):', 'LAG-Backbone') || 'LAG'
+                      const srcName = (src.device?.name || src.custom_label || src.target_map_name || `N${src.id}`).replace(/\s+/g, '')
+                      const dstName = (dst.device?.name || dst.custom_label || dst.target_map_name || `N${dst.id}`).replace(/\s+/g, '')
+                      const lagIdx = (topo.lags?.length || 0) + 1
+                      const defaultLagName = `lag-${srcName}-${dstName}-${lagIdx}`
+                      const lagName = window.prompt('Nome do Link Agregado (LAG):', defaultLagName)
+                      if (!lagName || !lagName.trim()) {
+                        setAggregatingFromLinkId(null)
+                        return
+                      }
                       fetch(`/api/maps/${activeMapId}/lags`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ name: lagName, link_ids: [aggregatingFromLinkId, l.id] })
+                        body: JSON.stringify({ name: lagName.trim(), link_ids: [aggregatingFromLinkId, l.id] })
                       }).then(() => {
                         setAggregatingFromLinkId(null)
                         reloadCurrentTopo()
@@ -1004,7 +1046,7 @@ export default function App() {
                     }
                   }}
                   onMouseDown={(e) => {
-                    if (e.button !== 0 || aggregatingFromLinkId != null) return
+                    if (e.button !== 0 || aggregatingFromLinkId != null || mapLocked) return
                     e.stopPropagation()
                     draggingLinkCurve.current = {
                       linkId: l.id,
@@ -1079,7 +1121,7 @@ export default function App() {
                   })
                   return
                 }
-                if (e.button === 0) {
+                if (e.button === 0 && !mapLocked) {
                   draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
                 }
               }
@@ -1214,11 +1256,15 @@ export default function App() {
 
               const color = statusColor(n.device?.status)
               const isSelected = n.device_id != null && selectedDevId === n.device_id
+              const dt = deviceTypes.find((d) => d.slug === (n.device?.device_type || 'router'))
+              const shape = dt?.shape || 'circle'
+              const strokeCol = isSelected ? t.text : (n.device?.status === 'down' ? '#ef4444' : n.device?.status === 'up' ? (dt?.color || color) : color)
+              const strokeW = isSelected ? 3.2 : 2.5
               return (
                 <g
                   key={n.id}
                   transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
-                  style={{ cursor: linkingFromNodeId ? 'crosshair' : 'move' }}
+                  style={{ cursor: linkingFromNodeId ? 'crosshair' : mapLocked ? 'pointer' : 'move' }}
                   onMouseDown={handleDown}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -1241,7 +1287,21 @@ export default function App() {
                     setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                   }}
                 >
-                  <circle r={19} fill={t.nodeFill} stroke={isSelected ? t.text : color} strokeWidth={isSelected ? 3.2 : 2.5} />
+                  {shape === 'rounded' ? (
+                    <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                  ) : shape === 'hexagon' ? (
+                    <polygon points="0,-21 18,-10 18,10 0,21 -18,10 -18,-10" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                  ) : shape === 'diamond' ? (
+                    <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                  ) : (
+                    <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                  )}
+                  {dt?.icon_image && (
+                    <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
+                  )}
+                  {n.device?.status === 'up' && (
+                    <circle cx={14} cy={-14} r={4} fill="#22c55e" stroke={t.nodeFill} strokeWidth={1.2} />
+                  )}
                   <text y={33} textAnchor="middle" fill={t.text} fontSize={11} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
@@ -1680,6 +1740,7 @@ export default function App() {
         </div>
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
+      {showDeviceTypes && <DeviceTypesModal types={deviceTypes} onChanged={loadDeviceTypes} onClose={() => setShowDeviceTypes(false)} />}
       {showSettings && <SettingsModal settings={settings} onSaved={(next) => setSettings(next)} onClose={() => setShowSettings(false)} />}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}

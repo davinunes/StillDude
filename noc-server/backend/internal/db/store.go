@@ -128,6 +128,26 @@ func (s *Store) seedDefaults() error {
 		}
 	}
 
+	defaultTypes := []struct {
+		slug  string
+		label string
+		shape string
+		color string
+	}{
+		{"router", "Roteador", "rounded", "#38bdf8"},
+		{"switch", "Switch", "rounded", "#818cf8"},
+		{"olt", "OLT", "hexagon", "#a855f7"},
+		{"onu", "ONU / CPE", "circle", "#22c55e"},
+		{"server", "Servidor", "rounded", "#f59e0b"},
+		{"wireless", "Rádio / AP", "diamond", "#06b6d4"},
+	}
+	for _, dt := range defaultTypes {
+		_, _ = s.Noc.Exec(
+			`INSERT OR IGNORE INTO device_types (slug, label, shape, color, icon_image) VALUES (?, ?, ?, ?, '')`,
+			dt.slug, dt.label, dt.shape, dt.color,
+		)
+	}
+
 	var mapCount int
 	if err := s.Noc.QueryRow(`SELECT COUNT(*) FROM maps`).Scan(&mapCount); err != nil {
 		return err

@@ -13,6 +13,7 @@ interface Props {
   onSelectMap: (id: number) => void
   onCreateMap: () => void
   onOpenAlerts: () => void
+  onOpenDeviceTypes: () => void
   onOpenSettings: () => void
   stats?: { nodes: number; links: number; lags: number; down: number }
 }
@@ -25,6 +26,7 @@ export function Sidebar({
   onSelectMap,
   onCreateMap,
   onOpenAlerts,
+  onOpenDeviceTypes,
   onOpenSettings,
   stats
 }: Props) {
@@ -71,6 +73,13 @@ export function Sidebar({
           style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', fontSize: 16 }}
         >
           🔔
+        </button>
+        <button
+          onClick={onOpenDeviceTypes}
+          title="Tipos de Dispositivos & Ícones"
+          style={{ background: 'none', border: 'none', color: '#c084fc', cursor: 'pointer', fontSize: 16 }}
+        >
+          🧩
         </button>
         <button
           onClick={onOpenSettings}
@@ -229,6 +238,22 @@ export function Sidebar({
           }}
         >
           🔔 Alertas e Canais
+        </button>
+        <button
+          onClick={onOpenDeviceTypes}
+          style={{
+            width: '100%',
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#d8b4fe',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 9px',
+            fontSize: 11.5,
+            cursor: 'pointer'
+          }}
+        >
+          🧩 Tipos & Ícones
         </button>
         <button
           onClick={onOpenSettings}

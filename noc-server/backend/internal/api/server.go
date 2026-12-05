@@ -78,6 +78,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Get("/metrics/series", s.handleMetricSeries)
 		r.Get("/channels", s.handleListChannels)
 		r.Post("/channels", s.handleCreateChannel)
+		r.Put("/channels/{channelID}", s.handleUpdateChannel)
 		r.Delete("/channels/{channelID}", s.handleDeleteChannel)
 		r.Post("/channels/{channelID}/test", s.handleTestChannel)
 		r.Patch("/channels/{channelID}/toggle", s.handleToggleChannel)
@@ -96,9 +97,13 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/notes/{noteID}", s.handleUpdateNote)
 		r.Delete("/notes/{noteID}", s.handleDeleteNote)
 
-		// Configurações globais
+		// Configurações globais e Tipos de Dispositivos
 		r.Get("/settings", s.handleGetSettings)
 		r.Put("/settings", s.handleUpdateSettings)
+		r.Get("/device-types", s.handleListDeviceTypes)
+		r.Post("/device-types", s.handleCreateDeviceType)
+		r.Put("/device-types/{slug}", s.handleUpdateDeviceType)
+		r.Delete("/device-types/{slug}", s.handleDeleteDeviceType)
 
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
@@ -1148,6 +1153,52 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
+func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "channelID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "channelID inválido")
+		return
+	}
+	var req struct {
+		Name         string `json:"name"`
+		ChannelType  string `json:"channel_type"`
+		URL          string `json:"url"`
+		BodyTemplate string `json:"body_template"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	if req.ChannelType == "" {
+		req.ChannelType = "webhook"
+	}
+	if strings.TrimSpace(req.URL) != "" {
+		urlEnc, err := s.cipher.Encrypt([]byte(strings.TrimSpace(req.URL)))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "erro ao criptografar URL")
+			return
+		}
+		_, err = s.store.Noc.Exec(
+			`UPDATE notification_channels SET name = ?, channel_type = ?, url_enc = ?, body_template = ? WHERE id = ?`,
+			strings.TrimSpace(req.Name), req.ChannelType, urlEnc, req.BodyTemplate, id,
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else {
+		_, err = s.store.Noc.Exec(
+			`UPDATE notification_channels SET name = ?, channel_type = ?, body_template = ? WHERE id = ?`,
+			strings.TrimSpace(req.Name), req.ChannelType, req.BodyTemplate, id,
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func (s *Server) handleDeleteChannel(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "channelID"), 10, 64)
 	if err != nil {
@@ -1744,4 +1795,87 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.Noc.Exec(`INSERT OR REPLACE INTO global_settings (key, value) VALUES (?, ?)`, k, strings.TrimSpace(v))
 	}
 	s.handleGetSettings(w, r)
+}
+
+type deviceTypeRow struct {
+	Slug      string `json:"slug"`
+	Label     string `json:"label"`
+	Shape     string `json:"shape"`
+	Color     string `json:"color"`
+	IconImage string `json:"icon_image"`
+}
+
+func (s *Server) handleListDeviceTypes(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT slug, label, shape, color, icon_image FROM device_types ORDER BY label ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]deviceTypeRow, 0)
+	for rows.Next() {
+		var it deviceTypeRow
+		if rows.Scan(&it.Slug, &it.Label, &it.Shape, &it.Color, &it.IconImage) == nil {
+			out = append(out, it)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateDeviceType(w http.ResponseWriter, r *http.Request) {
+	var req deviceTypeRow
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	req.Slug = strings.ToLower(strings.TrimSpace(req.Slug))
+	req.Label = strings.TrimSpace(req.Label)
+	if req.Slug == "" || req.Label == "" {
+		writeErr(w, http.StatusBadRequest, "slug e label são obrigatórios")
+		return
+	}
+	if req.Shape == "" {
+		req.Shape = "rounded"
+	}
+	if req.Color == "" {
+		req.Color = "#38bdf8"
+	}
+	if _, err := s.store.Noc.Exec(
+		`INSERT INTO device_types (slug, label, shape, color, icon_image) VALUES (?, ?, ?, ?, ?)`,
+		req.Slug, req.Label, req.Shape, req.Color, req.IconImage,
+	); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, req)
+}
+
+func (s *Server) handleUpdateDeviceType(w http.ResponseWriter, r *http.Request) {
+	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
+	var req deviceTypeRow
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Label) == "" {
+		writeErr(w, http.StatusBadRequest, "label é obrigatório")
+		return
+	}
+	if req.Shape == "" {
+		req.Shape = "rounded"
+	}
+	if req.Color == "" {
+		req.Color = "#38bdf8"
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE device_types SET label = ?, shape = ?, color = ?, icon_image = ? WHERE slug = ?`,
+		strings.TrimSpace(req.Label), req.Shape, req.Color, req.IconImage, slug,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	req.Slug = slug
+	writeJSON(w, http.StatusOK, req)
+}
+
+func (s *Server) handleDeleteDeviceType(w http.ResponseWriter, r *http.Request) {
+	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
+	_, _ = s.store.Noc.Exec(`DELETE FROM device_types WHERE slug = ?`, slug)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

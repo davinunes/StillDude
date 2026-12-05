@@ -254,3 +254,14 @@ CREATE TABLE IF NOT EXISTS global_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- ============================================================================
+-- 10. TIPOS DE DISPOSITIVOS CUSTOMIZÁVEIS E ÍCONES
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS device_types (
+    slug       TEXT PRIMARY KEY,
+    label      TEXT NOT NULL,
+    shape      TEXT NOT NULL DEFAULT 'rounded', -- rounded, circle, hexagon, diamond
+    color      TEXT NOT NULL DEFAULT '#38bdf8',
+    icon_image TEXT NOT NULL DEFAULT ''
+);

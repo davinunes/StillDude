@@ -22,6 +22,7 @@ export function AlertsModal({ onClose }: Props) {
   const [chatId, setChatId] = useState('')
   const [tgText, setTgText] = useState(defaultTgText)
   const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
+  const [editingId, setEditingId] = useState<number | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
   const load = () => {
@@ -29,8 +30,39 @@ export function AlertsModal({ onClose }: Props) {
   }
   useEffect(() => { load() }, [])
 
-  const create = () => {
-    if (!name.trim() || !url.trim()) return
+  const resetForm = () => {
+    setEditingId(null)
+    setName('')
+    setUrl('')
+    setChatId('')
+    setTgText(defaultTgText)
+    setBody('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
+  }
+
+  const startEdit = (ch: Channel) => {
+    setEditingId(ch.id)
+    setName(ch.name)
+    setUrl('')
+    const t = ch.channel_type === 'telegram' ? 'telegram' : 'webhook'
+    setCType(t)
+    if (t === 'telegram') {
+      try {
+        const parsed = JSON.parse(ch.body_template || '{}')
+        setChatId(parsed.chat_id || '')
+        setTgText(parsed.text || defaultTgText)
+      } catch {
+        setChatId('')
+        setTgText(ch.body_template || defaultTgText)
+      }
+    } else {
+      setBody(ch.body_template || '')
+    }
+    setMsg(null)
+  }
+
+  const submit = () => {
+    if (!name.trim()) return
+    if (editingId == null && !url.trim()) return
     const finalBody =
       cType === 'telegram'
         ? JSON.stringify({
@@ -39,20 +71,21 @@ export function AlertsModal({ onClose }: Props) {
             text: tgText
           })
         : body
-    fetch('/api/channels', {
-      method: 'POST',
+    const endpoint = editingId != null ? `/api/channels/${editingId}` : '/api/channels'
+    const method = editingId != null ? 'PUT' : 'POST'
+    fetch(endpoint, {
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: name.trim(), channel_type: cType, url: url.trim(), body_template: finalBody })
     })
       .then((r) => {
         if (!r.ok) throw new Error()
-        setName('')
-        setUrl('')
-        setChatId('')
-        setMsg('Canal cadastrado!')
+        const wasEdit = editingId != null
+        resetForm()
+        setMsg(wasEdit ? 'Canal atualizado!' : 'Canal cadastrado!')
         load()
       })
-      .catch(() => setMsg('Erro ao cadastrar canal'))
+      .catch(() => setMsg('Erro ao salvar canal'))
   }
 
   return (
@@ -72,7 +105,13 @@ export function AlertsModal({ onClose }: Props) {
         </div>
 
         <input
-          placeholder={cType === 'telegram' ? 'https://api.telegram.org/bot<TOKEN>/sendMessage' : 'https://seu-webhook.com/alerta'}
+          placeholder={
+            editingId != null
+              ? 'Nova URL / Bot Token (deixe vazio para manter atual)'
+              : cType === 'telegram'
+                ? 'https://api.telegram.org/bot<TOKEN>/sendMessage'
+                : 'https://seu-webhook.com/alerta'
+          }
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
@@ -97,9 +136,16 @@ export function AlertsModal({ onClose }: Props) {
           Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.ProbeName}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
         </div>
 
-        <button onClick={create} style={{ width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}>
-          Adicionar Canal de Alarme
-        </button>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+          <button onClick={submit} style={{ flex: 1, background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer' }}>
+            {editingId != null ? 'Salvar Alterações' : 'Adicionar Canal de Alarme'}
+          </button>
+          {editingId != null && (
+            <button onClick={resetForm} style={{ background: '#1e293b', color: '#94a3b8', border: '1px solid #334155', borderRadius: 6, padding: '7px 12px', cursor: 'pointer' }}>
+              Cancelar
+            </button>
+          )}
+        </div>
 
         {msg && <div style={{ fontSize: 11, color: '#34d399', marginBottom: 8 }}>{msg}</div>}
 
@@ -117,6 +163,12 @@ export function AlertsModal({ onClose }: Props) {
                 <div style={{ fontSize: 10, color: '#64748b' }}>{ch.channel_type.toUpperCase()}</div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  onClick={() => startEdit(ch)}
+                  style={{ background: '#1e293b', color: '#c4b5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                >
+                  Editar
+                </button>
                 <button
                   onClick={() => fetch(`/api/channels/${ch.id}/toggle`, { method: 'PATCH' }).then(load)}
                   style={{ background: '#1e293b', color: ch.enabled ? '#fde68a' : '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
