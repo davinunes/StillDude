@@ -1,17 +1,28 @@
 import { useState } from 'react'
 
+export interface TenantItem {
+  id: number
+  name: string
+  description: string
+  color: string
+}
+
 interface MapRef {
   id: number
   name: string
+  tenant_id?: number | null
 }
 
 interface Props {
   collapsed: boolean
   onToggleCollapse: () => void
   maps: MapRef[]
+  tenants: TenantItem[]
   activeMapId: number | null
   onSelectMap: (id: number) => void
   onCreateMap: () => void
+  onCreateTenant: () => void
+  onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onOpenAlerts: () => void
   onOpenDeviceTypes: () => void
   onOpenSettings: () => void
@@ -22,9 +33,12 @@ export function Sidebar({
   collapsed,
   onToggleCollapse,
   maps,
+  tenants,
   activeMapId,
   onSelectMap,
   onCreateMap,
+  onCreateTenant,
+  onAssignMapTenant,
   onOpenAlerts,
   onOpenDeviceTypes,
   onOpenSettings,
@@ -35,6 +49,8 @@ export function Sidebar({
   const filteredMaps = filter.trim()
     ? maps.filter((m) => m.name.toLowerCase().includes(filter.trim().toLowerCase()))
     : maps
+
+  const activeMap = maps.find((m) => m.id === activeMapId)
 
   if (collapsed) {
     return (
@@ -92,10 +108,38 @@ export function Sidebar({
     )
   }
 
+  const renderMapRow = (m: MapRef) => {
+    const active = m.id === activeMapId
+    return (
+      <div
+        key={m.id}
+        onClick={() => onSelectMap(m.id)}
+        style={{
+          padding: '5px 8px',
+          borderRadius: 6,
+          fontSize: 12,
+          cursor: 'pointer',
+          marginBottom: 2,
+          background: active ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+          color: active ? '#38bdf8' : 'var(--noc-text, #e2e8f0)',
+          fontWeight: active ? 600 : 400,
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis'
+        }}
+        title={m.name}
+      >
+        🗺 {m.name}
+      </div>
+    )
+  }
+
+  const generalMaps = filteredMaps.filter((m) => !m.tenant_id)
+
   return (
     <aside
       style={{
-        width: 235,
+        width: 242,
         background: 'var(--noc-panel, #0b1220)',
         borderRight: '1px solid var(--noc-border, #1e293b)',
         display: 'flex',
@@ -136,19 +180,20 @@ export function Sidebar({
           <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--noc-muted, #94a3b8)' }}>
             MAPAS ({maps.length})
           </span>
-          <button
-            onClick={onCreateMap}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: '#60a5fa',
-              cursor: 'pointer',
-              fontSize: 11,
-              fontWeight: 600
-            }}
-          >
-            + Novo
-          </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              onClick={onCreateTenant}
+              style={{ background: 'none', border: 'none', color: '#c084fc', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}
+            >
+              + Tenant
+            </button>
+            <button
+              onClick={onCreateMap}
+              style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}
+            >
+              + Mapa
+            </button>
+          </div>
         </div>
         <input
           value={filter}
@@ -168,32 +213,50 @@ export function Sidebar({
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
-        {filteredMaps.map((m) => {
-          const active = m.id === activeMapId
+        {tenants.map((ten) => {
+          const tMaps = filteredMaps.filter((m) => m.tenant_id === ten.id)
           return (
-            <div
-              key={m.id}
-              onClick={() => onSelectMap(m.id)}
-              style={{
-                padding: '6px 8px',
-                borderRadius: 6,
-                fontSize: 12,
-                cursor: 'pointer',
-                marginBottom: 2,
-                background: active ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
-                color: active ? '#38bdf8' : 'var(--noc-text, #e2e8f0)',
-                fontWeight: active ? 600 : 400,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
-              }}
-              title={m.name}
-            >
-              🗺 {m.name}
+            <div key={ten.id} style={{ marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, fontWeight: 700, color: ten.color || '#38bdf8', padding: '3px 4px', textTransform: 'uppercase' }}>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: ten.color || '#38bdf8' }} />
+                {ten.name} ({tMaps.length})
+              </div>
+              {tMaps.map(renderMapRow)}
             </div>
           )
         })}
+
+        {tenants.length > 0 && generalMaps.length > 0 && (
+          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--noc-muted, #94a3b8)', padding: '3px 4px', textTransform: 'uppercase' }}>
+            Geral ({generalMaps.length})
+          </div>
+        )}
+        {generalMaps.map(renderMapRow)}
       </div>
+
+      {activeMap && tenants.length > 0 && (
+        <div style={{ padding: '6px 10px', borderTop: '1px solid var(--noc-border, #1e293b)', fontSize: 11 }}>
+          <div style={{ color: 'var(--noc-muted, #94a3b8)', marginBottom: 3 }}>Tenant do mapa atual:</div>
+          <select
+            value={activeMap.tenant_id ?? ''}
+            onChange={(e) => onAssignMapTenant(activeMap.id, e.target.value ? Number(e.target.value) : null)}
+            style={{
+              width: '100%',
+              background: 'var(--noc-input, #0f172a)',
+              color: 'var(--noc-text, #e2e8f0)',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 5,
+              padding: '3px 6px',
+              fontSize: 11
+            }}
+          >
+            <option value="">Geral (Sem Tenant)</option>
+            {tenants.map((ten) => (
+              <option key={ten.id} value={ten.id}>{ten.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {stats && (
         <div

@@ -51,6 +51,9 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE lags ADD COLUMN if_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = nocDB.Exec(`ALTER TABLE lags ADD COLUMN rx_bps REAL NOT NULL DEFAULT 0`)
 	_, _ = nocDB.Exec(`ALTER TABLE lags ADD COLUMN tx_bps REAL NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`ALTER TABLE maps ADD COLUMN tenant_id INTEGER REFERENCES tenants(id) ON DELETE SET NULL`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN layer_id INTEGER REFERENCES map_layers(id) ON DELETE SET NULL`)
+	_, _ = nocDB.Exec(`ALTER TABLE links ADD COLUMN layer_id INTEGER REFERENCES map_layers(id) ON DELETE SET NULL`)
 
 	metricsDB, err := openSQLite(metricsPath)
 	if err != nil {

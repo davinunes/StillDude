@@ -7,7 +7,7 @@ import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
 import { ChartModal } from './ChartModal'
-import { Sidebar } from './Sidebar'
+import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { THEMES, ThemeMode } from './theme'
@@ -16,6 +16,15 @@ interface NocMap {
   id: number
   name: string
   description: string
+  tenant_id?: number | null
+}
+
+interface MapLayer {
+  id: number
+  map_id: number
+  name: string
+  sort_order: number
+  visible: boolean
 }
 
 interface Device {
@@ -41,6 +50,7 @@ interface MapNode {
   custom_label: string
   badge: string
   device?: Device
+  layer_id?: number | null
 }
 
 interface MapGroup {
@@ -69,11 +79,13 @@ interface Link {
   lag_id?: number | null
   lag_name?: string
   lag_color?: string
+  layer_id?: number | null
 }
 
 interface Topology {
   map: NocMap
   groups: MapGroup[]
+  layers?: MapLayer[]
   nodes: MapNode[]
   links: Link[]
   lags?: LagItem[]
@@ -143,6 +155,9 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [showDeviceTypes, setShowDeviceTypes] = useState(false)
   const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
+  const [tenants, setTenants] = useState<TenantItem[]>([])
+  const [activeLayerId, setActiveLayerId] = useState<number | null>(null)
+  const [baseLayerVisible, setBaseLayerVisible] = useState(true)
   const [mapLocked, setMapLocked] = useState(() => localStorage.getItem('noc_map_locked') === '1')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('noc_sidebar_collapsed') === '1')
   const [settings, setSettings] = useState<GlobalSettings>({
@@ -193,9 +208,19 @@ export default function App() {
       .catch(() => {})
   }
 
+  const loadTenants = () => {
+    fetch('/api/tenants')
+      .then((r) => r.json())
+      .then((list: TenantItem[]) => {
+        if (Array.isArray(list)) setTenants(list)
+      })
+      .catch(() => {})
+  }
+
   useEffect(() => {
     loadMaps()
     loadDeviceTypes()
+    loadTenants()
     fetch('/api/settings')
       .then((r) => r.json())
       .then((s) => {
@@ -557,9 +582,29 @@ export default function App() {
             localStorage.setItem('noc_sidebar_collapsed', next ? '1' : '0')
           }}
           maps={maps}
+          tenants={tenants}
           activeMapId={activeMapId}
-          onSelectMap={(id) => setActiveMapId(id)}
+          onSelectMap={(id) => {
+            setActiveLayerId(null)
+            setActiveMapId(id)
+          }}
           onCreateMap={handleCreateMap}
+          onCreateTenant={() => {
+            const name = window.prompt('Nome do Tenant / Cliente:')
+            if (!name || !name.trim()) return
+            fetch('/api/tenants', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: name.trim(), color: '#a855f7' })
+            }).then(() => loadTenants())
+          }}
+          onAssignMapTenant={(mapId, tenantId) => {
+            fetch(`/api/maps/${mapId}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(tenantId == null ? { clear_tenant: true } : { tenant_id: tenantId })
+            }).then(() => loadMaps())
+          }}
           onOpenAlerts={() => setShowAlerts(true)}
           onOpenDeviceTypes={() => setShowDeviceTypes(true)}
           onOpenSettings={() => setShowSettings(true)}
@@ -722,6 +767,115 @@ export default function App() {
           }
         }}
       >
+        <div
+          style={{
+            position: 'absolute',
+            top: 10,
+            left: 10,
+            zIndex: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexWrap: 'wrap',
+            background: t.panelBg,
+            border: `1px solid ${t.border}`,
+            borderRadius: 8,
+            padding: '4px 8px',
+            fontSize: 11,
+            opacity: 0.92
+          }}
+        >
+          <span style={{ color: t.muted, fontWeight: 600 }}>Camadas:</span>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '2px 7px',
+              borderRadius: 5,
+              background: activeLayerId == null ? 'rgba(56,189,248,0.16)' : 'transparent',
+              border: `1px solid ${activeLayerId == null ? '#38bdf8' : t.border}`,
+              cursor: 'pointer'
+            }}
+            onClick={() => setActiveLayerId(null)}
+          >
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setBaseLayerVisible((v) => !v)
+              }}
+              title="Mostrar/ocultar camada Base"
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 11 }}
+            >
+              {baseLayerVisible ? '👁' : '🚫'}
+            </button>
+            <span style={{ color: activeLayerId == null ? '#38bdf8' : t.text }}>Base</span>
+          </span>
+          {(topo?.layers || []).map((ly) => (
+            <span
+              key={ly.id}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '2px 7px',
+                borderRadius: 5,
+                background: activeLayerId === ly.id ? 'rgba(168,85,247,0.18)' : 'transparent',
+                border: `1px solid ${activeLayerId === ly.id ? '#a855f7' : t.border}`,
+                cursor: 'pointer'
+              }}
+              onClick={() => setActiveLayerId(ly.id)}
+            >
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  fetch(`/api/layers/${ly.id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ visible: !ly.visible })
+                  }).then(reloadCurrentTopo)
+                }}
+                title="Mostrar/ocultar camada"
+                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 11 }}
+              >
+                {ly.visible ? '👁' : '🚫'}
+              </button>
+              <span style={{ color: activeLayerId === ly.id ? '#c084fc' : t.text }}>{ly.name}</span>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (!window.confirm(`Remover camada "${ly.name}"?`)) return
+                  if (activeLayerId === ly.id) setActiveLayerId(null)
+                  fetch(`/api/layers/${ly.id}`, { method: 'DELETE' }).then(reloadCurrentTopo)
+                }}
+                style={{ background: 'none', border: 'none', color: '#f87171', padding: 0, cursor: 'pointer', fontSize: 10 }}
+              >
+                ✕
+              </button>
+            </span>
+          ))}
+          {activeMapId != null && (
+            <button
+              onClick={() => {
+                const name = window.prompt('Nome da nova camada (ex: Lógica, Dependências):')
+                if (!name || !name.trim()) return
+                fetch(`/api/maps/${activeMapId}/layers`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ name: name.trim() })
+                })
+                  .then((r) => r.json())
+                  .then((created) => {
+                    if (created?.id) setActiveLayerId(created.id)
+                    reloadCurrentTopo()
+                  })
+              }}
+              style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}
+            >
+              + Camada
+            </button>
+          )}
+        </div>
         <svg width="100%" height="100%">
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
             {topo?.groups.map((g) => (
@@ -978,6 +1132,8 @@ export default function App() {
             })}
             {topo?.links.map((l) => {
               if (settings.lag_display_mode === 'unified' && l.lag_id) return null
+              if (!l.layer_id && !baseLayerVisible) return null
+              if (l.layer_id && topo.layers?.find((ly) => ly.id === l.layer_id)?.visible === false) return null
               const src = nodeById.get(l.src_node_id)
               const dst = nodeById.get(l.dst_node_id)
               if (!src || !dst) return null
@@ -1107,6 +1263,8 @@ export default function App() {
             })}
 
             {topo?.nodes.map((n) => {
+              if (!n.layer_id && !baseLayerVisible) return null
+              if (n.layer_id && topo.layers?.find((ly) => ly.id === n.layer_id)?.visible === false) return null
               const handleDown = (e: React.MouseEvent) => {
                 e.stopPropagation()
                 setCtxMenu(null)
@@ -1114,7 +1272,7 @@ export default function App() {
                   fetch(`/api/maps/${activeMapId}/links`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ src_node_id: linkingFromNodeId, dst_node_id: n.id, speed_mbps: 1000 })
+                    body: JSON.stringify({ src_node_id: linkingFromNodeId, dst_node_id: n.id, layer_id: activeLayerId, speed_mbps: 1000 })
                   }).then(() => {
                     setLinkingFromNodeId(null)
                     reloadCurrentTopo()
@@ -1675,7 +1833,7 @@ export default function App() {
                     fetch(`/api/maps/${activeMapId}/nodes`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ device_id: reuseDevId, x: addCoords.x, y: addCoords.y })
+                      body: JSON.stringify({ device_id: reuseDevId, layer_id: activeLayerId, x: addCoords.x, y: addCoords.y })
                     }).then(() => {
                       setShowAddModal(false)
                       setReuseDevId('')
@@ -1720,7 +1878,7 @@ export default function App() {
                         fetch(`/api/maps/${activeMapId}/nodes`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ device_id: d.id, x: addCoords.x, y: addCoords.y })
+                          body: JSON.stringify({ device_id: d.id, layer_id: activeLayerId, x: addCoords.x, y: addCoords.y })
                         })
                       )
                       .then(() => {

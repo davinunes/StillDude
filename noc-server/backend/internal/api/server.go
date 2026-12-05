@@ -41,10 +41,18 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", s.handleHealth)
 
-		// Mapas e topologia completa
+		// Mapas, Tenants, Camadas e topologia completa
+		r.Get("/tenants", s.handleListTenants)
+		r.Post("/tenants", s.handleCreateTenant)
+		r.Delete("/tenants/{tenantID}", s.handleDeleteTenant)
 		r.Get("/maps", s.handleListMaps)
 		r.Post("/maps", s.handleCreateMap)
+		r.Patch("/maps/{mapID}", s.handleUpdateMap)
 		r.Get("/maps/{mapID}/topology", s.handleGetTopology)
+		r.Get("/maps/{mapID}/layers", s.handleListLayers)
+		r.Post("/maps/{mapID}/layers", s.handleCreateLayer)
+		r.Patch("/layers/{layerID}", s.handleUpdateLayer)
+		r.Delete("/layers/{layerID}", s.handleDeleteLayer)
 
 		// Dispositivos globais (reutilizáveis entre mapas)
 		r.Get("/devices", s.handleListDevices)
@@ -136,7 +144,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.Noc.Query(`SELECT id, name, description, parent_map_id, viewport_x, viewport_y, viewport_zoom FROM maps ORDER BY id ASC`)
+	rows, err := s.store.Noc.Query(`SELECT id, name, description, parent_map_id, tenant_id, viewport_x, viewport_y, viewport_zoom FROM maps ORDER BY id ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -146,7 +154,7 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 	maps := make([]models.Map, 0)
 	for rows.Next() {
 		var m models.Map
-		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.ViewportX, &m.ViewportY, &m.ViewportZoom); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.ViewportX, &m.ViewportY, &m.ViewportZoom); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -159,19 +167,46 @@ func (s *Server) handleCreateMap(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
+		TenantID    *int64 `json:"tenant_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 		writeErr(w, http.StatusBadRequest, "nome do mapa é obrigatório")
 		return
 	}
 	now := time.Now().Unix()
-	res, err := s.store.Noc.Exec(`INSERT INTO maps (name, description, created_at, updated_at) VALUES (?, ?, ?, ?)`, req.Name, req.Description, now, now)
+	res, err := s.store.Noc.Exec(`INSERT INTO maps (name, description, tenant_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, req.Name, req.Description, req.TenantID, now, now)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	id, _ := res.LastInsertId()
-	writeJSON(w, http.StatusCreated, models.Map{ID: id, Name: req.Name, Description: req.Description, ViewportZoom: 1.0})
+	writeJSON(w, http.StatusCreated, models.Map{ID: id, Name: req.Name, Description: req.Description, TenantID: req.TenantID, ViewportZoom: 1.0})
+}
+
+func (s *Server) handleUpdateMap(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil || mapID <= 0 {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	var req struct {
+		Name     *string `json:"name"`
+		TenantID *int64  `json:"tenant_id"`
+		ClearTen bool    `json:"clear_tenant"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
+		_, _ = s.store.Noc.Exec(`UPDATE maps SET name = ?, updated_at = ? WHERE id = ?`, strings.TrimSpace(*req.Name), time.Now().Unix(), mapID)
+	}
+	if req.ClearTen {
+		_, _ = s.store.Noc.Exec(`UPDATE maps SET tenant_id = NULL, updated_at = ? WHERE id = ?`, time.Now().Unix(), mapID)
+	} else if req.TenantID != nil {
+		_, _ = s.store.Noc.Exec(`UPDATE maps SET tenant_id = ?, updated_at = ? WHERE id = ?`, *req.TenantID, time.Now().Unix(), mapID)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
@@ -183,11 +218,25 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 	var topo models.MapTopology
 	err = s.store.Noc.QueryRow(
-		`SELECT id, name, description, parent_map_id, viewport_x, viewport_y, viewport_zoom FROM maps WHERE id = ?`, mapID,
-	).Scan(&topo.Map.ID, &topo.Map.Name, &topo.Map.Description, &topo.Map.ParentMapID, &topo.Map.ViewportX, &topo.Map.ViewportY, &topo.Map.ViewportZoom)
+		`SELECT id, name, description, parent_map_id, tenant_id, viewport_x, viewport_y, viewport_zoom FROM maps WHERE id = ?`, mapID,
+	).Scan(&topo.Map.ID, &topo.Map.Name, &topo.Map.Description, &topo.Map.ParentMapID, &topo.Map.TenantID, &topo.Map.ViewportX, &topo.Map.ViewportY, &topo.Map.ViewportZoom)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "mapa não encontrado")
 		return
+	}
+
+	// Camadas do mapa
+	topo.Layers = make([]models.MapLayer, 0)
+	if lyRows, lyErr := s.store.Noc.Query(`SELECT id, map_id, name, sort_order, visible FROM map_layers WHERE map_id = ? ORDER BY sort_order ASC, id ASC`, mapID); lyErr == nil {
+		defer lyRows.Close()
+		for lyRows.Next() {
+			var ly models.MapLayer
+			var visInt int
+			if lyRows.Scan(&ly.ID, &ly.MapID, &ly.Name, &ly.SortOrder, &visInt) == nil {
+				ly.Visible = visInt == 1
+				topo.Layers = append(topo.Layers, ly)
+			}
+		}
 	}
 
 	// Grupos
@@ -206,7 +255,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	// Nós com dados dos Devices globais, atalhos de submapa (nuvens) ou estáticos
 	nRows, err := s.store.Noc.Query(`
 		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''),
-		       mn.group_id, mn.x, mn.y, mn.custom_label, mn.badge,
+		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge,
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
@@ -222,7 +271,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var devLat sql.NullFloat64
 			var sshPort, winboxPort, webPort sql.NullInt64
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName,
-				&n.GroupID, &n.X, &n.Y, &n.CustomLabel, &n.Badge,
+				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLat, &sshPort, &winboxPort, &webPort); err == nil {
 				if devID.Valid {
 					n.Device = &models.Device{
@@ -248,7 +297,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	lRows, err := s.store.Noc.Query(`
 		SELECT l.id, l.map_id, l.src_node_id, l.dst_node_id, l.master_device_id, l.src_if_index, l.src_if_name, l.dst_if_index, l.dst_if_name,
 		       l.curve_offset, l.link_type, l.speed_mbps, l.ddm_enabled, l.ddm_vendor, l.rx_bps, l.tx_bps, l.rx_dbm, l.tx_dbm, l.oper_status,
-		       l.lag_id, COALESCE(lg.name, ''), COALESCE(lg.color, '')
+		       l.lag_id, COALESCE(lg.name, ''), COALESCE(lg.color, ''), l.layer_id
 		FROM links l
 		LEFT JOIN lags lg ON lg.id = l.lag_id
 		WHERE l.map_id = ?`, mapID)
@@ -261,7 +310,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var lagID sql.NullInt64
 			if err := lRows.Scan(&l.ID, &l.MapID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
 				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.OperStatus,
-				&lagID, &l.LagName, &l.LagColor); err == nil {
+				&lagID, &l.LagName, &l.LagColor, &l.LayerID); err == nil {
 				l.DDMEnabled = ddmInt == 1
 				if lagID.Valid {
 					v := lagID.Int64
@@ -383,6 +432,7 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NodeKind    string  `json:"node_kind"`
 		DeviceID    int64   `json:"device_id"`
+		LayerID     *int64  `json:"layer_id"`
 		X           float64 `json:"x"`
 		Y           float64 `json:"y"`
 		CustomLabel string  `json:"custom_label"`
@@ -397,8 +447,8 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 			lbl = "Nota"
 		}
 		res, err := s.store.Noc.Exec(
-			`INSERT INTO map_nodes (map_id, node_kind, x, y, custom_label) VALUES (?, 'static', ?, ?, ?)`,
-			mapID, req.X, req.Y, lbl,
+			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label) VALUES (?, 'static', ?, ?, ?, ?)`,
+			mapID, req.LayerID, req.X, req.Y, lbl,
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -413,8 +463,8 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.store.Noc.Exec(
-		`INSERT INTO map_nodes (map_id, node_kind, device_id, x, y, custom_label) VALUES (?, 'device', ?, ?, ?, ?)`,
-		mapID, req.DeviceID, req.X, req.Y, req.CustomLabel,
+		`INSERT INTO map_nodes (map_id, node_kind, device_id, layer_id, x, y, custom_label) VALUES (?, 'device', ?, ?, ?, ?, ?)`,
+		mapID, req.DeviceID, req.LayerID, req.X, req.Y, req.CustomLabel,
 	)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
@@ -455,6 +505,7 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SrcNodeID   int64   `json:"src_node_id"`
 		DstNodeID   int64   `json:"dst_node_id"`
+		LayerID     *int64  `json:"layer_id"`
 		SrcIfName   string  `json:"src_if_name"`
 		DstIfName   string  `json:"dst_if_name"`
 		CurveOffset float64 `json:"curve_offset"`
@@ -474,9 +525,9 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().Unix()
 	res, err := s.store.Noc.Exec(`
-		INSERT INTO links (map_id, src_node_id, dst_node_id, src_if_name, dst_if_name, curve_offset, link_type, speed_mbps, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		mapID, req.SrcNodeID, req.DstNodeID, req.SrcIfName, req.DstIfName, req.CurveOffset, req.LinkType, req.SpeedMbps, now,
+		INSERT INTO links (map_id, layer_id, src_node_id, dst_node_id, src_if_name, dst_if_name, curve_offset, link_type, speed_mbps, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		mapID, req.LayerID, req.SrcNodeID, req.DstNodeID, req.SrcIfName, req.DstIfName, req.CurveOffset, req.LinkType, req.SpeedMbps, now,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1877,5 +1928,140 @@ func (s *Server) handleUpdateDeviceType(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleDeleteDeviceType(w http.ResponseWriter, r *http.Request) {
 	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
 	_, _ = s.store.Noc.Exec(`DELETE FROM device_types WHERE slug = ?`, slug)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, description, color FROM tenants ORDER BY name ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]models.Tenant, 0)
+	for rows.Next() {
+		var t models.Tenant
+		if rows.Scan(&t.ID, &t.Name, &t.Description, &t.Color) == nil {
+			out = append(out, t)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Color       string `json:"color"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	if req.Color == "" {
+		req.Color = "#38bdf8"
+	}
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO tenants (name, description, color, created_at) VALUES (?, ?, ?, ?)`,
+		strings.TrimSpace(req.Name), req.Description, req.Color, time.Now().Unix(),
+	)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, models.Tenant{ID: id, Name: strings.TrimSpace(req.Name), Description: req.Description, Color: req.Color})
+}
+
+func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "tenantID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "tenantID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM tenants WHERE id = ?`, id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleListLayers(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil || mapID <= 0 {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	rows, err := s.store.Noc.Query(`SELECT id, map_id, name, sort_order, visible FROM map_layers WHERE map_id = ? ORDER BY sort_order ASC, id ASC`, mapID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]models.MapLayer, 0)
+	for rows.Next() {
+		var ly models.MapLayer
+		var visInt int
+		if rows.Scan(&ly.ID, &ly.MapID, &ly.Name, &ly.SortOrder, &visInt) == nil {
+			ly.Visible = visInt == 1
+			out = append(out, ly)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateLayer(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil || mapID <= 0 {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	res, err := s.store.Noc.Exec(`INSERT INTO map_layers (map_id, name, sort_order, visible) VALUES (?, ?, 0, 1)`, mapID, strings.TrimSpace(req.Name))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, models.MapLayer{ID: id, MapID: mapID, Name: strings.TrimSpace(req.Name), Visible: true})
+}
+
+func (s *Server) handleUpdateLayer(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "layerID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "layerID inválido")
+		return
+	}
+	var req struct {
+		Name    *string `json:"name"`
+		Visible *bool   `json:"visible"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
+		_, _ = s.store.Noc.Exec(`UPDATE map_layers SET name = ? WHERE id = ?`, strings.TrimSpace(*req.Name), id)
+	}
+	if req.Visible != nil {
+		vis := 0
+		if *req.Visible {
+			vis = 1
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE map_layers SET visible = ? WHERE id = ?`, vis, id)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDeleteLayer(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "layerID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "layerID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM map_layers WHERE id = ?`, id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

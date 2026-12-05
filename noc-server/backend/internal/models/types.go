@@ -25,12 +25,30 @@ type Device struct {
 	HasCreds      bool    `json:"has_creds"`
 }
 
+// Tenant representa um agrupador lógico (cliente / unidade) de mapas.
+type Tenant struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Color       string `json:"color"`
+}
+
+// MapLayer representa uma camada visual dentro de um mapa (ex: Física, Lógica).
+type MapLayer struct {
+	ID        int64  `json:"id"`
+	MapID     int64  `json:"map_id"`
+	Name      string `json:"name"`
+	SortOrder int    `json:"sort_order"`
+	Visible   bool   `json:"visible"`
+}
+
 // Map representa uma visão topológica.
 type Map struct {
 	ID           int64   `json:"id"`
 	Name         string  `json:"name"`
 	Description  string  `json:"description"`
 	ParentMapID  *int64  `json:"parent_map_id"`
+	TenantID     *int64  `json:"tenant_id"`
 	ViewportX    float64 `json:"viewport_x"`
 	ViewportY    float64 `json:"viewport_y"`
 	ViewportZoom float64 `json:"viewport_zoom"`
@@ -57,6 +75,7 @@ type MapNode struct {
 	TargetMapID   *int64  `json:"target_map_id"`
 	TargetMapName string  `json:"target_map_name,omitempty"`
 	GroupID       *int64  `json:"group_id"`
+	LayerID       *int64  `json:"layer_id,omitempty"`
 	X             float64 `json:"x"`
 	Y             float64 `json:"y"`
 	CustomLabel   string  `json:"custom_label"`
@@ -88,6 +107,7 @@ type Link struct {
 	LagID          *int64   `json:"lag_id,omitempty"`
 	LagName        string   `json:"lag_name,omitempty"`
 	LagColor       string   `json:"lag_color,omitempty"`
+	LayerID        *int64   `json:"layer_id,omitempty"`
 }
 
 // Lag representa um grupo de links agregados com coleta SNMP opcional da interface lógica.
@@ -107,6 +127,7 @@ type Lag struct {
 type MapTopology struct {
 	Map    Map        `json:"map"`
 	Groups []MapGroup `json:"groups"`
+	Layers []MapLayer `json:"layers"`
 	Nodes  []MapNode  `json:"nodes"`
 	Links  []Link     `json:"links"`
 	Lags   []Lag      `json:"lags"`

@@ -265,3 +265,22 @@ CREATE TABLE IF NOT EXISTS device_types (
     color      TEXT NOT NULL DEFAULT '#38bdf8',
     icon_image TEXT NOT NULL DEFAULT ''
 );
+
+-- ============================================================================
+-- 11. TENANTS E CAMADAS DE MAPA
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS tenants (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT DEFAULT '',
+    color       TEXT NOT NULL DEFAULT '#38bdf8',
+    created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS map_layers (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    map_id     INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    visible    INTEGER NOT NULL DEFAULT 1
+);
