@@ -20,6 +20,8 @@ interface NocMap {
   name: string
   description: string
   tenant_id?: number | null
+  latitude?: number | null
+  longitude?: number | null
 }
 
 interface MapLayer {
@@ -77,8 +79,12 @@ interface Link {
   curve_offset: number
   link_type?: string
   speed_mbps: number
+  ddm_enabled?: boolean
+  ddm_vendor?: string
   rx_bps: number
   tx_bps: number
+  rx_dbm?: number | null
+  tx_dbm?: number | null
   oper_status?: string
   lag_id?: number | null
   lag_name?: string
@@ -602,6 +608,18 @@ export default function App() {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(tenantId == null ? { clear_tenant: true } : { tenant_id: tenantId })
+            }).then(() => loadMaps())
+          }}
+          onEditMapCoords={(m) => {
+            const cur = m.latitude != null && m.longitude != null ? `${m.latitude}, ${m.longitude}` : ''
+            const raw = window.prompt(`Coordenadas (Latitude, Longitude) de "${m.name}":`, cur)
+            if (raw == null) return
+            const parts = raw.split(',').map((s) => Number(s.trim()))
+            if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return
+            fetch(`/api/maps/${m.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ latitude: parts[0], longitude: parts[1] })
             }).then(() => loadMaps())
           }}
           onOpenAlerts={() => setShowAlerts(true)}
@@ -1156,7 +1174,20 @@ export default function App() {
                       : hasTraffic
                         ? '#0284c7'
                         : t.linkIdle
-              const boxH = hasTraffic ? 28 : 19
+              const hasDdm = Boolean(l.ddm_enabled)
+              const boxH = 19 + (hasTraffic ? 10 : 0) + (hasDdm ? 11 : 0)
+              const ddmCol =
+                l.rx_dbm == null
+                  ? '#94a3b8'
+                  : l.rx_dbm >= -23
+                    ? '#22c55e'
+                    : l.rx_dbm >= -27
+                      ? '#f59e0b'
+                      : '#ef4444'
+              const ddmText =
+                l.rx_dbm != null
+                  ? `Rx ${l.rx_dbm.toFixed(1)}${l.tx_dbm != null ? ` Tx ${l.tx_dbm.toFixed(1)}` : ''} dBm`
+                  : 'DDM...'
               return (
                 <g
                   key={l.id}
@@ -1256,12 +1287,17 @@ export default function App() {
                     stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
                     strokeWidth={l.lag_id ? 1.5 : 1}
                   />
-                  <text x={midX} y={hasTraffic ? midY - 2 : midY + 3.5} textAnchor="middle" fill={t.text} fontSize={9.5}>
+                  <text x={midX} y={midY - boxH / 2 + 11} textAnchor="middle" fill={t.text} fontSize={9.5}>
                     {topLabel.slice(0, 17)}
                   </text>
                   {hasTraffic && (
-                    <text x={midX} y={midY + 9.5} textAnchor="middle" fill="#38bdf8" fontSize={9.5} fontWeight={600}>
+                    <text x={midX} y={midY - boxH / 2 + 21} textAnchor="middle" fill="#38bdf8" fontSize={9.5} fontWeight={600}>
                       {trafficStr}
+                    </text>
+                  )}
+                  {hasDdm && (
+                    <text x={midX} y={midY - boxH / 2 + (hasTraffic ? 31 : 21)} textAnchor="middle" fill={ddmCol} fontSize={8.8} fontWeight={600}>
+                      {ddmText}
                     </text>
                   )}
                 </g>

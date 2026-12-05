@@ -39,6 +39,9 @@ type linkTarget struct {
 	linkID         int64
 	masterDeviceID int64
 	ifIndex        int
+	ifName         string
+	ddmEnabled     bool
+	ddmVendor      string
 }
 
 // Manager coordena a coleta assíncrona de ICMP/TCP, SNMP (64-bit/32-bit) e compactação de séries temporais.
@@ -194,12 +197,6 @@ func (m *Manager) pollDevices(ctx context.Context) {
 					return
 				}
 				up, rttMs := probeReachability(ctx, j.ip, j.sshPort, j.webPort)
-				newStatus := "down"
-				loss := 100.0
-				if up {
-					newStatus = "up"
-					loss = 0
-				}
 				ts := time.Now().Unix()
 
 				if up {
@@ -297,7 +294,7 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 
 func (m *Manager) pollLinks(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT l.id, l.master_device_id, l.src_if_index,
+		SELECT l.id, l.master_device_id, l.src_if_index, COALESCE(l.src_if_name, ''), l.ddm_enabled, COALESCE(l.ddm_vendor, 'auto'),
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM links l
@@ -305,7 +302,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
 		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
-		SELECT -lg.id, lg.master_device_id, lg.if_index,
+		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 0, 'auto',
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM lags lg
@@ -322,12 +319,14 @@ func (m *Manager) pollLinks(ctx context.Context) {
 
 	for rows.Next() {
 		var lt linkTarget
+		var ddmInt int
 		var ip, status, version string
 		var commEnc []byte
 		var port int
-		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &ip, &status, &version, &commEnc, &port); err != nil {
+		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &ddmInt, &lt.ddmVendor, &ip, &status, &version, &commEnc, &port); err != nil {
 			continue
 		}
+		lt.ddmEnabled = ddmInt == 1
 		if _, ok := targets[lt.masterDeviceID]; !ok {
 			comm := "public"
 			if len(commEnc) > 0 {
@@ -395,6 +394,9 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 		return
 	}
 	defer client.Conn.Close()
+
+	var entMap map[string]int
+	entWalked := false
 
 	for _, lt := range list {
 		in64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.6.%d", lt.ifIndex)
@@ -472,6 +474,15 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 				`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx', ?, ?, ?), ('link_tx', ?, ?, ?)`,
 				lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
 			)
+			if lt.ddmEnabled {
+				if !entWalked && (lt.ddmVendor == "huawei" || lt.ddmVendor == "auto") && lt.ifName != "" {
+					entWalked = true
+					entMap = walkEntityPhysicalNames(client)
+				}
+				if rxDbm, txDbm, ok := pollLinkDDM(client, lt, entMap); ok {
+					_, _ = m.store.Noc.Exec(`UPDATE links SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
+				}
+			}
 		} else {
 			lagID := -lt.linkID
 			_, _ = m.store.Noc.Exec(
@@ -518,4 +529,104 @@ func pduToUint64(v gosnmp.SnmpPDU) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func walkEntityPhysicalNames(client *gosnmp.GoSNMP) map[string]int {
+	res := make(map[string]int)
+	_ = client.BulkWalk(".1.3.6.1.2.1.47.1.1.1.1.7", func(pdu gosnmp.SnmpPDU) error {
+		b, ok := pdu.Value.([]byte)
+		if !ok {
+			return nil
+		}
+		name := strings.ToLower(strings.TrimSpace(string(b)))
+		if name == "" {
+			return nil
+		}
+		parts := strings.Split(pdu.Name, ".")
+		if idx, err := strconv.Atoi(parts[len(parts)-1]); err == nil {
+			res[name] = idx
+		}
+		return nil
+	})
+	return res
+}
+
+func scaleOpticalDbm(raw int64) (float64, bool) {
+	if raw == 2147483647 || raw == -2147483648 || raw == -1 || raw == 0 {
+		return 0, false
+	}
+	// Huawei costuma retornar 0.01 dBm (-1850 = -18.50 dBm); MikroTik v6/v7 retorna 0.001 dBm (-18500 = -18.5 dBm)
+	if raw < -5000 || raw > 5000 {
+		v := float64(raw) / 1000.0
+		if v >= -50 && v <= 20 {
+			return v, true
+		}
+		return 0, false
+	}
+	v := float64(raw) / 100.0
+	if v >= -50 && v <= 20 {
+		return v, true
+	}
+	return 0, false
+}
+
+func pollLinkDDM(client *gosnmp.GoSNMP, lt linkTarget, entMap map[string]int) (*float64, *float64, bool) {
+	// 1. Huawei (HUAWEI-ENTITY-EXTENT-MIB)
+	if (lt.ddmVendor == "huawei" || lt.ddmVendor == "auto") && len(entMap) > 0 && lt.ifName != "" {
+		lowIf := strings.ToLower(strings.TrimSpace(lt.ifName))
+		entIdx, ok := entMap[lowIf]
+		if !ok {
+			for k, idx := range entMap {
+				if strings.HasSuffix(k, lowIf) || strings.Contains(k, lowIf) {
+					entIdx = idx
+					ok = true
+					break
+				}
+			}
+		}
+		if ok && entIdx > 0 {
+			rxOID := fmt.Sprintf(".1.3.6.1.4.1.2011.5.25.31.1.1.3.1.8.%d", entIdx)
+			txOID := fmt.Sprintf(".1.3.6.1.4.1.2011.5.25.31.1.1.3.1.9.%d", entIdx)
+			if pkt, err := client.Get([]string{rxOID, txOID}); err == nil && len(pkt.Variables) == 2 {
+				var rxPtr, txPtr *float64
+				if pkt.Variables[0].Type == gosnmp.Integer {
+					if v, valid := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[0].Value).Int64()); valid {
+						rxPtr = &v
+					}
+				}
+				if pkt.Variables[1].Type == gosnmp.Integer {
+					if v, valid := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[1].Value).Int64()); valid {
+						txPtr = &v
+					}
+				}
+				if rxPtr != nil || txPtr != nil {
+					return rxPtr, txPtr, true
+				}
+			}
+		}
+	}
+
+	// 2. MikroTik (MIKROTIK-MIB mtxrOpticalTable)
+	if lt.ddmVendor == "mikrotik" || lt.ddmVendor == "auto" {
+		rxOID := fmt.Sprintf(".1.3.6.1.4.1.14988.1.1.19.1.1.10.%d", lt.ifIndex)
+		txOID := fmt.Sprintf(".1.3.6.1.4.1.14988.1.1.19.1.1.9.%d", lt.ifIndex)
+		if pkt, err := client.Get([]string{rxOID, txOID}); err == nil && len(pkt.Variables) == 2 {
+			var rxPtr, txPtr *float64
+			if pkt.Variables[0].Type == gosnmp.Integer {
+				if v, valid := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[0].Value).Int64()); valid {
+					rxPtr = &v
+				}
+			}
+			if pkt.Variables[1].Type == gosnmp.Integer {
+				if v, valid := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[1].Value).Int64()); valid {
+					txPtr = &v
+				}
+			}
+			if rxPtr != nil || txPtr != nil {
+				return rxPtr, txPtr, true
+			}
+		}
+	}
+
+	return nil, nil, false
 }

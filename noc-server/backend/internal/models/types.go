@@ -11,9 +11,11 @@ type Device struct {
 	SerialNumber  string  `json:"serial_number"`
 	Location      string  `json:"location"`
 	Notes         string  `json:"notes"`
-	SNMPProfileID *int64  `json:"snmp_profile_id"`
-	TenantID      *int64  `json:"tenant_id"`
-	PollIntervalS int     `json:"poll_interval_s"`
+	SNMPProfileID *int64   `json:"snmp_profile_id"`
+	TenantID      *int64   `json:"tenant_id"`
+	Latitude      *float64 `json:"latitude"`
+	Longitude     *float64 `json:"longitude"`
+	PollIntervalS int      `json:"poll_interval_s"`
 	Enabled       bool    `json:"enabled"`
 	SSHPort       int     `json:"ssh_port"`
 	WinboxPort    int     `json:"winbox_port"`
@@ -48,9 +50,11 @@ type Map struct {
 	ID           int64   `json:"id"`
 	Name         string  `json:"name"`
 	Description  string  `json:"description"`
-	ParentMapID  *int64  `json:"parent_map_id"`
-	TenantID     *int64  `json:"tenant_id"`
-	ViewportX    float64 `json:"viewport_x"`
+	ParentMapID  *int64   `json:"parent_map_id"`
+	TenantID     *int64   `json:"tenant_id"`
+	Latitude     *float64 `json:"latitude"`
+	Longitude    *float64 `json:"longitude"`
+	ViewportX    float64  `json:"viewport_x"`
 	ViewportY    float64 `json:"viewport_y"`
 	ViewportZoom float64 `json:"viewport_zoom"`
 }

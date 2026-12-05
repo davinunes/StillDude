@@ -14,6 +14,8 @@ interface DeviceDetail {
   notes: string
   snmp_profile_id?: number | null
   tenant_id?: number | null
+  latitude?: number | null
+  longitude?: number | null
   poll_interval_s: number
   enabled: boolean
   ssh_port: number
@@ -372,6 +374,41 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
           <input style={inputStyle} value={dev.location || ''} onChange={(e) => setDev({ ...dev, location: e.target.value })} placeholder="Rack / POP..." />
         </div>
       </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div>
+          <label style={labelStyle}>Latitude</label>
+          <input
+            type="number"
+            step="any"
+            style={inputStyle}
+            value={dev.latitude ?? ''}
+            onChange={(e) => setDev({ ...dev, latitude: e.target.value === '' ? null : Number(e.target.value) })}
+            placeholder="-15.7938"
+          />
+        </div>
+        <div>
+          <label style={labelStyle}>Longitude</label>
+          <input
+            type="number"
+            step="any"
+            style={inputStyle}
+            value={dev.longitude ?? ''}
+            onChange={(e) => setDev({ ...dev, longitude: e.target.value === '' ? null : Number(e.target.value) })}
+            placeholder="-47.8827"
+          />
+        </div>
+      </div>
+      {dev.latitude != null && dev.longitude != null && (
+        <a
+          href={`https://www.google.com/maps?q=${dev.latitude},${dev.longitude}`}
+          target="_blank"
+          rel="noreferrer"
+          style={{ display: 'inline-block', marginTop: 4, fontSize: 10.5, color: '#38bdf8', textDecoration: 'none' }}
+        >
+          📍 Abrir no Google Maps
+        </a>
+      )}
 
       <div style={{ display: 'flex', gap: 14, marginTop: 8, fontSize: 11 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>

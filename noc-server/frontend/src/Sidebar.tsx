@@ -11,6 +11,8 @@ interface MapRef {
   id: number
   name: string
   tenant_id?: number | null
+  latitude?: number | null
+  longitude?: number | null
 }
 
 interface Props {
@@ -23,6 +25,7 @@ interface Props {
   onCreateMap: () => void
   onOpenTenants: () => void
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
+  onEditMapCoords: (map: MapRef) => void
   onOpenAlerts: () => void
   onOpenDeviceTypes: () => void
   onOpenTools: () => void
@@ -40,6 +43,7 @@ export function Sidebar({
   onCreateMap,
   onOpenTenants,
   onAssignMapTenant,
+  onEditMapCoords,
   onOpenAlerts,
   onOpenDeviceTypes,
   onOpenTools,
@@ -243,27 +247,50 @@ export function Sidebar({
         {generalMaps.map(renderMapRow)}
       </div>
 
-      {activeMap && tenants.length > 0 && (
+      {activeMap && (
         <div style={{ padding: '6px 10px', borderTop: '1px solid var(--noc-border, #1e293b)', fontSize: 11 }}>
-          <div style={{ color: 'var(--noc-muted, #94a3b8)', marginBottom: 3 }}>Tenant do mapa atual:</div>
-          <select
-            value={activeMap.tenant_id ?? ''}
-            onChange={(e) => onAssignMapTenant(activeMap.id, e.target.value ? Number(e.target.value) : null)}
+          {tenants.length > 0 && (
+            <>
+              <div style={{ color: 'var(--noc-muted, #94a3b8)', marginBottom: 3 }}>Tenant do mapa atual:</div>
+              <select
+                value={activeMap.tenant_id ?? ''}
+                onChange={(e) => onAssignMapTenant(activeMap.id, e.target.value ? Number(e.target.value) : null)}
+                style={{
+                  width: '100%',
+                  background: 'var(--noc-input, #0f172a)',
+                  color: 'var(--noc-text, #e2e8f0)',
+                  border: '1px solid var(--noc-border, #334155)',
+                  borderRadius: 5,
+                  padding: '3px 6px',
+                  fontSize: 11,
+                  marginBottom: 6
+                }}
+              >
+                <option value="">Geral (Sem Tenant)</option>
+                {tenants.map((ten) => (
+                  <option key={ten.id} value={ten.id}>{ten.name}</option>
+                ))}
+              </select>
+            </>
+          )}
+          <button
+            onClick={() => onEditMapCoords(activeMap)}
             style={{
               width: '100%',
+              textAlign: 'left',
               background: 'var(--noc-input, #0f172a)',
-              color: 'var(--noc-text, #e2e8f0)',
+              color: activeMap.latitude != null ? '#38bdf8' : 'var(--noc-muted, #94a3b8)',
               border: '1px solid var(--noc-border, #334155)',
               borderRadius: 5,
-              padding: '3px 6px',
-              fontSize: 11
+              padding: '4px 6px',
+              fontSize: 10.5,
+              cursor: 'pointer'
             }}
           >
-            <option value="">Geral (Sem Tenant)</option>
-            {tenants.map((ten) => (
-              <option key={ten.id} value={ten.id}>{ten.name}</option>
-            ))}
-          </select>
+            📍 {activeMap.latitude != null && activeMap.longitude != null
+              ? `${activeMap.latitude.toFixed(4)}, ${activeMap.longitude.toFixed(4)}`
+              : 'Definir Lat/Lng do Mapa'}
+          </button>
         </div>
       )}
 

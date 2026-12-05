@@ -153,7 +153,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.Noc.Query(`SELECT id, name, description, parent_map_id, tenant_id, viewport_x, viewport_y, viewport_zoom FROM maps ORDER BY id ASC`)
+	rows, err := s.store.Noc.Query(`SELECT id, name, description, parent_map_id, tenant_id, latitude, longitude, viewport_x, viewport_y, viewport_zoom FROM maps ORDER BY id ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -163,7 +163,7 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 	maps := make([]models.Map, 0)
 	for rows.Next() {
 		var m models.Map
-		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.ViewportX, &m.ViewportY, &m.ViewportZoom); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.Latitude, &m.Longitude, &m.ViewportX, &m.ViewportY, &m.ViewportZoom); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -199,9 +199,11 @@ func (s *Server) handleUpdateMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name     *string `json:"name"`
-		TenantID *int64  `json:"tenant_id"`
-		ClearTen bool    `json:"clear_tenant"`
+		Name      *string  `json:"name"`
+		TenantID  *int64   `json:"tenant_id"`
+		ClearTen  bool     `json:"clear_tenant"`
+		Latitude  *float64 `json:"latitude"`
+		Longitude *float64 `json:"longitude"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -209,6 +211,9 @@ func (s *Server) handleUpdateMap(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
 		_, _ = s.store.Noc.Exec(`UPDATE maps SET name = ?, updated_at = ? WHERE id = ?`, strings.TrimSpace(*req.Name), time.Now().Unix(), mapID)
+	}
+	if req.Latitude != nil || req.Longitude != nil {
+		_, _ = s.store.Noc.Exec(`UPDATE maps SET latitude = ?, longitude = ?, updated_at = ? WHERE id = ?`, req.Latitude, req.Longitude, time.Now().Unix(), mapID)
 	}
 	if req.ClearTen {
 		_, _ = s.store.Noc.Exec(`UPDATE maps SET tenant_id = NULL, updated_at = ? WHERE id = ?`, time.Now().Unix(), mapID)
@@ -227,8 +232,8 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 	var topo models.MapTopology
 	err = s.store.Noc.QueryRow(
-		`SELECT id, name, description, parent_map_id, tenant_id, viewport_x, viewport_y, viewport_zoom FROM maps WHERE id = ?`, mapID,
-	).Scan(&topo.Map.ID, &topo.Map.Name, &topo.Map.Description, &topo.Map.ParentMapID, &topo.Map.TenantID, &topo.Map.ViewportX, &topo.Map.ViewportY, &topo.Map.ViewportZoom)
+		`SELECT id, name, description, parent_map_id, tenant_id, latitude, longitude, viewport_x, viewport_y, viewport_zoom FROM maps WHERE id = ?`, mapID,
+	).Scan(&topo.Map.ID, &topo.Map.Name, &topo.Map.Description, &topo.Map.ParentMapID, &topo.Map.TenantID, &topo.Map.Latitude, &topo.Map.Longitude, &topo.Map.ViewportX, &topo.Map.ViewportY, &topo.Map.ViewportZoom)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "mapa não encontrado")
 		return
@@ -659,11 +664,11 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	var enabledInt, webHTTPSInt int
 	err = s.store.Noc.QueryRow(`
 		SELECT id, name, primary_ip, device_type, vendor, model, serial_number, location, notes,
-		       snmp_profile_id, tenant_id, poll_interval_s, enabled, ssh_port, winbox_port, web_port, web_https,
+		       snmp_profile_id, tenant_id, latitude, longitude, poll_interval_s, enabled, ssh_port, winbox_port, web_port, web_https,
 		       status, last_seen_at, latency_ms, packet_loss
 		FROM devices WHERE id = ?`, devID,
 	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location, &d.Notes,
-		&snmpID, &tenantID, &d.PollIntervalS, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
+		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
 		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
@@ -732,9 +737,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		Location      string `json:"location"`
 		Notes         string `json:"notes"`
 		PollIntervalS int    `json:"poll_interval_s"`
-		SNMPProfileID *int64 `json:"snmp_profile_id"`
-		TenantID      *int64 `json:"tenant_id"`
-		Enabled       *bool  `json:"enabled"`
+		SNMPProfileID *int64   `json:"snmp_profile_id"`
+		TenantID      *int64   `json:"tenant_id"`
+		Latitude      *float64 `json:"latitude"`
+		Longitude     *float64 `json:"longitude"`
+		Enabled       *bool    `json:"enabled"`
 		SSHPort       int    `json:"ssh_port"`
 		WinboxPort    int    `json:"winbox_port"`
 		WebPort       int    `json:"web_port"`
@@ -773,10 +780,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	_, err = s.store.Noc.Exec(`
 		UPDATE devices
 		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
-		    poll_interval_s = ?, snmp_profile_id = ?, tenant_id = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
+		    poll_interval_s = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
 		WHERE id = ?`,
 		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
-		req.PollIntervalS, req.SNMPProfileID, req.TenantID, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
+		req.PollIntervalS, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
