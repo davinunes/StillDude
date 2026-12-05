@@ -408,9 +408,9 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 	var entMap map[string]int
 	entWalked := false
-	ddmCache := make(map[string][2]float64)
+	ddmCache := make(map[string][2]*float64)
 
-	readDDM := func(lt linkTarget) (float64, float64, bool) {
+	readDDM := func(lt linkTarget) (*float64, *float64, bool) {
 		cacheKey := fmt.Sprintf("%d|%s", lt.ifIndex, lt.ddmVendor)
 		if cached, ok := ddmCache[cacheKey]; ok {
 			return cached[0], cached[1], true
@@ -421,7 +421,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 		}
 		rxDbm, txDbm, ok := pollLinkDDM(client, lt, entMap)
 		if ok {
-			ddmCache[cacheKey] = [2]float64{rxDbm, txDbm}
+			ddmCache[cacheKey] = [2]*float64{rxDbm, txDbm}
 		}
 		return rxDbm, txDbm, ok
 	}
