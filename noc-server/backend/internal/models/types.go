@@ -95,6 +95,7 @@ type Link struct {
 	SrcNodeID      int64    `json:"src_node_id"`
 	DstNodeID      int64    `json:"dst_node_id"`
 	MasterDeviceID *int64   `json:"master_device_id"`
+	SlaveDeviceID  *int64   `json:"slave_device_id"`
 	SrcIfIndex     int      `json:"src_if_index"`
 	SrcIfName      string   `json:"src_if_name"`
 	DstIfIndex     int      `json:"dst_if_index"`

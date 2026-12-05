@@ -5,6 +5,7 @@ import { NotesBox } from './NotesBox'
 interface LinkItem {
   id: number
   master_device_id?: number | null
+  slave_device_id?: number | null
   src_if_index?: number
   src_if_name: string
   dst_if_name: string
@@ -54,7 +55,7 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
   const [ifIndex, setIfIndex] = useState<number>(link.src_if_index || 0)
   const [masterDevId, setMasterDevId] = useState<number>(link.master_device_id || 0)
-  const [slaveDevId, setSlaveDevId] = useState<number>(0)
+  const [slaveDevId, setSlaveDevId] = useState<number>(link.slave_device_id || 0)
   const [speed, setSpeed] = useState(link.speed_mbps)
   const [curve, setCurve] = useState(link.curve_offset)
   const [linkType, setLinkType] = useState(link.link_type || 'fiber')
@@ -73,6 +74,7 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
     setDstIfName(link.dst_if_name || '')
     setIfIndex(link.src_if_index || 0)
     setMasterDevId(link.master_device_id || 0)
+    setSlaveDevId(link.slave_device_id || 0)
     setSpeed(link.speed_mbps)
     setCurve(link.curve_offset)
     setLinkType(link.link_type || 'fiber')
@@ -81,7 +83,7 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
     setInterfaces([])
     setSlaveInterfaces([])
     setErrMsg(null)
-  }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor])
+  }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.slave_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor])
 
   useEffect(() => {
     fetch('/api/devices')
@@ -131,6 +133,7 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
         dst_if_name: dstIfName,
         src_if_index: ifIndex,
         master_device_id: masterDevId || null,
+        slave_device_id: slaveDevId || null,
         link_type: linkType,
         speed_mbps: speed,
         curve_offset: curve,

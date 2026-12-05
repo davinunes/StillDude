@@ -309,7 +309,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 	// Links (com suporte a LAGs)
 	lRows, err := s.store.Noc.Query(`
-		SELECT l.id, l.map_id, l.src_node_id, l.dst_node_id, l.master_device_id, l.src_if_index, l.src_if_name, l.dst_if_index, l.dst_if_name,
+		SELECT l.id, l.map_id, l.src_node_id, l.dst_node_id, l.master_device_id, l.slave_device_id, l.src_if_index, l.src_if_name, l.dst_if_index, l.dst_if_name,
 		       l.curve_offset, l.link_type, l.speed_mbps, l.ddm_enabled, l.ddm_vendor, l.rx_bps, l.tx_bps, l.rx_dbm, l.tx_dbm, l.oper_status,
 		       l.lag_id, COALESCE(lg.name, ''), COALESCE(lg.color, ''), l.layer_id
 		FROM links l
@@ -322,7 +322,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var l models.Link
 			var ddmInt int
 			var lagID sql.NullInt64
-			if err := lRows.Scan(&l.ID, &l.MapID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
+			if err := lRows.Scan(&l.ID, &l.MapID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SlaveDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
 				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.OperStatus,
 				&lagID, &l.LagName, &l.LagColor, &l.LayerID); err == nil {
 				l.DDMEnabled = ddmInt == 1
@@ -876,6 +876,7 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		DstIfName      string  `json:"dst_if_name"`
 		SrcIfIndex     *int    `json:"src_if_index"`
 		MasterDeviceID *int64  `json:"master_device_id"`
+		SlaveDeviceID  *int64  `json:"slave_device_id"`
 		LinkType       string  `json:"link_type"`
 		SpeedMbps      int     `json:"speed_mbps"`
 		CurveOffset    float64 `json:"curve_offset"`
@@ -896,22 +897,12 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	if req.DDMEnabled {
 		ddmInt = 1
 	}
-	if req.SrcIfIndex != nil || req.MasterDeviceID != nil {
-		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
-			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
-		); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	} else {
-		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, dst_if_name = ?, link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
-			req.SrcIfName, req.DstIfName, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
-		); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+		req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -1543,8 +1534,8 @@ func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 		Color   string  `json:"color"`
 		LinkIDs []int64 `json:"link_ids"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.LinkIDs) < 2 {
-		writeErr(w, http.StatusBadRequest, "informe ao menos 2 link_ids")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.LinkIDs) < 1 {
+		writeErr(w, http.StatusBadRequest, "informe ao menos 1 link_id")
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {

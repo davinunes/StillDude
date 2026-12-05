@@ -74,6 +74,7 @@ interface Link {
   src_node_id: number
   dst_node_id: number
   master_device_id?: number | null
+  slave_device_id?: number | null
   src_if_index?: number
   src_if_name: string
   dst_if_name: string
@@ -202,6 +203,7 @@ export default function App() {
   const draggingNode = useRef<{ nodeId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
   const draggingGroup = useRef<{ groupId: number; mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null)
   const draggingLinkCurve = useRef<{ linkId: number; srcX: number; srcY: number; dstX: number; dstY: number; startClientX: number; startClientY: number; moved: boolean } | null>(null)
+  const justCreatedLinkRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const loadMaps = (selectLast = false) => {
@@ -290,11 +292,73 @@ export default function App() {
         setCtxMenu(null)
         setLinkCtx(null)
         setCanvasCtx(null)
+        return
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+
+      if (e.key === 'Enter' && aggregatingFromLinkId != null && activeMapId != null && topo) {
+        e.preventDefault()
+        const l0 = topo.links.find((lk) => lk.id === aggregatingFromLinkId)
+        const sNode = l0 ? topo.nodes.find((nd) => nd.id === l0.src_node_id) : undefined
+        const dNode = l0 ? topo.nodes.find((nd) => nd.id === l0.dst_node_id) : undefined
+        const sName = (sNode?.device?.name || sNode?.custom_label || sNode?.target_map_name || 'A').replace(/\s+/g, '')
+        const dName = (dNode?.device?.name || dNode?.custom_label || dNode?.target_map_name || 'B').replace(/\s+/g, '')
+        const lagIdx = (topo.lags?.length || 0) + 1
+        const defaultLagName = `lag-${sName}-${dName}-${lagIdx}`
+        const lagName = window.prompt('Nome do Link Agregado (LAG - 1 interface):', defaultLagName)
+        if (!lagName || !lagName.trim()) {
+          setAggregatingFromLinkId(null)
+          return
+        }
+        fetch(`/api/maps/${activeMapId}/lags`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: lagName.trim(), link_ids: [aggregatingFromLinkId] })
+        })
+          .then((r) => r.json())
+          .then((created) => {
+            setAggregatingFromLinkId(null)
+            setSelectedLinkId(null)
+            if (created?.id) setSelectedLagId(created.id)
+            reloadCurrentTopo()
+          })
+        return
+      }
+
+      if (e.key === 'Delete') {
+        if (selectedLinkId != null) {
+          if (!window.confirm('Excluir este link selecionado?')) return
+          fetch(`/api/links/${selectedLinkId}`, { method: 'DELETE' }).then(() => {
+            setSelectedLinkId(null)
+            reloadCurrentTopo()
+          })
+        } else if (selectedLagId != null) {
+          if (!window.confirm('Desfazer este LAG selecionado?')) return
+          fetch(`/api/lags/${selectedLagId}`, { method: 'DELETE' }).then(() => {
+            setSelectedLagId(null)
+            reloadCurrentTopo()
+          })
+        } else if (selectedNodeId != null) {
+          if (!window.confirm('Remover este elemento do mapa?')) return
+          fetch(`/api/nodes/${selectedNodeId}`, { method: 'DELETE' }).then(() => {
+            setSelectedNodeId(null)
+            reloadCurrentTopo()
+          })
+        } else if (selectedDevId != null && topo) {
+          const devNode = topo.nodes.find((nd) => nd.device_id === selectedDevId && (!nd.layer_id ? baseLayerVisible : true))
+          if (devNode && window.confirm(`Remover "${devNode.device?.name || 'dispositivo'}" deste mapa?`)) {
+            fetch(`/api/nodes/${devNode.id}`, { method: 'DELETE' }).then(() => {
+              setSelectedDevId(null)
+              reloadCurrentTopo()
+            })
+          }
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [aggregatingFromLinkId, activeMapId, topo, selectedLinkId, selectedLagId, selectedNodeId, selectedDevId, baseLayerVisible])
 
   const handleImportFile = (file: File) => {
     setImporting(true)
@@ -572,7 +636,7 @@ export default function App() {
           )}
           {aggregatingFromLinkId != null && (
             <span style={{ fontSize: 12, color: '#e9d5ff', background: '#581c87', padding: '3px 8px', borderRadius: 5 }}>
-              Clique no 2º link para agregar (LAG){' '}
+              Clique no 2º link ou tecle Enter para criar LAG de 1 interface{' '}
               <button onClick={() => setAggregatingFromLinkId(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', marginLeft: 4 }}>
                 Cancelar
               </button>
@@ -656,6 +720,18 @@ export default function App() {
             setActiveMapId(id)
           }}
           onCreateMap={handleCreateMap}
+          onRenameMap={(m) => {
+            const newName = window.prompt('Novo nome do mapa:', m.name)
+            if (!newName || !newName.trim() || newName.trim() === m.name) return
+            fetch(`/api/maps/${m.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: newName.trim() })
+            }).then(() => {
+              loadMaps()
+              reloadCurrentTopo()
+            })
+          }}
           onOpenTenants={() => setShowTenants(true)}
           onAssignMapTenant={(mapId, tenantId) => {
             fetch(`/api/maps/${mapId}`, {
@@ -1399,14 +1475,21 @@ export default function App() {
                 e.stopPropagation()
                 setCtxMenu(null)
                 if (linkingFromNodeId != null && linkingFromNodeId !== n.id && activeMapId != null) {
+                  justCreatedLinkRef.current = true
                   fetch(`/api/maps/${activeMapId}/links`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ src_node_id: linkingFromNodeId, dst_node_id: n.id, layer_id: activeLayerId, speed_mbps: 1000 })
-                  }).then(() => {
-                    setLinkingFromNodeId(null)
-                    reloadCurrentTopo()
                   })
+                    .then((r) => r.json())
+                    .then((created) => {
+                      setLinkingFromNodeId(null)
+                      setSelectedDevId(null)
+                      setSelectedNodeId(null)
+                      setSelectedLagId(null)
+                      if (created?.id) setSelectedLinkId(created.id)
+                      reloadCurrentTopo()
+                    })
                   return
                 }
                 if (e.button === 0 && !mapLocked) {
@@ -1426,6 +1509,7 @@ export default function App() {
                     onMouseDown={handleDown}
                     onClick={(e) => {
                       e.stopPropagation()
+                      if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
                       if (!linkingFromNodeId) {
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
@@ -1469,6 +1553,7 @@ export default function App() {
                     onMouseDown={handleDown}
                     onClick={(e) => {
                       e.stopPropagation()
+                      if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
                       if (!linkingFromNodeId) {
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
@@ -1511,6 +1596,7 @@ export default function App() {
                     onMouseDown={handleDown}
                     onClick={(e) => {
                       e.stopPropagation()
+                      if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
                       if (!linkingFromNodeId) {
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
@@ -1556,6 +1642,7 @@ export default function App() {
                   onMouseDown={handleDown}
                   onClick={(e) => {
                     e.stopPropagation()
+                    if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
                     if (n.device_id != null && !linkingFromNodeId) {
                       setSelectedLinkId(null)
                       setSelectedNodeId(null)

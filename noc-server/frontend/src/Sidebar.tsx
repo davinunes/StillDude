@@ -23,6 +23,7 @@ interface Props {
   activeMapId: number | null
   onSelectMap: (id: number) => void
   onCreateMap: () => void
+  onRenameMap: (map: MapRef) => void
   onOpenTenants: () => void
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onEditMapCoords: (map: MapRef) => void
@@ -41,6 +42,7 @@ export function Sidebar({
   activeMapId,
   onSelectMap,
   onCreateMap,
+  onRenameMap,
   onOpenTenants,
   onAssignMapTenant,
   onEditMapCoords,
@@ -128,6 +130,10 @@ export function Sidebar({
         key={m.id}
         onClick={() => onSelectMap(m.id)}
         style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 4,
           padding: '5px 8px',
           borderRadius: 6,
           fontSize: 12,
@@ -135,14 +141,25 @@ export function Sidebar({
           marginBottom: 2,
           background: active ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
           color: active ? '#38bdf8' : 'var(--noc-text, #e2e8f0)',
-          fontWeight: active ? 600 : 400,
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis'
+          fontWeight: active ? 600 : 400
         }}
         title={m.name}
       >
-        🗺 {m.name}
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          🗺 {m.name}
+        </span>
+        {active && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              onRenameMap(m)
+            }}
+            title="Renomear mapa"
+            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, padding: '0 2px', flexShrink: 0 }}
+          >
+            ✎
+          </button>
+        )}
       </div>
     )
   }
