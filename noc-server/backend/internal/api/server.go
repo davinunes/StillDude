@@ -447,6 +447,7 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NodeKind    string  `json:"node_kind"`
 		DeviceID    int64   `json:"device_id"`
+		TargetMapID *int64  `json:"target_map_id"`
 		LayerID     *int64  `json:"layer_id"`
 		X           float64 `json:"x"`
 		Y           float64 `json:"y"`
@@ -454,6 +455,23 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.NodeKind == "submap" {
+		if req.TargetMapID == nil || *req.TargetMapID <= 0 {
+			writeErr(w, http.StatusBadRequest, "target_map_id é obrigatório para submap")
+			return
+		}
+		res, err := s.store.Noc.Exec(
+			`INSERT INTO map_nodes (map_id, node_kind, target_map_id, layer_id, x, y, custom_label) VALUES (?, 'submap', ?, ?, ?, ?, ?)`,
+			mapID, *req.TargetMapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel),
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		id, _ := res.LastInsertId()
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 		return
 	}
 	if req.NodeKind == "static" {

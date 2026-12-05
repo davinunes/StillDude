@@ -195,6 +195,9 @@ export default function App() {
   const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string; childrenLinks?: { id: number; label: string }[] } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
   const [showAddModal, setShowAddModal] = useState(false)
+  const [showSubmapModal, setShowSubmapModal] = useState(false)
+  const [submapTargetId, setSubmapTargetId] = useState<number | ''>('')
+  const [submapLabel, setSubmapLabel] = useState('')
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [newDevName, setNewDevName] = useState('')
   const [newDevIP, setNewDevIP] = useState('')
@@ -1924,6 +1927,18 @@ export default function App() {
             + Adicionar Dispositivo aqui
           </div>
           <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c7d2fe' }}
+            onClick={() => {
+              setAddCoords({ x: canvasCtx.mapX, y: canvasCtx.mapY })
+              setCanvasCtx(null)
+              setSubmapTargetId('')
+              setSubmapLabel('')
+              setShowSubmapModal(true)
+            }}
+          >
+            + Adicionar Submapa (Atalho)
+          </div>
+          <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
             onClick={() => {
               const { mapX, mapY } = canvasCtx
@@ -2113,6 +2128,66 @@ export default function App() {
                   Criar e Inserir
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {showSubmapModal && activeMapId != null && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 60 }}
+          onClick={() => setShowSubmapModal(false)}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 360, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#818cf8' }}>Adicionar Atalho de Submapa</strong>
+            <div style={{ marginTop: 12 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Mapa de Destino</label>
+              <SearchSelect
+                value={submapTargetId}
+                placeholder="Selecione o mapa..."
+                options={maps.filter((m) => m.id !== activeMapId).map((m) => ({ value: m.id, label: m.name }))}
+                onChange={(v) => setSubmapTargetId(Number(v) || '')}
+              />
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Rótulo na Nuvem (opcional)</label>
+              <input
+                value={submapLabel}
+                onChange={(e) => setSubmapLabel(e.target.value)}
+                placeholder="Deixe vazio para usar o nome do mapa"
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, boxSizing: 'border-box' }}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button onClick={() => setShowSubmapModal(false)} style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 10px', cursor: 'pointer' }}>
+                Cancelar
+              </button>
+              <button
+                disabled={!submapTargetId}
+                onClick={() => {
+                  if (!submapTargetId) return
+                  fetch(`/api/maps/${activeMapId}/nodes`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      node_kind: 'submap',
+                      target_map_id: submapTargetId,
+                      layer_id: activeLayerId,
+                      custom_label: submapLabel.trim(),
+                      x: addCoords.x,
+                      y: addCoords.y
+                    })
+                  }).then(() => {
+                    setShowSubmapModal(false)
+                    reloadCurrentTopo()
+                  })
+                }}
+                style={{ background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Inserir Submapa
+              </button>
             </div>
           </div>
         </div>
