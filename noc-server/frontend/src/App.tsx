@@ -75,6 +75,7 @@ interface Link {
   src_if_name: string
   dst_if_name: string
   curve_offset: number
+  link_type?: string
   speed_mbps: number
   rx_bps: number
   tx_bps: number
@@ -1235,7 +1236,13 @@ export default function App() {
                   onMouseLeave={() => setHoverItem(null)}
                 >
                   <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
-                  <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id || l.lag_id ? 3 : 2} />
+                  <path
+                    d={path}
+                    fill="none"
+                    stroke={strokeCol}
+                    strokeWidth={selectedLinkId === l.id || l.lag_id ? 3 : 2}
+                    strokeDasharray={l.link_type === 'wireless' ? '7 4' : undefined}
+                  />
                   {settings.link_appearance === 'animated_heat' && hasTraffic && l.oper_status !== 'down' && (
                     <path d={path} fill="none" stroke="#ffffff" strokeOpacity={0.45} strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite', pointerEvents: 'none' }} />
                   )}

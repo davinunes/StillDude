@@ -9,14 +9,17 @@ interface DeviceDetail {
   device_type: string
   vendor: string
   model: string
+  serial_number: string
   location: string
   notes: string
   snmp_profile_id?: number | null
   tenant_id?: number | null
   poll_interval_s: number
+  enabled: boolean
   ssh_port: number
   winbox_port: number
   web_port: number
+  web_https: boolean
   status: string
   latency_ms: number
 }
@@ -223,6 +226,33 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         <button onClick={runPing} style={{ background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
           Ping
         </button>
+        <button
+          onClick={() => {
+            setPingOut('Consultando SNMP (sysDescr/sysLocation)...')
+            fetch(`/api/devices/${dev.id}/snmp-info`)
+              .then((r) => r.json())
+              .then((info) => {
+                if (info.error) {
+                  setPingOut(`SNMP: ${info.error}`)
+                  return
+                }
+                setDev((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        location: info.sys_location || prev.location,
+                        model: prev.model || (info.sys_descr ? String(info.sys_descr).slice(0, 60) : prev.model)
+                      }
+                    : prev
+                )
+                setPingOut(`sysName: ${info.sys_name || '-'}\nsysLocation: ${info.sys_location || '-'}\nsysDescr: ${info.sys_descr || '-'}`)
+              })
+              .catch(() => setPingOut('Falha na consulta SNMP'))
+          }}
+          style={{ background: '#1e293b', color: '#38bdf8', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+        >
+          🔍 Info SNMP
+        </button>
         <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
           SSH Web
         </button>
@@ -232,7 +262,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         <a href={`ssh://${username ? `${username}@` : ''}${dev.primary_ip}:${dev.ssh_port || 22}`} style={{ background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           PuTTY/SSH
         </a>
-        <a href={`http://${dev.primary_ip}:${dev.web_port || 80}`} target="_blank" rel="noreferrer" style={{ background: '#1e293b', color: '#fde68a', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
+        <a href={`${dev.web_https ? 'https' : 'http'}://${dev.primary_ip}:${dev.web_port || (dev.web_https ? 443 : 80)}`} target="_blank" rel="noreferrer" style={{ background: '#1e293b', color: '#fde68a', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           Web
         </a>
       </div>
@@ -330,6 +360,28 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
           <label style={labelStyle}>Modelo</label>
           <input style={inputStyle} value={dev.model} onChange={(e) => setDev({ ...dev, model: e.target.value })} />
         </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div>
+          <label style={labelStyle}>Nº de Série</label>
+          <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
+        </div>
+        <div>
+          <label style={labelStyle}>Localização / POP</label>
+          <input style={inputStyle} value={dev.location || ''} onChange={(e) => setDev({ ...dev, location: e.target.value })} placeholder="Rack / POP..." />
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 14, marginTop: 8, fontSize: 11 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+          <input type="checkbox" checked={dev.enabled ?? true} onChange={(e) => setDev({ ...dev, enabled: e.target.checked })} />
+          Monitoramento ativo
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+          <input type="checkbox" checked={dev.web_https ?? false} onChange={(e) => setDev({ ...dev, web_https: e.target.checked })} />
+          Web HTTPS
+        </label>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6 }}>

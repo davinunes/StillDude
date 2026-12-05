@@ -62,6 +62,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Put("/devices/{deviceID}", s.handleUpdateDevice)
 		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 		r.Get("/devices/{deviceID}/interfaces", s.handleDiscoverInterfaces)
+		r.Get("/devices/{deviceID}/snmp-info", s.handleGetDeviceSNMPInfo)
 		r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
 		r.Get("/snmp-profiles", s.handleListSNMPProfiles)
 		r.Post("/snmp-profiles", s.handleCreateSNMPProfile)
@@ -727,14 +728,17 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		DeviceType    string `json:"device_type"`
 		Vendor        string `json:"vendor"`
 		Model         string `json:"model"`
+		SerialNumber  string `json:"serial_number"`
 		Location      string `json:"location"`
 		Notes         string `json:"notes"`
 		PollIntervalS int    `json:"poll_interval_s"`
 		SNMPProfileID *int64 `json:"snmp_profile_id"`
 		TenantID      *int64 `json:"tenant_id"`
+		Enabled       *bool  `json:"enabled"`
 		SSHPort       int    `json:"ssh_port"`
 		WinboxPort    int    `json:"winbox_port"`
 		WebPort       int    `json:"web_port"`
+		WebHTTPS      bool   `json:"web_https"`
 		Username      string `json:"username"`
 		Password      string `json:"password"`
 		SSHKey        string `json:"ssh_key"`
@@ -757,13 +761,22 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		req.WebPort = 80
 	}
 
+	enabledInt := 1
+	if req.Enabled != nil && !*req.Enabled {
+		enabledInt = 0
+	}
+	webHTTPSInt := 0
+	if req.WebHTTPS {
+		webHTTPSInt = 1
+	}
+
 	_, err = s.store.Noc.Exec(`
 		UPDATE devices
-		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, location = ?, notes = ?,
-		    poll_interval_s = ?, snmp_profile_id = ?, tenant_id = ?, ssh_port = ?, winbox_port = ?, web_port = ?, updated_at = ?
+		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
+		    poll_interval_s = ?, snmp_profile_id = ?, tenant_id = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
 		WHERE id = ?`,
-		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.Location, req.Notes,
-		req.PollIntervalS, req.SNMPProfileID, req.TenantID, req.SSHPort, req.WinboxPort, req.WebPort, time.Now().Unix(), devID,
+		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
+		req.PollIntervalS, req.SNMPProfileID, req.TenantID, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -856,25 +869,38 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		DstIfName      string  `json:"dst_if_name"`
 		SrcIfIndex     *int    `json:"src_if_index"`
 		MasterDeviceID *int64  `json:"master_device_id"`
+		LinkType       string  `json:"link_type"`
 		SpeedMbps      int     `json:"speed_mbps"`
 		CurveOffset    float64 `json:"curve_offset"`
+		DDMEnabled     bool    `json:"ddm_enabled"`
+		DDMVendor      string  `json:"ddm_vendor"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
+	if req.LinkType == "" {
+		req.LinkType = "fiber"
+	}
+	if req.DDMVendor == "" {
+		req.DDMVendor = "auto"
+	}
+	ddmInt := 0
+	if req.DDMEnabled {
+		ddmInt = 1
+	}
 	if req.SrcIfIndex != nil || req.MasterDeviceID != nil {
 		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), speed_mbps = ?, curve_offset = ? WHERE id = ?`,
-			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SpeedMbps, req.CurveOffset, linkID,
+			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
 		); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	} else {
 		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, dst_if_name = ?, speed_mbps = ?, curve_offset = ? WHERE id = ?`,
-			req.SrcIfName, req.DstIfName, req.SpeedMbps, req.CurveOffset, linkID,
+			`UPDATE links SET src_if_name = ?, dst_if_name = ?, link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+			req.SrcIfName, req.DstIfName, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
 		); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -1586,23 +1612,17 @@ func (s *Server) handleToggleChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request) {
-	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "deviceID inválido")
-		return
-	}
+func (s *Server) dialDeviceSNMP(devID int64) (*gosnmp.GoSNMP, error) {
 	var ip, version string
 	var commEnc []byte
 	var port int
-	err = s.store.Noc.QueryRow(`
+	err := s.store.Noc.QueryRow(`
 		SELECT d.primary_ip, COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM devices d
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
 		WHERE d.id = ?`, devID).Scan(&ip, &version, &commEnc, &port)
 	if err != nil || ip == "" {
-		writeErr(w, http.StatusNotFound, "dispositivo sem IP")
-		return
+		return nil, fmt.Errorf("dispositivo sem IP")
 	}
 	comm := "public"
 	if len(commEnc) > 0 {
@@ -1623,6 +1643,61 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 		Retries:   1,
 	}
 	if err := client.Connect(); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func (s *Server) handleGetDeviceSNMPInfo(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	client, err := s.dialDeviceSNMP(devID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("erro SNMP: %v", err))
+		return
+	}
+	defer client.Conn.Close()
+
+	oids := []string{".1.3.6.1.2.1.1.1.0", ".1.3.6.1.2.1.1.5.0", ".1.3.6.1.2.1.1.6.0"}
+	pkt, err := client.Get(oids)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("erro SNMP GET: %v", err))
+		return
+	}
+	var sysDescr, sysName, sysLocation string
+	for _, v := range pkt.Variables {
+		b, ok := v.Value.([]byte)
+		if !ok {
+			continue
+		}
+		val := strings.TrimSpace(string(b))
+		switch v.Name {
+		case ".1.3.6.1.2.1.1.1.0":
+			sysDescr = val
+		case ".1.3.6.1.2.1.1.5.0":
+			sysName = val
+		case ".1.3.6.1.2.1.1.6.0":
+			sysLocation = val
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"sys_descr":    sysDescr,
+		"sys_name":     sysName,
+		"sys_location": sysLocation,
+	})
+}
+
+func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	client, err := s.dialDeviceSNMP(devID)
+	if err != nil {
 		writeErr(w, http.StatusBadGateway, fmt.Sprintf("erro SNMP connect: %v", err))
 		return
 	}

@@ -8,8 +8,11 @@ interface LinkItem {
   src_if_index?: number
   src_if_name: string
   dst_if_name: string
+  link_type?: string
   speed_mbps: number
   curve_offset: number
+  ddm_enabled?: boolean
+  ddm_vendor?: string
   rx_bps: number
   tx_bps: number
   lag_id?: number | null
@@ -54,6 +57,9 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
   const [slaveDevId, setSlaveDevId] = useState<number>(0)
   const [speed, setSpeed] = useState(link.speed_mbps)
   const [curve, setCurve] = useState(link.curve_offset)
+  const [linkType, setLinkType] = useState(link.link_type || 'fiber')
+  const [ddmEnabled, setDdmEnabled] = useState(Boolean(link.ddm_enabled))
+  const [ddmVendor, setDdmVendor] = useState(link.ddm_vendor || 'auto')
   const [devices, setDevices] = useState<DeviceOpt[]>([])
   const [interfaces, setInterfaces] = useState<DiscoveredIf[]>([])
   const [slaveInterfaces, setSlaveInterfaces] = useState<DiscoveredIf[]>([])
@@ -69,10 +75,13 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
     setMasterDevId(link.master_device_id || 0)
     setSpeed(link.speed_mbps)
     setCurve(link.curve_offset)
+    setLinkType(link.link_type || 'fiber')
+    setDdmEnabled(Boolean(link.ddm_enabled))
+    setDdmVendor(link.ddm_vendor || 'auto')
     setInterfaces([])
     setSlaveInterfaces([])
     setErrMsg(null)
-  }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.speed_mbps, link.curve_offset])
+  }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor])
 
   useEffect(() => {
     fetch('/api/devices')
@@ -122,8 +131,11 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
         dst_if_name: dstIfName,
         src_if_index: ifIndex,
         master_device_id: masterDevId || null,
+        link_type: linkType,
         speed_mbps: speed,
-        curve_offset: curve
+        curve_offset: curve,
+        ddm_enabled: ddmEnabled,
+        ddm_vendor: ddmVendor
       })
     }).then(() => onChanged())
   }
@@ -239,8 +251,37 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
         </div>
       </div>
 
-      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Velocidade (Mbps)</label>
-      <input type="number" style={inputStyle} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Velocidade (Mbps)</label>
+          <input type="number" style={inputStyle} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Tipo de Meio</label>
+          <select style={inputStyle} value={linkType} onChange={(e) => setLinkType(e.target.value)}>
+            <option value="fiber">Fibra Óptica</option>
+            <option value="utp">Ethernet (UTP)</option>
+            <option value="wireless">Wireless / Rádio</option>
+          </select>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, cursor: 'pointer' }}>
+          <input type="checkbox" checked={ddmEnabled} onChange={(e) => setDdmEnabled(e.target.checked)} />
+          Sinal Óptico (DDM)
+        </label>
+        {ddmEnabled && (
+          <select style={{ ...inputStyle, width: 130 }} value={ddmVendor} onChange={(e) => setDdmVendor(e.target.value)}>
+            <option value="auto">Auto</option>
+            <option value="mikrotik">MikroTik</option>
+            <option value="huawei">Huawei</option>
+            <option value="cisco">Cisco</option>
+            <option value="datacom">Datacom</option>
+            <option value="zte">ZTE</option>
+          </select>
+        )}
+      </div>
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>
         Curva Bezier (offset: {curve})
