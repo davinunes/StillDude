@@ -558,11 +558,8 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 
 	var username string
 	var hasPass, hasKey bool
-	var uEnc, pEnc, kEnc []byte
-	if err := s.store.Noc.QueryRow(`SELECT username_enc, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&uEnc, &pEnc, &kEnc); err == nil {
-		if dec, derr := s.cipher.Decrypt(uEnc); derr == nil {
-			username = string(dec)
-		}
+	var pEnc, kEnc []byte
+	if err := s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&username, &pEnc, &kEnc); err == nil {
 		hasPass = len(pEnc) > 0
 		hasKey = len(kEnc) > 0
 		d.HasCreds = username != "" || hasPass || hasKey
@@ -641,10 +638,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Username != "" || req.Password != "" || req.SSHKey != "" {
-		var uEnc, pEnc, kEnc []byte
-		_ = s.store.Noc.QueryRow(`SELECT username_enc, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&uEnc, &pEnc, &kEnc)
+		var curUser string
+		var pEnc, kEnc []byte
+		_ = s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&curUser, &pEnc, &kEnc)
 		if req.Username != "" {
-			uEnc, _ = s.cipher.Encrypt([]byte(req.Username))
+			curUser = req.Username
 		}
 		if req.Password != "" {
 			pEnc, _ = s.cipher.Encrypt([]byte(req.Password))
@@ -652,16 +650,19 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		if req.SSHKey != "" {
 			kEnc, _ = s.cipher.Encrypt([]byte(req.SSHKey))
 		}
-		_, _ = s.store.Noc.Exec(`
-			INSERT INTO device_credentials (device_id, username_enc, password_enc, ssh_key_enc, updated_at)
+		if _, cerr := s.store.Noc.Exec(`
+			INSERT INTO device_credentials (device_id, username, password_enc, ssh_key_enc, updated_at)
 			VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT(device_id) DO UPDATE SET
-				username_enc = excluded.username_enc,
+				username     = excluded.username,
 				password_enc = excluded.password_enc,
 				ssh_key_enc  = excluded.ssh_key_enc,
 				updated_at   = excluded.updated_at`,
-			devID, uEnc, pEnc, kEnc, time.Now().Unix(),
-		)
+			devID, curUser, pEnc, kEnc, time.Now().Unix(),
+		); cerr != nil {
+			writeErr(w, http.StatusInternalServerError, cerr.Error())
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

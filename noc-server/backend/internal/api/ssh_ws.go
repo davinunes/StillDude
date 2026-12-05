@@ -35,11 +35,8 @@ func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var username, password, sshKey string
-	var uEnc, pEnc, kEnc []byte
-	if err := s.store.Noc.QueryRow(`SELECT username_enc, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&uEnc, &pEnc, &kEnc); err == nil {
-		if dec, derr := s.cipher.Decrypt(uEnc); derr == nil {
-			username = string(dec)
-		}
+	var pEnc, kEnc []byte
+	if err := s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&username, &pEnc, &kEnc); err == nil {
 		if dec, derr := s.cipher.Decrypt(pEnc); derr == nil {
 			password = string(dec)
 		}
