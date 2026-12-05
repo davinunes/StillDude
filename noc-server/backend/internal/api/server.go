@@ -368,31 +368,51 @@ func (s *Server) handleImportDude(w http.ResponseWriter, r *http.Request) {
 	var dbPath string
 
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(128 << 20); err != nil {
-			writeErr(w, http.StatusBadRequest, "erro ao ler upload: "+err.Error())
-			return
-		}
-		file, _, err := r.FormFile("file")
+		mr, err := r.MultipartReader()
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, "campo 'file' é obrigatório")
+			writeErr(w, http.StatusBadRequest, "erro ao iniciar leitura multipart: "+err.Error())
 			return
 		}
-		defer file.Close()
 
-		tmp, err := os.CreateTemp("", "dude-import-*.db")
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+		var tmpPath string
+		for {
+			part, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "erro no stream de upload: "+err.Error())
+				return
+			}
+			if part.FormName() != "file" {
+				_ = part.Close()
+				continue
+			}
+
+			tmp, err := os.CreateTemp("", "dude-import-*.db")
+			if err != nil {
+				_ = part.Close()
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			tmpPath = tmp.Name()
+			buf := make([]byte, 256*1024)
+			_, copyErr := io.CopyBuffer(tmp, part, buf)
+			_ = part.Close()
+			_ = tmp.Close()
+			if copyErr != nil {
+				_ = os.Remove(tmpPath)
+				writeErr(w, http.StatusInternalServerError, "erro ao gravar arquivo: "+copyErr.Error())
+				return
+			}
+			break
+		}
+
+		if tmpPath == "" {
+			writeErr(w, http.StatusBadRequest, "campo 'file' não encontrado")
 			return
 		}
-		tmpPath := tmp.Name()
 		defer os.Remove(tmpPath)
-
-		if _, err := io.Copy(tmp, file); err != nil {
-			tmp.Close()
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		tmp.Close()
 		dbPath = tmpPath
 	} else {
 		var req struct {

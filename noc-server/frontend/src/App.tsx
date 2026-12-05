@@ -131,24 +131,47 @@ export default function App() {
       .catch(() => {})
   }, [activeMapId])
 
-  const handleImportFile = async (file: File) => {
+  const handleImportFile = (file: File) => {
     setImporting(true)
-    setImportMsg(null)
-    try {
-      const fd = new FormData()
-      fd.append('file', file)
-      const res = await fetch('/api/import/dude', { method: 'POST', body: fd })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Erro ao importar')
-      setImportMsg(
-        `Importado: ${data.maps} mapas, ${data.devices_new} devices novos (${data.devices_reused} reutilizados), ${data.links} links`
-      )
-      loadMaps(true)
-    } catch (err: unknown) {
-      setImportMsg(`Erro: ${err instanceof Error ? err.message : 'falha na importação'}`)
-    } finally {
-      setImporting(false)
+    setImportMsg('Iniciando envio...')
+    const fd = new FormData()
+    fd.append('file', file)
+
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/import/dude')
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const pct = Math.round((ev.loaded / ev.total) * 100)
+        const mbLoaded = (ev.loaded / (1024 * 1024)).toFixed(0)
+        const mbTotal = (ev.total / (1024 * 1024)).toFixed(0)
+        setImportMsg(pct < 100 ? `Enviando ${pct}% (${mbLoaded}/${mbTotal} MB)...` : 'Processando dude.db...')
+      }
     }
+
+    xhr.onload = () => {
+      setImporting(false)
+      try {
+        const data = JSON.parse(xhr.responseText)
+        if (xhr.status >= 200 && xhr.status < 300) {
+          setImportMsg(
+            `Importado: ${data.maps} mapas, ${data.devices_new} devices novos (${data.devices_reused} reutilizados), ${data.links} links`
+          )
+          loadMaps(true)
+        } else {
+          setImportMsg(`Erro: ${data.error || 'falha na importação'}`)
+        }
+      } catch {
+        setImportMsg(`Erro HTTP ${xhr.status}`)
+      }
+    }
+
+    xhr.onerror = () => {
+      setImporting(false)
+      setImportMsg('Erro de conexão durante o envio')
+    }
+
+    xhr.send(fd)
   }
 
   const nodeById = new Map<number, MapNode>()

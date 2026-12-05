@@ -42,11 +42,11 @@ func main() {
 
 	srv := api.NewServer(store, cipher)
 	httpServer := &http.Server{
-		Addr:         listenAddr,
-		Handler:      srv.Router(staticHandler),
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              listenAddr,
+		Handler:           srv.Router(staticHandler),
+		ReadHeaderTimeout: 15 * time.Second,
+		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {
