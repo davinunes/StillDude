@@ -147,8 +147,8 @@ function bezierGeometry(x1: number, y1: number, x2: number, y2: number, offset: 
       y: u * u * y1 + 2 * u * t * cy + t * t * y2
     }
   }
-  const srcPt = ptAt(0.22)
-  const dstPt = ptAt(0.78)
+  const srcPt = ptAt(0.28)
+  const dstPt = ptAt(0.72)
   const path = offset === 0 ? `M ${x1} ${y1} L ${x2} ${y2}` : `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`
   return { path, midX, midY, srcPt, dstPt }
 }

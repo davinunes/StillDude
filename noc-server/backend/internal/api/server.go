@@ -77,6 +77,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Delete("/groups/{groupID}", s.handleDeleteGroup)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
+		r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
 		r.Delete("/links/{linkID}", s.handleDeleteLink)
 		r.Post("/maps/{mapID}/lags", s.handleCreateLag)
 		r.Patch("/lags/{lagID}", s.handleUpdateLag)
@@ -904,7 +905,41 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Se o link conecta dois dispositivos diretos e o Master escolhido for o nó destino, alinha src_node_id -> Master
+	if req.MasterDeviceID != nil && *req.MasterDeviceID > 0 {
+		var srcNodeID, dstNodeID int64
+		var srcDevID, dstDevID sql.NullInt64
+		if err := s.store.Noc.QueryRow(`
+			SELECT l.src_node_id, l.dst_node_id, sn.device_id, dn.device_id
+			FROM links l
+			JOIN map_nodes sn ON sn.id = l.src_node_id
+			JOIN map_nodes dn ON dn.id = l.dst_node_id
+			WHERE l.id = ?`, linkID,
+		).Scan(&srcNodeID, &dstNodeID, &srcDevID, &dstDevID); err == nil {
+			if dstDevID.Valid && dstDevID.Int64 == *req.MasterDeviceID && (!srcDevID.Valid || srcDevID.Int64 != *req.MasterDeviceID) {
+				_, _ = s.store.Noc.Exec(`UPDATE links SET src_node_id = ?, dst_node_id = ?, curve_offset = -curve_offset WHERE id = ?`, dstNodeID, srcNodeID, linkID)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleSwapLinkNodes(w http.ResponseWriter, r *http.Request) {
+	linkID, err := strconv.ParseInt(chi.URLParam(r, "linkID"), 10, 64)
+	if err != nil || linkID <= 0 {
+		writeErr(w, http.StatusBadRequest, "linkID inválido")
+		return
+	}
+	var srcNodeID, dstNodeID int64
+	if err := s.store.Noc.QueryRow(`SELECT src_node_id, dst_node_id FROM links WHERE id = ?`, linkID).Scan(&srcNodeID, &dstNodeID); err != nil {
+		writeErr(w, http.StatusNotFound, "link não encontrado")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`UPDATE links SET src_node_id = ?, dst_node_id = ?, curve_offset = -curve_offset WHERE id = ?`, dstNodeID, srcNodeID, linkID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {

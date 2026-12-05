@@ -294,6 +294,12 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Aplicar no Link
       </button>
+      <button
+        onClick={() => fetch(`/api/links/${link.id}/swap`, { method: 'POST' }).then(() => onChanged())}
+        style={{ marginTop: 8, width: '100%', background: 'var(--noc-input, #0f172a)', color: '#93c5fd', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+      >
+        ⇄ Inverter Pontas (Origem ↔ Destino)
+      </button>
       <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Excluir Link
       </button>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os/exec"
 	"regexp"
@@ -555,7 +556,6 @@ func scaleOpticalDbm(raw int64) (float64, bool) {
 	if raw == 2147483647 || raw == -2147483648 || raw == -1 || raw == 0 {
 		return 0, false
 	}
-	// Huawei costuma retornar 0.01 dBm (-1850 = -18.50 dBm); MikroTik v6/v7 retorna 0.001 dBm (-18500 = -18.5 dBm)
 	if raw < -5000 || raw > 5000 {
 		v := float64(raw) / 1000.0
 		if v >= -50 && v <= 20 {
@@ -566,6 +566,21 @@ func scaleOpticalDbm(raw int64) (float64, bool) {
 	v := float64(raw) / 100.0
 	if v >= -50 && v <= 20 {
 		return v, true
+	}
+	return 0, false
+}
+
+func scaleHuaweiOpticalDbm(raw int64) (float64, bool) {
+	if raw == 2147483647 || raw == -2147483648 || raw == -1 || raw <= 0 {
+		if raw < 0 {
+			return scaleOpticalDbm(raw)
+		}
+		return 0, false
+	}
+	// HUAWEI-ENTITY-EXTENT-MIB (hwEntityOpticalRxPower/TxPower) retorna em uW (microWatts)
+	dbm := 10.0 * math.Log10(float64(raw)/1000.0)
+	if dbm >= -50 && dbm <= 20 {
+		return dbm, true
 	}
 	return 0, false
 }
@@ -590,12 +605,12 @@ func pollLinkDDM(client *gosnmp.GoSNMP, lt linkTarget, entMap map[string]int) (*
 			if pkt, err := client.Get([]string{rxOID, txOID}); err == nil && len(pkt.Variables) == 2 {
 				var rxPtr, txPtr *float64
 				if pkt.Variables[0].Type == gosnmp.Integer {
-					if v, valid := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[0].Value).Int64()); valid {
+					if v, valid := scaleHuaweiOpticalDbm(gosnmp.ToBigInt(pkt.Variables[0].Value).Int64()); valid {
 						rxPtr = &v
 					}
 				}
 				if pkt.Variables[1].Type == gosnmp.Integer {
-					if v, valid := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[1].Value).Int64()); valid {
+					if v, valid := scaleHuaweiOpticalDbm(gosnmp.ToBigInt(pkt.Variables[1].Value).Int64()); valid {
 						txPtr = &v
 					}
 				}
