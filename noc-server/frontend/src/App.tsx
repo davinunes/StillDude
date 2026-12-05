@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DevicePanel } from './DevicePanel'
 import { LinkPanel } from './LinkPanel'
+import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
@@ -25,7 +26,7 @@ interface Device {
 
 interface MapNode {
   id: number
-  node_kind: 'device' | 'submap' | 'static'
+  node_kind: 'device' | 'submap' | 'static' | 'network'
   device_id: number | null
   target_map_id?: number | null
   target_map_name?: string
@@ -117,6 +118,7 @@ export default function App() {
   const [importMsg, setImportMsg] = useState<string | null>(null)
   const [selectedDevId, setSelectedDevId] = useState<number | null>(null)
   const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
+  const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
@@ -140,7 +142,13 @@ export default function App() {
       .then((list: NocMap[]) => {
         setMaps(list)
         if (list.length > 0 && (activeMapId == null || selectLast)) {
-          setActiveMapId(selectLast ? list[list.length - 1].id : list[0].id)
+          if (selectLast) {
+            setActiveMapId(list[list.length - 1].id)
+          } else {
+            const saved = Number(localStorage.getItem('noc_last_map_id') || '0')
+            const found = list.find((m) => m.id === saved)
+            setActiveMapId(found ? found.id : list[0].id)
+          }
         }
       })
       .catch(() => {})
@@ -152,6 +160,7 @@ export default function App() {
 
   useEffect(() => {
     if (activeMapId == null) return
+    localStorage.setItem('noc_last_map_id', String(activeMapId))
     let cancelled = false
     const fetchTopo = (centerView: boolean) => {
       fetch(`/api/maps/${activeMapId}/topology`)
@@ -257,6 +266,7 @@ export default function App() {
   const nodeById = new Map<number, MapNode>()
   topo?.nodes.forEach((n) => nodeById.set(n.id, n))
   const selectedLink = topo?.links.find((l) => l.id === selectedLinkId) ?? null
+  const selectedSpecialNode = topo?.nodes.find((n) => n.id === selectedNodeId && n.node_kind !== 'device') ?? null
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#060b16', userSelect: 'none' }}>
@@ -588,6 +598,7 @@ export default function App() {
                   onClick={(e) => {
                     e.stopPropagation()
                     setSelectedDevId(null)
+                    setSelectedNodeId(null)
                     setSelectedLinkId(l.id)
                   }}
                   onMouseEnter={(e) => setHoverItem({ type: 'link', id: l.id, title: topLabel, x: e.clientX, y: e.clientY })}
@@ -640,25 +651,82 @@ export default function App() {
               if (n.node_kind === 'submap') {
                 const rawLabel = (n.custom_label || '').trim()
                 const label = !rawLabel || rawLabel.includes('[NetMap.') ? (n.target_map_name || 'Submapa') : rawLabel
+                const isSel = selectedNodeId === n.id
                 return (
                   <g
                     key={n.id}
                     transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
-                    style={{ cursor: 'pointer' }}
+                    style={{ cursor: linkingFromNodeId ? 'crosshair' : 'pointer' }}
                     onMouseDown={handleDown}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (!linkingFromNodeId) {
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(n.id)
+                      }
+                    }}
                     onDoubleClick={(e) => {
                       e.stopPropagation()
                       if (n.target_map_id) setActiveMapId(n.target_map_id)
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setCanvasCtx(null)
+                      setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                     }}
                   >
                     <title>Duplo clique para abrir: {label}</title>
                     <path
                       d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
                       fill="#0f172a"
-                      stroke="#818cf8"
-                      strokeWidth={2}
+                      stroke={isSel ? '#ffffff' : '#818cf8'}
+                      strokeWidth={isSel ? 2.8 : 2}
                     />
                     <text y={24} textAnchor="middle" fill="#c7d2fe" fontSize={11} fontWeight={600}>
+                      {label}
+                    </text>
+                  </g>
+                )
+              }
+
+              if (n.node_kind === 'network') {
+                const label = (n.custom_label || 'Network').split(/\r?\n/)[0].slice(0, 32)
+                const boxW = Math.max(82, label.length * 6.8 + 18)
+                const isSel = selectedNodeId === n.id
+                return (
+                  <g
+                    key={n.id}
+                    transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
+                    style={{ cursor: linkingFromNodeId ? 'crosshair' : 'move' }}
+                    onMouseDown={handleDown}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (!linkingFromNodeId) {
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(n.id)
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setCanvasCtx(null)
+                      setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
+                    }}
+                  >
+                    <rect
+                      x={-boxW / 2}
+                      y={-14}
+                      width={boxW}
+                      height={28}
+                      rx={14}
+                      fill="#082f49"
+                      stroke={isSel ? '#ffffff' : '#06b6d4'}
+                      strokeWidth={isSel ? 2.5 : 1.6}
+                    />
+                    <text y={4} textAnchor="middle" fill="#a5f3fc" fontSize={10.5} fontWeight={600}>
                       {label}
                     </text>
                   </g>
@@ -668,12 +736,27 @@ export default function App() {
               if (n.node_kind === 'static') {
                 const label = (n.custom_label || 'Static').split(/\r?\n/)[0].slice(0, 32)
                 const boxW = Math.max(76, label.length * 6.8 + 16)
+                const isSel = selectedNodeId === n.id
                 return (
                   <g
                     key={n.id}
                     transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
-                    style={{ cursor: 'move' }}
+                    style={{ cursor: linkingFromNodeId ? 'crosshair' : 'move' }}
                     onMouseDown={handleDown}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (!linkingFromNodeId) {
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(n.id)
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setCanvasCtx(null)
+                      setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
+                    }}
                   >
                     <rect
                       x={-boxW / 2}
@@ -682,9 +765,9 @@ export default function App() {
                       height={26}
                       rx={6}
                       fill="#0f172a"
-                      stroke="#475569"
+                      stroke={isSel ? '#ffffff' : '#475569'}
                       strokeDasharray="4 3"
-                      strokeWidth={1.3}
+                      strokeWidth={isSel ? 2.2 : 1.3}
                     />
                     <text y={4} textAnchor="middle" fill="#cbd5e1" fontSize={10.5} fontWeight={500}>
                       {label}
@@ -705,6 +788,7 @@ export default function App() {
                     e.stopPropagation()
                     if (n.device_id != null && !linkingFromNodeId) {
                       setSelectedLinkId(null)
+                      setSelectedNodeId(null)
                       setSelectedDevId(n.device_id)
                     }
                   }}
@@ -757,6 +841,42 @@ export default function App() {
             }}
             onMouseDown={(e) => e.stopPropagation()}
           >
+            {!ctxMenu.node.device && (
+              <>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
+                  onClick={() => {
+                    setSelectedDevId(null)
+                    setSelectedLinkId(null)
+                    setSelectedNodeId(ctxMenu.node.id)
+                    setCtxMenu(null)
+                  }}
+                >
+                  Propriedades / Editar
+                </div>
+                {ctxMenu.node.node_kind === 'submap' && ctxMenu.node.target_map_id && (
+                  <div
+                    style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c7d2fe' }}
+                    onClick={() => {
+                      const tid = ctxMenu.node.target_map_id!
+                      setCtxMenu(null)
+                      setActiveMapId(tid)
+                    }}
+                  >
+                    Abrir Submapa →
+                  </div>
+                )}
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
+                  onClick={() => {
+                    setLinkingFromNodeId(ctxMenu.node.id)
+                    setCtxMenu(null)
+                  }}
+                >
+                  Conectar Cabo →
+                </div>
+              </>
+            )}
             {ctxMenu.node.device && (
               <>
                 <div
@@ -917,6 +1037,18 @@ export default function App() {
       )}
       {selectedLink != null && (
         <LinkPanel link={selectedLink} onClose={() => setSelectedLinkId(null)} onChanged={reloadCurrentTopo} />
+      )}
+      {selectedSpecialNode != null && (
+        <NodePanel
+          node={selectedSpecialNode}
+          maps={maps}
+          onClose={() => setSelectedNodeId(null)}
+          onChanged={reloadCurrentTopo}
+          onOpenMap={(mid) => {
+            setSelectedNodeId(null)
+            setActiveMapId(mid)
+          }}
+        />
       )}
       </div>
 

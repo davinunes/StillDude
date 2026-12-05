@@ -1,0 +1,127 @@
+import { useEffect, useState } from 'react'
+
+interface NodeItem {
+  id: number
+  node_kind: 'device' | 'submap' | 'static' | 'network'
+  target_map_id?: number | null
+  target_map_name?: string
+  x: number
+  y: number
+  custom_label: string
+  badge: string
+}
+
+interface MapOpt {
+  id: number
+  name: string
+}
+
+interface Props {
+  node: NodeItem
+  maps: MapOpt[]
+  onClose: () => void
+  onChanged: () => void
+  onOpenMap: (mapId: number) => void
+}
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  background: '#0f172a',
+  color: '#e2e8f0',
+  border: '1px solid #334155',
+  borderRadius: 6,
+  padding: '6px 8px',
+  fontSize: 12,
+  boxSizing: 'border-box'
+}
+
+export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) {
+  const [label, setLabel] = useState(node.custom_label || '')
+  const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
+  const [badge, setBadge] = useState(node.badge || '')
+
+  useEffect(() => {
+    setLabel(node.custom_label || '')
+    setTargetMapId(node.target_map_id ?? '')
+    setBadge(node.badge || '')
+  }, [node.id, node.custom_label, node.target_map_id, node.badge])
+
+  const save = () => {
+    fetch(`/api/nodes/${node.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        custom_label: label,
+        target_map_id: node.node_kind === 'submap' && targetMapId ? Number(targetMapId) : null,
+        badge
+      })
+    }).then(() => onChanged())
+  }
+
+  const remove = () => {
+    if (!window.confirm('Remover este elemento do mapa?')) return
+    fetch(`/api/nodes/${node.id}`, { method: 'DELETE' }).then(() => {
+      onClose()
+      onChanged()
+    })
+  }
+
+  const title =
+    node.node_kind === 'submap'
+      ? 'Atalho de Submapa (Nuvem)'
+      : node.node_kind === 'network'
+      ? 'Network / Subnet'
+      : 'Elemento Estático'
+
+  return (
+    <aside style={{ width: 310, background: '#0b1220', borderLeft: '1px solid #1e293b', padding: 14, fontSize: 12, color: '#e2e8f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <strong style={{ fontSize: 14, color: '#818cf8' }}>{title}</strong>
+        <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
+      </div>
+
+      <div style={{ fontSize: 11, color: '#64748b', marginBottom: 10 }}>
+        Posição: X={Math.round(node.x)} • Y={Math.round(node.y)}
+      </div>
+
+      {node.node_kind === 'submap' && (
+        <>
+          <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Mapa de Destino</label>
+          <select
+            style={{ ...inputStyle, marginBottom: 10 }}
+            value={targetMapId}
+            onChange={(e) => setTargetMapId(e.target.value ? Number(e.target.value) : '')}
+          >
+            <option value="">Selecione...</option>
+            {maps.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          {targetMapId && (
+            <button
+              onClick={() => onOpenMap(Number(targetMapId))}
+              style={{ width: '100%', background: '#312e81', color: '#c7d2fe', border: '1px solid #4f46e5', borderRadius: 6, padding: '6px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}
+            >
+              Abrir Submapa →
+            </button>
+          )}
+        </>
+      )}
+
+      <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Rótulo / Texto</label>
+      <textarea rows={3} style={inputStyle} value={label} onChange={(e) => setLabel(e.target.value)} />
+
+      <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Badge (opcional)</label>
+      <input style={inputStyle} value={badge} onChange={(e) => setBadge(e.target.value)} placeholder="ex: NET, CORE, VIP" />
+
+      <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+        Salvar Alterações
+      </button>
+      <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+        Remover do Mapa
+      </button>
+    </aside>
+  )
+}

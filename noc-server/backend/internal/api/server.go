@@ -18,6 +18,7 @@ import (
 	"noc-server/internal/db"
 	"noc-server/internal/importer"
 	"noc-server/internal/models"
+	"noc-server/internal/poller"
 	"noc-server/internal/vault"
 )
 
@@ -53,6 +54,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 
 		// Nós, Grupos e Links no mapa
 		r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
+		r.Patch("/nodes/{nodeID}", s.handleUpdateMapNode)
 		r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
 		r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
 		r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
@@ -953,10 +955,7 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "erro ao descriptografar URL")
 		return
 	}
-	payload := strings.ReplaceAll(body, "{{.DeviceName}}", "NOC-TESTE")
-	payload = strings.ReplaceAll(payload, "{{.DeviceIP}}", "127.0.0.1")
-	payload = strings.ReplaceAll(payload, "{{.Status}}", "TEST")
-	payload = strings.ReplaceAll(payload, "{{.Message}}", "Teste de alarme do NOC Topology")
+	payload := poller.RenderAlertPayload(body, "NOC-TESTE", "127.0.0.1", "UP", "2m 15s", "Link Borda Teste", "Teste de alarme do NOC Topology")
 
 	client := &http.Client{Timeout: 6 * time.Second}
 	resp, err := client.Post(string(decURL), "application/json", bytes.NewBufferString(payload))
@@ -966,4 +965,29 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	writeJSON(w, http.StatusOK, map[string]any{"http_status": resp.StatusCode})
+}
+
+func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
+	nodeID, err := strconv.ParseInt(chi.URLParam(r, "nodeID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "nodeID inválido")
+		return
+	}
+	var req struct {
+		CustomLabel string `json:"custom_label"`
+		TargetMapID *int64 `json:"target_map_id"`
+		Badge       string `json:"badge"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ? WHERE id = ?`,
+		req.CustomLabel, req.TargetMapID, req.Badge, nodeID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

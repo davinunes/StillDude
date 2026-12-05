@@ -91,6 +91,7 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 	mapElements := make(map[uint32]*M2Object)
 	links := make(map[uint32]*M2Object)
 	dataSources := make(map[uint32]*M2Object)
+	otherObjects := make(map[uint32]*M2Object)
 
 	for rows.Next() {
 		var id uint32
@@ -116,6 +117,8 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 			links[id] = m2
 		case dudeTypeDataSource:
 			dataSources[id] = m2
+		default:
+			otherObjects[id] = m2
 		}
 	}
 
@@ -330,6 +333,37 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 				}
 				res, err := tx.Exec(
 					`INSERT INTO map_nodes (map_id, node_kind, x, y, custom_label) VALUES (?, 'static', ?, ?, ?)`,
+					newMapID, float64(x), float64(y), label,
+				)
+				if err == nil {
+					if nodeID, _ := res.LastInsertId(); nodeID > 0 {
+						elemToNodeID[elemID] = nodeID
+						summary.Nodes++
+					}
+				}
+			}
+			continue
+		}
+
+		// 4d. Elementos Network / Subnets / Outros objetos no mapa
+		if targetObj, okOther := otherObjects[dudeItemID]; okOther {
+			firstID, okFirst := elem.U32(tagElemFirstID)
+			secondID, okSecond := elem.U32(tagElemSecondID)
+			if (!okFirst || firstID == 0xffffffff) && (!okSecond || secondID == 0xffffffff) {
+				label := strings.TrimSpace(targetObj.Str(tagName))
+				if label == "" {
+					label = strings.TrimSpace(elem.Str(tagName))
+				}
+				if label == "" {
+					label = fmt.Sprintf("Network #%d", dudeItemID)
+				}
+				var existingID int64
+				if err := tx.QueryRow(`SELECT id FROM map_nodes WHERE map_id = ? AND node_kind = 'network' AND custom_label = ? AND ABS(x - ?) < 1 AND ABS(y - ?) < 1`, newMapID, label, float64(x), float64(y)).Scan(&existingID); err == nil && existingID > 0 {
+					elemToNodeID[elemID] = existingID
+					continue
+				}
+				res, err := tx.Exec(
+					`INSERT INTO map_nodes (map_id, node_kind, x, y, custom_label, badge) VALUES (?, 'network', ?, ?, ?, 'NET')`,
 					newMapID, float64(x), float64(y), label,
 				)
 				if err == nil {

@@ -12,25 +12,22 @@ interface Props {
   onClose: () => void
 }
 
+const defaultTgText = `👨‍💻 *NOC Topology*\n\nDispositivo: *{{.DeviceName}}* ({{.DeviceIP}})\n💬 {{.Notes}}\nStatus: *{{.Status}}*\nTempo fora: {{.Downtime}}\n{{.Emoji}}`
+
 export function AlertsModal({ onClose }: Props) {
   const [channels, setChannels] = useState<Channel[]>([])
   const [name, setName] = useState('')
   const [cType, setCType] = useState<'telegram' | 'webhook'>('telegram')
   const [url, setUrl] = useState('')
   const [chatId, setChatId] = useState('')
-  const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","message":"{{.Message}}"}')
+  const [tgText, setTgText] = useState(defaultTgText)
+  const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
   const [msg, setMsg] = useState<string | null>(null)
 
   const load = () => {
-    fetch('/api/channels')
-      .then((r) => r.json())
-      .then((d) => setChannels(d || []))
-      .catch(() => {})
+    fetch('/api/channels').then((r) => r.json()).then((d) => setChannels(d || [])).catch(() => {})
   }
-
-  useEffect(() => {
-    load()
-  }, [])
+  useEffect(() => { load() }, [])
 
   const create = () => {
     if (!name.trim() || !url.trim()) return
@@ -38,7 +35,8 @@ export function AlertsModal({ onClose }: Props) {
       cType === 'telegram'
         ? JSON.stringify({
             chat_id: chatId.trim(),
-            text: '[{{.Status}}] {{.DeviceName}} ({{.DeviceIP}})\n{{.Message}}'
+            parse_mode: 'Markdown',
+            text: tgText
           })
         : body
     fetch('/api/channels', {
@@ -59,7 +57,7 @@ export function AlertsModal({ onClose }: Props) {
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70 }} onClick={onClose}>
-      <div style={{ background: '#0b1220', border: '1px solid #334155', borderRadius: 10, padding: 18, width: 480, maxHeight: '85vh', overflowY: 'auto', color: '#e2e8f0', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
+      <div style={{ background: '#0b1220', border: '1px solid #334155', borderRadius: 10, padding: 18, width: 520, maxHeight: '88vh', overflowY: 'auto', color: '#e2e8f0', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <strong style={{ fontSize: 14, color: '#38bdf8' }}>Alarmes HTTP & Telegram</strong>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
@@ -81,15 +79,23 @@ export function AlertsModal({ onClose }: Props) {
         />
 
         {cType === 'telegram' ? (
-          <input
-            placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
-            value={chatId}
-            onChange={(e) => setChatId(e.target.value)}
-            style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
-          />
+          <>
+            <input
+              placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
+              value={chatId}
+              onChange={(e) => setChatId(e.target.value)}
+              style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+            />
+            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Mensagem personalizada (suporta Markdown *negrito*):</div>
+            <textarea rows={5} value={tgText} onChange={(e) => setTgText(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 6, boxSizing: 'border-box', fontFamily: 'monospace' }} />
+          </>
         ) : (
-          <textarea rows={2} value={body} onChange={(e) => setBody(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 8, boxSizing: 'border-box' }} />
+          <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 6, boxSizing: 'border-box', fontFamily: 'monospace' }} />
         )}
+
+        <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 10, lineHeight: 1.5 }}>
+          Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
+        </div>
 
         <button onClick={create} style={{ width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}>
           Adicionar Canal de Alarme
