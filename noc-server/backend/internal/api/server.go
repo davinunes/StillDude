@@ -301,56 +301,6 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
-func (s *Server) handleImportDude(w http.ResponseWriter, r *http.Request) {
-	ct := r.Header.Get("Content-Type")
-	var dbPath string
-
-	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(128 << 20); err != nil {
-			writeErr(w, http.StatusBadRequest, "erro ao ler upload: "+err.Error())
-			return
-		}
-		file, _, err := r.FormFile("file")
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "campo 'file' é obrigatório")
-			return
-		}
-		defer file.Close()
-
-		tmp, err := os.CreateTemp("", "dude-import-*.db")
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		tmpPath := tmp.Name()
-		defer os.Remove(tmpPath)
-
-		if _, err := io.Copy(tmp, file); err != nil {
-			tmp.Close()
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		tmp.Close()
-		dbPath = tmpPath
-	} else {
-		var req struct {
-			Path string `json:"path"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
-			writeErr(w, http.StatusBadRequest, "informe 'path' no JSON ou envie arquivo via multipart/form-data")
-			return
-		}
-		dbPath = req.Path
-	}
-
-	summary, err := importer.ImportDudeDB(dbPath, s.store, s.cipher)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, summary)
-}
-
 func (s *Server) handleUpdateNodePosition(w http.ResponseWriter, r *http.Request) {
 	nodeID, err := strconv.ParseInt(chi.URLParam(r, "nodeID"), 10, 64)
 	if err != nil {
