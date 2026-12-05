@@ -43,6 +43,7 @@ type linkTarget struct {
 	ifName         string
 	ddmEnabled     bool
 	ddmVendor      string
+	isDstDDMOnly   bool
 }
 
 // Manager coordena a coleta assíncrona de ICMP/TCP, SNMP (64-bit/32-bit) e compactação de séries temporais.
@@ -295,7 +296,7 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 
 func (m *Manager) pollLinks(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT c.id, c.master_device_id, c.src_if_index, COALESCE(c.src_if_name, ''), c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'),
+		SELECT c.id, c.master_device_id, c.src_if_index, COALESCE(c.src_if_name, ''), c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'), 0,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM cables c
@@ -303,7 +304,15 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
 		WHERE c.master_device_id IS NOT NULL AND c.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
-		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 0, 'auto',
+		SELECT c.id, c.slave_device_id, c.dst_if_index, COALESCE(c.dst_if_name, ''), c.dst_ddm_enabled, COALESCE(c.dst_ddm_vendor, 'auto'), 1,
+		       d.primary_ip, d.status,
+		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
+		FROM cables c
+		JOIN devices d ON d.id = c.slave_device_id
+		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
+		WHERE c.dst_ddm_enabled = 1 AND c.slave_device_id IS NOT NULL AND c.dst_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
+		UNION ALL
+		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 0, 'auto', 0,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM lags lg
@@ -320,14 +329,15 @@ func (m *Manager) pollLinks(ctx context.Context) {
 
 	for rows.Next() {
 		var lt linkTarget
-		var ddmInt int
+		var ddmInt, dstOnlyInt int
 		var ip, status, version string
 		var commEnc []byte
 		var port int
-		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &ddmInt, &lt.ddmVendor, &ip, &status, &version, &commEnc, &port); err != nil {
+		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &ddmInt, &lt.ddmVendor, &dstOnlyInt, &ip, &status, &version, &commEnc, &port); err != nil {
 			continue
 		}
 		lt.ddmEnabled = ddmInt == 1
+		lt.isDstDDMOnly = dstOnlyInt == 1
 		if _, ok := targets[lt.masterDeviceID]; !ok {
 			comm := "public"
 			if len(commEnc) > 0 {
@@ -398,8 +408,31 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 	var entMap map[string]int
 	entWalked := false
+	ddmCache := make(map[string][2]float64)
+
+	readDDM := func(lt linkTarget) (float64, float64, bool) {
+		cacheKey := fmt.Sprintf("%d|%s", lt.ifIndex, lt.ddmVendor)
+		if cached, ok := ddmCache[cacheKey]; ok {
+			return cached[0], cached[1], true
+		}
+		if !entWalked && (lt.ddmVendor == "huawei" || lt.ddmVendor == "auto") && lt.ifName != "" {
+			entWalked = true
+			entMap = walkEntityPhysicalNames(client)
+		}
+		rxDbm, txDbm, ok := pollLinkDDM(client, lt, entMap)
+		if ok {
+			ddmCache[cacheKey] = [2]float64{rxDbm, txDbm}
+		}
+		return rxDbm, txDbm, ok
+	}
 
 	for _, lt := range list {
+		if lt.isDstDDMOnly {
+			if rxDbm, txDbm, ok := readDDM(lt); ok {
+				_, _ = m.store.Noc.Exec(`UPDATE cables SET dst_rx_dbm = ?, dst_tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
+			}
+			continue
+		}
 		in64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.6.%d", lt.ifIndex)
 		out64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.10.%d", lt.ifIndex)
 		operOID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.8.%d", lt.ifIndex)
@@ -476,11 +509,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 				lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
 			)
 			if lt.ddmEnabled {
-				if !entWalked && (lt.ddmVendor == "huawei" || lt.ddmVendor == "auto") && lt.ifName != "" {
-					entWalked = true
-					entMap = walkEntityPhysicalNames(client)
-				}
-				if rxDbm, txDbm, ok := pollLinkDDM(client, lt, entMap); ok {
+				if rxDbm, txDbm, ok := readDDM(lt); ok {
 					_, _ = m.store.Noc.Exec(`UPDATE cables SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
 				}
 			}

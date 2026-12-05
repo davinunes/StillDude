@@ -322,17 +322,21 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(c.slave_device_id, l.slave_device_id),
 		       COALESCE(c.src_if_index, l.src_if_index),
 		       COALESCE(c.src_if_name, l.src_if_name),
-		       l.dst_if_index,
+		       COALESCE(c.dst_if_index, l.dst_if_index),
 		       COALESCE(c.dst_if_name, l.dst_if_name),
 		       l.curve_offset,
 		       COALESCE(c.link_type, l.link_type),
 		       COALESCE(c.speed_mbps, l.speed_mbps),
 		       COALESCE(c.ddm_enabled, l.ddm_enabled),
 		       COALESCE(c.ddm_vendor, l.ddm_vendor),
+		       COALESCE(c.dst_ddm_enabled, 0),
+		       COALESCE(c.dst_ddm_vendor, 'auto'),
 		       COALESCE(c.rx_bps, l.rx_bps),
 		       COALESCE(c.tx_bps, l.tx_bps),
 		       COALESCE(c.rx_dbm, l.rx_dbm),
 		       COALESCE(c.tx_dbm, l.tx_dbm),
+		       c.dst_rx_dbm,
+		       c.dst_tx_dbm,
 		       COALESCE(c.oper_status, l.oper_status),
 		       l.lag_id, COALESCE(lg.name, ''), COALESCE(lg.color, ''), l.layer_id
 		FROM links l
@@ -344,12 +348,13 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		topo.Links = make([]models.Link, 0)
 		for lRows.Next() {
 			var l models.Link
-			var ddmInt int
+			var ddmInt, dstDdmInt int
 			var lagID sql.NullInt64
 			if err := lRows.Scan(&l.ID, &l.MapID, &l.CableID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SlaveDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
-				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.OperStatus,
+				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &dstDdmInt, &l.DstDDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.DstRxDbm, &l.DstTxDbm, &l.OperStatus,
 				&lagID, &l.LagName, &l.LagColor, &l.LayerID); err == nil {
 				l.DDMEnabled = ddmInt == 1
+				l.DstDDMEnabled = dstDdmInt == 1
 				if lagID.Valid {
 					v := lagID.Int64
 					l.LagID = &v
@@ -1094,9 +1099,10 @@ func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
 		SELECT c.id, c.master_device_id, c.slave_device_id,
 		       COALESCE(md.name, ''), COALESCE(md.primary_ip, ''),
 		       COALESCE(sd.name, ''), COALESCE(sd.primary_ip, ''),
-		       c.src_if_index, COALESCE(c.src_if_name, ''), COALESCE(c.dst_if_name, ''),
+		       c.src_if_index, COALESCE(c.src_if_name, ''), COALESCE(c.dst_if_index, 0), COALESCE(c.dst_if_name, ''),
 		       c.link_type, c.speed_mbps, c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'),
-		       c.rx_bps, c.tx_bps, c.rx_dbm, c.tx_dbm, c.oper_status
+		       COALESCE(c.dst_ddm_enabled, 0), COALESCE(c.dst_ddm_vendor, 'auto'),
+		       c.rx_bps, c.tx_bps, c.rx_dbm, c.tx_dbm, c.dst_rx_dbm, c.dst_tx_dbm, c.oper_status
 		FROM cables c
 		LEFT JOIN devices md ON md.id = c.master_device_id
 		LEFT JOIN devices sd ON sd.id = c.slave_device_id
@@ -1111,17 +1117,19 @@ func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
 	others := make([]models.Cable, 0)
 	for rows.Next() {
 		var c models.Cable
-		var ddmInt int
+		var ddmInt, dstDdmInt int
 		if err := rows.Scan(
 			&c.ID, &c.MasterDeviceID, &c.SlaveDeviceID,
 			&c.MasterName, &c.MasterIP, &c.SlaveName, &c.SlaveIP,
-			&c.SrcIfIndex, &c.SrcIfName, &c.DstIfName,
+			&c.SrcIfIndex, &c.SrcIfName, &c.DstIfIndex, &c.DstIfName,
 			&c.LinkType, &c.SpeedMbps, &ddmInt, &c.DDMVendor,
-			&c.RxBps, &c.TxBps, &c.RxDbm, &c.TxDbm, &c.OperStatus,
+			&dstDdmInt, &c.DstDDMVendor,
+			&c.RxBps, &c.TxBps, &c.RxDbm, &c.TxDbm, &c.DstRxDbm, &c.DstTxDbm, &c.OperStatus,
 		); err != nil {
 			continue
 		}
 		c.DDMEnabled = ddmInt == 1
+		c.DstDDMEnabled = dstDdmInt == 1
 		mID := int64(0)
 		sID := int64(0)
 		if c.MasterDeviceID != nil {
@@ -1158,6 +1166,7 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		SrcIfName      string  `json:"src_if_name"`
 		DstIfName      string  `json:"dst_if_name"`
 		SrcIfIndex     *int    `json:"src_if_index"`
+		DstIfIndex     *int    `json:"dst_if_index"`
 		MasterDeviceID *int64  `json:"master_device_id"`
 		SlaveDeviceID  *int64  `json:"slave_device_id"`
 		LinkType       string  `json:"link_type"`
@@ -1165,6 +1174,8 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		CurveOffset    float64 `json:"curve_offset"`
 		DDMEnabled     bool    `json:"ddm_enabled"`
 		DDMVendor      string  `json:"ddm_vendor"`
+		DstDDMEnabled  bool    `json:"dst_ddm_enabled"`
+		DstDDMVendor   string  `json:"dst_ddm_vendor"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -1193,25 +1204,32 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		if req.DDMVendor == "" {
 			req.DDMVendor = "auto"
 		}
+		if req.DstDDMVendor == "" {
+			req.DstDDMVendor = "auto"
+		}
 		ddmInt := 0
 		if req.DDMEnabled {
 			ddmInt = 1
+		}
+		dstDdmInt := 0
+		if req.DstDDMEnabled {
+			dstDdmInt = 1
 		}
 		var curCableID sql.NullInt64
 		_ = s.store.Noc.QueryRow(`SELECT cable_id FROM links WHERE id = ?`, linkID).Scan(&curCableID)
 
 		if curCableID.Valid && curCableID.Int64 > 0 {
 			if _, err := s.store.Noc.Exec(
-				`UPDATE cables SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
-				req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, ddmInt, req.DDMVendor, curCableID.Int64,
+				`UPDATE cables SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), dst_if_index = COALESCE(?, dst_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, ddm_enabled = ?, ddm_vendor = ?, dst_ddm_enabled = ?, dst_ddm_vendor = ? WHERE id = ?`,
+				req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.DstIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, ddmInt, req.DDMVendor, dstDdmInt, req.DstDDMVendor, curCableID.Int64,
 			); err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 		}
 		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
-			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
+			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), dst_if_index = COALESCE(?, dst_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.DstIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
 		); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return

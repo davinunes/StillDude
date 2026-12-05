@@ -99,15 +99,20 @@ type Cable struct {
 	SlaveIP        string   `json:"slave_ip,omitempty"`
 	SrcIfIndex     int      `json:"src_if_index"`
 	SrcIfName      string   `json:"src_if_name"`
+	DstIfIndex     int      `json:"dst_if_index"`
 	DstIfName      string   `json:"dst_if_name"`
 	LinkType       string   `json:"link_type"`
 	SpeedMbps      int      `json:"speed_mbps"`
 	DDMEnabled     bool     `json:"ddm_enabled"`
 	DDMVendor      string   `json:"ddm_vendor"`
+	DstDDMEnabled  bool     `json:"dst_ddm_enabled"`
+	DstDDMVendor   string   `json:"dst_ddm_vendor"`
 	RxBps          float64  `json:"rx_bps"`
 	TxBps          float64  `json:"tx_bps"`
 	RxDbm          *float64 `json:"rx_dbm"`
 	TxDbm          *float64 `json:"tx_dbm"`
+	DstRxDbm       *float64 `json:"dst_rx_dbm"`
+	DstTxDbm       *float64 `json:"dst_tx_dbm"`
 	OperStatus     string   `json:"oper_status"`
 }
 
@@ -129,10 +134,14 @@ type Link struct {
 	SpeedMbps      int      `json:"speed_mbps"`
 	DDMEnabled     bool     `json:"ddm_enabled"`
 	DDMVendor      string   `json:"ddm_vendor"`
+	DstDDMEnabled  bool     `json:"dst_ddm_enabled"`
+	DstDDMVendor   string   `json:"dst_ddm_vendor"`
 	RxBps          float64  `json:"rx_bps"`
 	TxBps          float64  `json:"tx_bps"`
 	RxDbm          *float64 `json:"rx_dbm"`
 	TxDbm          *float64 `json:"tx_dbm"`
+	DstRxDbm       *float64 `json:"dst_rx_dbm"`
+	DstTxDbm       *float64 `json:"dst_tx_dbm"`
 	OperStatus     string   `json:"oper_status"`
 	LagID          *int64   `json:"lag_id,omitempty"`
 	LagName        string   `json:"lag_name,omitempty"`

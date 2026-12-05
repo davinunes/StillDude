@@ -8,6 +8,7 @@ interface LinkItem {
   master_device_id?: number | null
   slave_device_id?: number | null
   src_if_index?: number
+  dst_if_index?: number
   src_if_name: string
   dst_if_name: string
   link_type?: string
@@ -15,6 +16,8 @@ interface LinkItem {
   curve_offset: number
   ddm_enabled?: boolean
   ddm_vendor?: string
+  dst_ddm_enabled?: boolean
+  dst_ddm_vendor?: string
   rx_bps: number
   tx_bps: number
   lag_id?: number | null
@@ -73,6 +76,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
   const [ifName, setIfName] = useState(link.src_if_name)
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
   const [ifIndex, setIfIndex] = useState<number>(link.src_if_index || 0)
+  const [dstIfIndex, setDstIfIndex] = useState<number>(link.dst_if_index || 0)
   const [masterDevId, setMasterDevId] = useState<number>(link.master_device_id || 0)
   const [slaveDevId, setSlaveDevId] = useState<number>(link.slave_device_id || 0)
   const [speed, setSpeed] = useState(link.speed_mbps)
@@ -80,6 +84,8 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
   const [linkType, setLinkType] = useState(link.link_type || 'fiber')
   const [ddmEnabled, setDdmEnabled] = useState(Boolean(link.ddm_enabled))
   const [ddmVendor, setDdmVendor] = useState(link.ddm_vendor || 'auto')
+  const [dstDdmEnabled, setDstDdmEnabled] = useState(Boolean(link.dst_ddm_enabled))
+  const [dstDdmVendor, setDstDdmVendor] = useState(link.dst_ddm_vendor || 'auto')
   const [devices, setDevices] = useState<DeviceOpt[]>([])
   const [interfaces, setInterfaces] = useState<DiscoveredIf[]>([])
   const [slaveInterfaces, setSlaveInterfaces] = useState<DiscoveredIf[]>([])
@@ -95,6 +101,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
     setIfName(link.src_if_name)
     setDstIfName(link.dst_if_name || '')
     setIfIndex(link.src_if_index || 0)
+    setDstIfIndex(link.dst_if_index || 0)
     setMasterDevId(link.master_device_id || 0)
     setSlaveDevId(link.slave_device_id || 0)
     setSpeed(link.speed_mbps)
@@ -102,12 +109,14 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
     setLinkType(link.link_type || 'fiber')
     setDdmEnabled(Boolean(link.ddm_enabled))
     setDdmVendor(link.ddm_vendor || 'auto')
+    setDstDdmEnabled(Boolean(link.dst_ddm_enabled))
+    setDstDdmVendor(link.dst_ddm_vendor || 'auto')
     setPickedCableId(link.cable_id || 0)
     setDuplicateCable(null)
     setInterfaces([])
     setSlaveInterfaces([])
     setErrMsg(null)
-  }, [link.id, link.cable_id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.slave_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor])
+  }, [link.id, link.cable_id, link.src_if_name, link.dst_if_name, link.src_if_index, link.dst_if_index, link.master_device_id, link.slave_device_id, link.speed_mbps, link.curve_offset, link.link_type, link.ddm_enabled, link.ddm_vendor, link.dst_ddm_enabled, link.dst_ddm_vendor])
 
   useEffect(() => {
     fetch('/api/devices')
@@ -193,13 +202,16 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
         src_if_name: ifName,
         dst_if_name: dstIfName,
         src_if_index: ifIndex,
+        dst_if_index: dstIfIndex,
         master_device_id: masterDevId || null,
         slave_device_id: slaveDevId || null,
         link_type: linkType,
         speed_mbps: speed,
         curve_offset: curve,
         ddm_enabled: ddmEnabled,
-        ddm_vendor: ddmVendor
+        ddm_vendor: ddmVendor,
+        dst_ddm_enabled: dstDdmEnabled,
+        dst_ddm_vendor: dstDdmVendor
       })
     }).then(() => onChanged())
   }
@@ -359,7 +371,12 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
               label: `${it.name} (${it.speed_mbps}M) • ${it.status.toUpperCase()}`,
               color: it.status === 'up' ? '#22c55e' : '#ef4444'
             }))}
-            onChange={(v) => setDstIfName(String(v))}
+            onChange={(v) => {
+              const name = String(v)
+              setDstIfName(name)
+              const found = sortedSlave.find((it) => it.name === name)
+              if (found) setDstIfIndex(found.if_index)
+            }}
           />
         </div>
       )}
@@ -395,10 +412,27 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, cursor: 'pointer' }}>
           <input type="checkbox" checked={ddmEnabled} onChange={(e) => setDdmEnabled(e.target.checked)} />
-          Sinal Óptico (DDM)
+          DDM Origem (Master)
         </label>
         {ddmEnabled && (
-          <select style={{ ...inputStyle, width: 130 }} value={ddmVendor} onChange={(e) => setDdmVendor(e.target.value)}>
+          <select style={{ ...inputStyle, width: 120 }} value={ddmVendor} onChange={(e) => setDdmVendor(e.target.value)}>
+            <option value="auto">Auto</option>
+            <option value="mikrotik">MikroTik</option>
+            <option value="huawei">Huawei</option>
+            <option value="cisco">Cisco</option>
+            <option value="datacom">Datacom</option>
+            <option value="zte">ZTE</option>
+          </select>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, cursor: 'pointer' }}>
+          <input type="checkbox" checked={dstDdmEnabled} onChange={(e) => setDstDdmEnabled(e.target.checked)} />
+          DDM Destino (Slave)
+        </label>
+        {dstDdmEnabled && (
+          <select style={{ ...inputStyle, width: 120 }} value={dstDdmVendor} onChange={(e) => setDstDdmVendor(e.target.value)}>
             <option value="auto">Auto</option>
             <option value="mikrotik">MikroTik</option>
             <option value="huawei">Huawei</option>

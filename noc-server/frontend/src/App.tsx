@@ -74,9 +74,11 @@ interface Link {
   id: number
   src_node_id: number
   dst_node_id: number
+  cable_id?: number | null
   master_device_id?: number | null
   slave_device_id?: number | null
   src_if_index?: number
+  dst_if_index?: number
   src_if_name: string
   dst_if_name: string
   curve_offset: number
@@ -84,10 +86,14 @@ interface Link {
   speed_mbps: number
   ddm_enabled?: boolean
   ddm_vendor?: string
+  dst_ddm_enabled?: boolean
+  dst_ddm_vendor?: string
   rx_bps: number
   tx_bps: number
   rx_dbm?: number | null
   tx_dbm?: number | null
+  dst_rx_dbm?: number | null
+  dst_tx_dbm?: number | null
   oper_status?: string
   lag_id?: number | null
   lag_name?: string
@@ -1313,20 +1319,23 @@ export default function App() {
                       : hasTraffic
                         ? '#0284c7'
                         : t.linkIdle
-              const hasDdm = Boolean(l.ddm_enabled)
-              const ddmCol =
-                l.rx_dbm == null
-                  ? '#94a3b8'
-                  : l.rx_dbm >= -23
-                    ? '#22c55e'
-                    : l.rx_dbm >= -27
-                      ? '#f59e0b'
-                      : '#ef4444'
-              const txPart = l.tx_dbm != null ? `Tx${l.tx_dbm >= 0 ? '+' : ''}${l.tx_dbm.toFixed(1)}dBm` : ''
-              const rxPart = l.rx_dbm != null ? `Rx${l.rx_dbm >= 0 ? '+' : ''}${l.rx_dbm.toFixed(1)}dBm` : ''
-              const ddmText = txPart || rxPart ? [txPart, rxPart].filter(Boolean).join(' ') : 'DDM...'
-              const boxW = Math.max(58, Math.max(line1.length, hasDdm ? ddmText.length : 0) * 5.6 + 14)
-              const boxH = hasDdm ? 30 : 19
+              const fmtDdm = (rx?: number | null, tx?: number | null) => {
+                const txPart = tx != null ? `Tx${tx >= 0 ? '+' : ''}${tx.toFixed(1)}` : ''
+                const rxPart = rx != null ? `Rx${rx >= 0 ? '+' : ''}${rx.toFixed(1)}` : ''
+                return txPart || rxPart ? `${[txPart, rxPart].filter(Boolean).join(' ')}dBm` : 'DDM...'
+              }
+              const ddmCol = (rx?: number | null) =>
+                rx == null ? '#94a3b8' : rx >= -23 ? '#22c55e' : rx >= -27 ? '#f59e0b' : '#ef4444'
+              const srcHasDdm = Boolean(l.ddm_enabled) || l.rx_dbm != null || l.tx_dbm != null
+              const dstHasDdm = Boolean(l.dst_ddm_enabled) || l.dst_rx_dbm != null || l.dst_tx_dbm != null
+              const srcDdmText = srcHasDdm ? fmtDdm(l.rx_dbm, l.tx_dbm) : ''
+              const dstDdmText = dstHasDdm ? fmtDdm(l.dst_rx_dbm, l.dst_tx_dbm) : ''
+              const srcBoxW = Math.max(l.src_if_name.length * 4.5, srcDdmText.length * 4.4) + 10
+              const dstBoxW = Math.max(l.dst_if_name.length * 4.5, dstDdmText.length * 4.4) + 10
+              const srcBoxH = srcHasDdm ? 23 : 14
+              const dstBoxH = dstHasDdm ? 23 : 14
+              const boxW = Math.max(58, line1.length * 5.6 + 14)
+              const boxH = 19
               return (
                 <g
                   key={l.id}
@@ -1416,40 +1425,54 @@ export default function App() {
                   {settings.link_appearance === 'animated_heat' && hasTraffic && l.oper_status !== 'down' && (
                     <path d={path} fill="none" stroke="#ffffff" strokeOpacity={0.45} strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite', pointerEvents: 'none' }} />
                   )}
-                  {l.src_if_name && (
+                  {(l.src_if_name || srcHasDdm) && (
                     <g transform={`translate(${srcPt.x}, ${srcPt.y})`} style={{ pointerEvents: 'none' }}>
                       <rect
-                        x={-(l.src_if_name.length * 4.5 + 8) / 2}
-                        y={-7}
-                        width={l.src_if_name.length * 4.5 + 8}
-                        height={14}
+                        x={-srcBoxW / 2}
+                        y={-srcBoxH / 2}
+                        width={srcBoxW}
+                        height={srcBoxH}
                         rx={3}
                         fill={t.linkBoxFill}
-                        fillOpacity={0.88}
+                        fillOpacity={0.9}
                         stroke={t.border}
                         strokeWidth={0.7}
                       />
-                      <text y={3} textAnchor="middle" fill={t.muted} fontSize={8}>
-                        {l.src_if_name}
-                      </text>
+                      {l.src_if_name && (
+                        <text y={srcHasDdm ? -2 : 3} textAnchor="middle" fill={t.muted} fontSize={7.8}>
+                          {l.src_if_name}
+                        </text>
+                      )}
+                      {srcHasDdm && (
+                        <text y={l.src_if_name ? 8 : 3} textAnchor="middle" fill={ddmCol(l.rx_dbm)} fontSize={7.6} fontWeight={600}>
+                          {srcDdmText}
+                        </text>
+                      )}
                     </g>
                   )}
-                  {l.dst_if_name && (
+                  {(l.dst_if_name || dstHasDdm) && (
                     <g transform={`translate(${dstPt.x}, ${dstPt.y})`} style={{ pointerEvents: 'none' }}>
                       <rect
-                        x={-(l.dst_if_name.length * 4.5 + 8) / 2}
-                        y={-7}
-                        width={l.dst_if_name.length * 4.5 + 8}
-                        height={14}
+                        x={-dstBoxW / 2}
+                        y={-dstBoxH / 2}
+                        width={dstBoxW}
+                        height={dstBoxH}
                         rx={3}
                         fill={t.linkBoxFill}
-                        fillOpacity={0.88}
+                        fillOpacity={0.9}
                         stroke={t.border}
                         strokeWidth={0.7}
                       />
-                      <text y={3} textAnchor="middle" fill={t.muted} fontSize={8}>
-                        {l.dst_if_name}
-                      </text>
+                      {l.dst_if_name && (
+                        <text y={dstHasDdm ? -2 : 3} textAnchor="middle" fill={t.muted} fontSize={7.8}>
+                          {l.dst_if_name}
+                        </text>
+                      )}
+                      {dstHasDdm && (
+                        <text y={l.dst_if_name ? 8 : 3} textAnchor="middle" fill={ddmCol(l.dst_rx_dbm)} fontSize={7.6} fontWeight={600}>
+                          {dstDdmText}
+                        </text>
+                      )}
                     </g>
                   )}
                   <rect
@@ -1462,14 +1485,9 @@ export default function App() {
                     stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
                     strokeWidth={l.lag_id ? 1.5 : 1}
                   />
-                  <text x={midX} y={midY - boxH / 2 + 12} textAnchor="middle" fill={hasTraffic ? '#38bdf8' : t.text} fontSize={9.2} fontWeight={600}>
+                  <text x={midX} y={midY + 3.5} textAnchor="middle" fill={hasTraffic ? '#38bdf8' : t.text} fontSize={9.2} fontWeight={600}>
                     {line1}
                   </text>
-                  {hasDdm && (
-                    <text x={midX} y={midY - boxH / 2 + 24} textAnchor="middle" fill={ddmCol} fontSize={8.8} fontWeight={600}>
-                      {ddmText}
-                    </text>
-                  )}
                 </g>
               )
             })}
