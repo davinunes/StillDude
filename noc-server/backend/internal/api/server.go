@@ -54,6 +54,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 		r.Get("/devices/{deviceID}/interfaces", s.handleDiscoverInterfaces)
 		r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
+		r.Get("/snmp-profiles", s.handleListSNMPProfiles)
+		r.Post("/snmp-profiles", s.handleCreateSNMPProfile)
 
 		// Nós, Grupos e Links no mapa
 		r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
@@ -649,6 +651,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		Location      string `json:"location"`
 		Notes         string `json:"notes"`
 		PollIntervalS int    `json:"poll_interval_s"`
+		SNMPProfileID *int64 `json:"snmp_profile_id"`
 		SSHPort       int    `json:"ssh_port"`
 		WinboxPort    int    `json:"winbox_port"`
 		WebPort       int    `json:"web_port"`
@@ -677,10 +680,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	_, err = s.store.Noc.Exec(`
 		UPDATE devices
 		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, location = ?, notes = ?,
-		    poll_interval_s = ?, ssh_port = ?, winbox_port = ?, web_port = ?, updated_at = ?
+		    poll_interval_s = ?, snmp_profile_id = ?, ssh_port = ?, winbox_port = ?, web_port = ?, updated_at = ?
 		WHERE id = ?`,
 		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.Location, req.Notes,
-		req.PollIntervalS, req.SSHPort, req.WinboxPort, req.WebPort, time.Now().Unix(), devID,
+		req.PollIntervalS, req.SNMPProfileID, req.SSHPort, req.WinboxPort, req.WebPort, time.Now().Unix(), devID,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1005,6 +1008,74 @@ func (s *Server) handleMetricSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"rtt": queryPts("device_rtt")})
+}
+
+func (s *Server) handleListSNMPProfiles(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, version, port, community_enc FROM snmp_profiles ORDER BY name ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, port int64
+		var name, version string
+		var commEnc []byte
+		if rows.Scan(&id, &name, &version, &port, &commEnc) == nil {
+			comm := ""
+			if len(commEnc) > 0 {
+				if dec, derr := s.cipher.Decrypt(commEnc); derr == nil {
+					comm = string(dec)
+				}
+			}
+			out = append(out, map[string]any{
+				"id":        id,
+				"name":      name,
+				"version":   version,
+				"port":      port,
+				"community": comm,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateSNMPProfile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name      string `json:"name"`
+		Version   string `json:"version"`
+		Port      int    `json:"port"`
+		Community string `json:"community"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	if req.Version == "" {
+		req.Version = "v2c"
+	}
+	if req.Port <= 0 {
+		req.Port = 161
+	}
+	if req.Community == "" {
+		req.Community = "public"
+	}
+	commEnc, err := s.cipher.Encrypt([]byte(req.Community))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "erro ao criptografar community")
+		return
+	}
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO snmp_profiles (name, version, port, community_enc) VALUES (?, ?, ?, ?)`,
+		strings.TrimSpace(req.Name), req.Version, req.Port, commEnc,
+	)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": strings.TrimSpace(req.Name)})
 }
 
 func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {

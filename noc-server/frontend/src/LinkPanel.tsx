@@ -49,11 +49,15 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
   const [ifIndex, setIfIndex] = useState<number>(link.src_if_index || 0)
   const [masterDevId, setMasterDevId] = useState<number>(link.master_device_id || 0)
+  const [slaveDevId, setSlaveDevId] = useState<number>(0)
   const [speed, setSpeed] = useState(link.speed_mbps)
   const [curve, setCurve] = useState(link.curve_offset)
   const [devices, setDevices] = useState<DeviceOpt[]>([])
   const [interfaces, setInterfaces] = useState<DiscoveredIf[]>([])
+  const [slaveInterfaces, setSlaveInterfaces] = useState<DiscoveredIf[]>([])
+  const [sortBy, setSortBy] = useState<'name' | 'id'>('name')
   const [loadingIfs, setLoadingIfs] = useState(false)
+  const [loadingSlaveIfs, setLoadingSlaveIfs] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
 
   useEffect(() => {
@@ -64,6 +68,7 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
     setSpeed(link.speed_mbps)
     setCurve(link.curve_offset)
     setInterfaces([])
+    setSlaveInterfaces([])
     setErrMsg(null)
   }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.speed_mbps, link.curve_offset])
 
@@ -74,11 +79,19 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       .catch(() => {})
   }, [])
 
-  const discoverInterfaces = () => {
-    if (!masterDevId) return
-    setLoadingIfs(true)
+  const sortList = (list: DiscoveredIf[]) => {
+    const copy = [...list]
+    if (sortBy === 'id') copy.sort((a, b) => a.if_index - b.if_index)
+    else copy.sort((a, b) => a.name.localeCompare(b.name))
+    return copy
+  }
+
+  const discoverInterfaces = (devId: number, isSlave: boolean) => {
+    if (!devId) return
+    if (isSlave) setLoadingSlaveIfs(true)
+    else setLoadingIfs(true)
     setErrMsg(null)
-    fetch(`/api/devices/${masterDevId}/interfaces`)
+    fetch(`/api/devices/${devId}/interfaces`)
       .then(async (r) => {
         if (!r.ok) {
           const t = await r.json().catch(() => ({}))
@@ -87,12 +100,15 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
         return r.json()
       })
       .then((list: DiscoveredIf[]) => {
-        list.sort((a, b) => a.name.localeCompare(b.name))
-        setInterfaces(list)
+        if (isSlave) setSlaveInterfaces(list)
+        else setInterfaces(list)
         if (list.length === 0) setErrMsg('Nenhuma interface retornada via SNMP')
       })
       .catch((e: Error) => setErrMsg(e.message))
-      .finally(() => setLoadingIfs(false))
+      .finally(() => {
+        if (isSlave) setLoadingSlaveIfs(false)
+        else setLoadingIfs(false)
+      })
   }
 
   const save = () => {
@@ -118,8 +134,11 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
     })
   }
 
+  const sortedMaster = sortList(interfaces)
+  const sortedSlave = sortList(slaveInterfaces)
+
   return (
-    <aside style={{ width: 325, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
+    <aside style={{ width: 340, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <strong style={{ fontSize: 14, color: '#38bdf8' }}>Propriedades do Link</strong>
         <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
@@ -131,68 +150,85 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
         </div>
       )}
 
-      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Dispositivo Master (Coleta SNMP)</label>
-      <select
-        style={inputStyle}
-        value={masterDevId}
-        onChange={(e) => {
-          setMasterDevId(Number(e.target.value))
-          setInterfaces([])
-        }}
-      >
+      {(interfaces.length > 0 || slaveInterfaces.length > 0) && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginBottom: 6, fontSize: 11 }}>
+          <span style={{ color: 'var(--noc-muted, #94a3b8)' }}>Ordenar:</span>
+          <button onClick={() => setSortBy('name')} style={{ background: sortBy === 'name' ? '#1d4ed8' : 'transparent', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 4, padding: '1px 6px', fontSize: 10, cursor: 'pointer' }}>A-Z</button>
+          <button onClick={() => setSortBy('id')} style={{ background: sortBy === 'id' ? '#1d4ed8' : 'transparent', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 4, padding: '1px 6px', fontSize: 10, cursor: 'pointer' }}>SNMP ID</button>
+        </div>
+      )}
+
+      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Dispositivo Master (Origem - Coleta SNMP)</label>
+      <select style={inputStyle} value={masterDevId} onChange={(e) => { setMasterDevId(Number(e.target.value)); setInterfaces([]) }}>
         <option value={0}>Selecione um dispositivo...</option>
         {devices.map((d) => (
-          <option key={d.id} value={d.id}>
-            {d.name} ({d.primary_ip})
-          </option>
+          <option key={d.id} value={d.id}>{d.name} ({d.primary_ip})</option>
         ))}
       </select>
-
-      <button
-        disabled={!masterDevId || loadingIfs}
-        onClick={discoverInterfaces}
-        style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}
-      >
-        {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces (SNMP)'}
+      <button disabled={!masterDevId || loadingIfs} onClick={() => discoverInterfaces(masterDevId, false)} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
+        {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces Master (SNMP)'}
       </button>
+
+      {sortedMaster.length > 0 && (
+        <select
+          style={{ ...inputStyle, marginTop: 6 }}
+          value={ifIndex}
+          onChange={(e) => {
+            const idx = Number(e.target.value)
+            const found = sortedMaster.find((it) => it.if_index === idx)
+            if (found) {
+              setIfIndex(found.if_index)
+              setIfName(found.name)
+              if (found.speed_mbps > 0) setSpeed(found.speed_mbps)
+            }
+          }}
+        >
+          <option value={0}>Escolha a interface Master ({sortedMaster.length})...</option>
+          {sortedMaster.map((it) => (
+            <option key={it.if_index} value={it.if_index} style={{ color: it.status === 'up' ? '#22c55e' : '#ef4444' }}>
+              {it.name} ({it.speed_mbps}M) • {it.status.toUpperCase()}
+            </option>
+          ))}
+        </select>
+      )}
+
+      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 12, marginBottom: 4 }}>Dispositivo Slave (Destino - Descoberta)</label>
+      <select style={inputStyle} value={slaveDevId} onChange={(e) => { setSlaveDevId(Number(e.target.value)); setSlaveInterfaces([]) }}>
+        <option value={0}>Opcional: selecione o destino...</option>
+        {devices.map((d) => (
+          <option key={d.id} value={d.id}>{d.name} ({d.primary_ip})</option>
+        ))}
+      </select>
+      <button disabled={!slaveDevId || loadingSlaveIfs} onClick={() => discoverInterfaces(slaveDevId, true)} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
+        {loadingSlaveIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces Slave (SNMP)'}
+      </button>
+
+      {sortedSlave.length > 0 && (
+        <select
+          style={{ ...inputStyle, marginTop: 6 }}
+          defaultValue=""
+          onChange={(e) => {
+            if (e.target.value) setDstIfName(e.target.value)
+          }}
+        >
+          <option value="">Escolha a interface Slave ({sortedSlave.length})...</option>
+          {sortedSlave.map((it) => (
+            <option key={it.if_index} value={it.name} style={{ color: it.status === 'up' ? '#22c55e' : '#ef4444' }}>
+              {it.name} ({it.speed_mbps}M) • {it.status.toUpperCase()}
+            </option>
+          ))}
+        </select>
+      )}
 
       {errMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#f87171' }}>{errMsg}</div>}
 
-      {interfaces.length > 0 && (
-        <>
-          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 8, marginBottom: 4 }}>
-            Selecionar Interface ({interfaces.length})
-          </label>
-          <select
-            style={inputStyle}
-            value={ifIndex}
-            onChange={(e) => {
-              const idx = Number(e.target.value)
-              const found = interfaces.find((it) => it.if_index === idx)
-              if (found) {
-                setIfIndex(found.if_index)
-                setIfName(found.name)
-                if (found.speed_mbps > 0) setSpeed(found.speed_mbps)
-              }
-            }}
-          >
-            <option value={0}>Escolha a interface...</option>
-            {interfaces.map((it) => (
-              <option key={it.if_index} value={it.if_index}>
-                [{it.status.toUpperCase()}] {it.name} ({it.speed_mbps}M)
-              </option>
-            ))}
-          </select>
-        </>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12 }}>
         <div>
-          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Origem (SNMP)</label>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Origem</label>
           <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} placeholder="ex: sfp1" />
         </div>
         <div>
-          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Destino (Nota)</label>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Destino</label>
           <input style={inputStyle} value={dstIfName} onChange={(e) => setDstIfName(e.target.value)} placeholder="ex: eth1" />
         </div>
       </div>

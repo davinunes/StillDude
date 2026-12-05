@@ -9,6 +9,7 @@ interface DeviceDetail {
   model: string
   location: string
   notes: string
+  snmp_profile_id?: number | null
   poll_interval_s: number
   ssh_port: number
   winbox_port: number
@@ -20,6 +21,14 @@ interface DeviceDetail {
 interface SSHKeyItem {
   id: number
   name: string
+}
+
+interface SnmpProfileItem {
+  id: number
+  name: string
+  version: string
+  port: number
+  community: string
 }
 
 interface ProbeCatalog {
@@ -73,6 +82,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
   const [sshKey, setSshKey] = useState('')
   const [sshKeyId, setSshKeyId] = useState<number>(0)
   const [globalKeys, setGlobalKeys] = useState<SSHKeyItem[]>([])
+  const [snmpProfiles, setSnmpProfiles] = useState<SnmpProfileItem[]>([])
   const [allProbes, setAllProbes] = useState<ProbeCatalog[]>([])
   const [devProbes, setDevProbes] = useState<DeviceProbe[]>([])
   const [selectedProbeId, setSelectedProbeId] = useState<number | ''>('')
@@ -86,6 +96,10 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
     fetch('/api/ssh-keys').then((r) => r.json()).then((d) => setGlobalKeys(d || [])).catch(() => {})
   }
 
+  const loadSnmpProfiles = () => {
+    fetch('/api/snmp-profiles').then((r) => r.json()).then((d) => setSnmpProfiles(d || [])).catch(() => {})
+  }
+
   const loadDevProbes = () => {
     fetch(`/api/devices/${deviceId}/probes`).then((r) => r.json()).then((d) => setDevProbes(d || [])).catch(() => {})
   }
@@ -96,6 +110,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
     setPassword('')
     setSshKey('')
     loadKeys()
+    loadSnmpProfiles()
     fetch('/api/probes').then((r) => r.json()).then((d) => setAllProbes(d || [])).catch(() => {})
     loadDevProbes()
     fetch(`/api/devices/${deviceId}`)
@@ -260,6 +275,47 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         <div><label style={labelStyle}>SSH</label><input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} /></div>
         <div><label style={labelStyle}>Winbox</label><input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} /></div>
         <div><label style={labelStyle}>Web</label><input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} /></div>
+      </div>
+
+      <label style={labelStyle}>Perfil SNMP (Coleta Tráfego & Interfaces)</label>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <select
+          style={{ ...inputStyle, flex: 1 }}
+          value={dev.snmp_profile_id ?? 0}
+          onChange={(e) => {
+            const v = Number(e.target.value)
+            setDev({ ...dev, snmp_profile_id: v > 0 ? v : null })
+          }}
+        >
+          <option value={0}>Padrão (v2c • public:161)</option>
+          {snmpProfiles.map((sp) => (
+            <option key={sp.id} value={sp.id}>
+              {sp.name} ({sp.version} • {sp.community || '***'}:{sp.port})
+            </option>
+          ))}
+        </select>
+        <button
+          title="Criar novo perfil SNMP"
+          onClick={() => {
+            const pName = window.prompt('Nome do perfil SNMP (ex: Huawei-Prod):')
+            if (!pName || !pName.trim()) return
+            const comm = window.prompt('Community SNMP:', 'public') || 'public'
+            const ver = window.prompt('Versão (v1 ou v2c):', 'v2c') || 'v2c'
+            fetch('/api/snmp-profiles', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: pName.trim(), community: comm.trim(), version: ver.trim(), port: 161 })
+            })
+              .then((r) => r.json())
+              .then((created) => {
+                loadSnmpProfiles()
+                if (created.id) setDev({ ...dev, snmp_profile_id: created.id })
+              })
+          }}
+          style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '0 10px', cursor: 'pointer', fontWeight: 600 }}
+        >
+          +
+        </button>
       </div>
 
       <label style={labelStyle}>Notas / Detalhes Técnicos</label>

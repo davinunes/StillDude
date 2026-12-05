@@ -145,7 +145,9 @@ export function LagPanel({ lag, onClose, onChanged }: Props) {
           }}>
             <option value={0}>Escolha (ex: Eth-Trunk / bonding)...</option>
             {interfaces.map((it) => (
-              <option key={it.if_index} value={it.if_index}>[{it.status.toUpperCase()}] {it.name} ({it.speed_mbps}M)</option>
+              <option key={it.if_index} value={it.if_index} style={{ color: it.status === 'up' ? '#22c55e' : '#ef4444' }}>
+                {it.name} ({it.speed_mbps}M) • {it.status.toUpperCase()}
+              </option>
             ))}
           </select>
         </>
