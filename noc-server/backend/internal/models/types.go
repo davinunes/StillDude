@@ -12,6 +12,7 @@ type Device struct {
 	Location      string  `json:"location"`
 	Notes         string  `json:"notes"`
 	SNMPProfileID *int64  `json:"snmp_profile_id"`
+	TenantID      *int64  `json:"tenant_id"`
 	PollIntervalS int     `json:"poll_interval_s"`
 	Enabled       bool    `json:"enabled"`
 	SSHPort       int     `json:"ssh_port"`

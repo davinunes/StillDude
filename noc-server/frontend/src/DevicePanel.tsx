@@ -11,6 +11,7 @@ interface DeviceDetail {
   location: string
   notes: string
   snmp_profile_id?: number | null
+  tenant_id?: number | null
   poll_interval_s: number
   ssh_port: number
   winbox_port: number
@@ -84,6 +85,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
   const [sshKeyId, setSshKeyId] = useState<number>(0)
   const [globalKeys, setGlobalKeys] = useState<SSHKeyItem[]>([])
   const [snmpProfiles, setSnmpProfiles] = useState<SnmpProfileItem[]>([])
+  const [tenantsList, setTenantsList] = useState<{ id: number; name: string }[]>([])
   const [allProbes, setAllProbes] = useState<ProbeCatalog[]>([])
   const [devProbes, setDevProbes] = useState<DeviceProbe[]>([])
   const [selectedProbeId, setSelectedProbeId] = useState<number | ''>('')
@@ -112,6 +114,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
     setSshKey('')
     loadKeys()
     loadSnmpProfiles()
+    fetch('/api/tenants').then((r) => r.json()).then((d) => setTenantsList(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/probes').then((r) => r.json()).then((d) => setAllProbes(d || [])).catch(() => {})
     loadDevProbes()
     fetch(`/api/devices/${deviceId}`)
@@ -318,6 +321,18 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
           +
         </button>
       </div>
+
+      <label style={labelStyle}>Tenant / Cliente (Opcional)</label>
+      <select
+        style={inputStyle}
+        value={dev.tenant_id ?? 0}
+        onChange={(e) => setDev({ ...dev, tenant_id: Number(e.target.value) || null })}
+      >
+        <option value={0}>Geral (Compartilhado)</option>
+        {tenantsList.map((ten) => (
+          <option key={ten.id} value={ten.id}>{ten.name}</option>
+        ))}
+      </select>
 
       <label style={labelStyle}>Notas / Detalhes Técnicos</label>
       <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />

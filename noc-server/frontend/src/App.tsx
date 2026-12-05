@@ -10,6 +10,8 @@ import { ChartModal } from './ChartModal'
 import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
+import { TenantsModal } from './TenantsModal'
+import { SearchSelect } from './SearchSelect'
 import { THEMES, ThemeMode } from './theme'
 
 interface NocMap {
@@ -154,6 +156,8 @@ export default function App() {
   const [showAlerts, setShowAlerts] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showDeviceTypes, setShowDeviceTypes] = useState(false)
+  const [showTenants, setShowTenants] = useState(false)
+  const [addErr, setAddErr] = useState<string | null>(null)
   const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
   const [tenants, setTenants] = useState<TenantItem[]>([])
   const [activeLayerId, setActiveLayerId] = useState<number | null>(null)
@@ -589,15 +593,7 @@ export default function App() {
             setActiveMapId(id)
           }}
           onCreateMap={handleCreateMap}
-          onCreateTenant={() => {
-            const name = window.prompt('Nome do Tenant / Cliente:')
-            if (!name || !name.trim()) return
-            fetch('/api/tenants', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: name.trim(), color: '#a855f7' })
-            }).then(() => loadTenants())
-          }}
+          onOpenTenants={() => setShowTenants(true)}
           onAssignMapTenant={(mapId, tenantId) => {
             fetch(`/api/maps/${mapId}`, {
               method: 'PATCH',
@@ -1813,28 +1809,30 @@ export default function App() {
 
             <div style={{ marginTop: 12, paddingBottom: 12, borderBottom: '1px solid #1e293b' }}>
               <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>1. Reutilizar dispositivo existente (sem clonar):</div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <select
-                  value={reuseDevId}
-                  onChange={(e) => setReuseDevId(e.target.value ? Number(e.target.value) : '')}
-                  style={{ flex: 1, background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
-                >
-                  <option value="">Selecione um dispositivo...</option>
-                  {allDevices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.primary_ip})
-                    </option>
-                  ))}
-                </select>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <div style={{ flex: 1 }}>
+                  <SearchSelect
+                    value={reuseDevId}
+                    placeholder="Selecione ou pesquise um dispositivo..."
+                    options={allDevices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))}
+                    onChange={(v) => { setReuseDevId(Number(v) || ''); setAddErr(null) }}
+                  />
+                </div>
                 <button
                   disabled={!reuseDevId}
                   onClick={() => {
                     if (!reuseDevId) return
+                    setAddErr(null)
                     fetch(`/api/maps/${activeMapId}/nodes`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ device_id: reuseDevId, layer_id: activeLayerId, x: addCoords.x, y: addCoords.y })
-                    }).then(() => {
+                    }).then(async (r) => {
+                      if (!r.ok) {
+                        const err = await r.json().catch(() => ({}))
+                        setAddErr(err.error || 'Erro ao adicionar dispositivo nesta camada')
+                        return
+                      }
                       setShowAddModal(false)
                       setReuseDevId('')
                       reloadCurrentTopo()
@@ -1845,6 +1843,7 @@ export default function App() {
                   Adicionar
                 </button>
               </div>
+              {addErr && <div style={{ marginTop: 6, fontSize: 11, color: '#f87171' }}>{addErr}</div>}
             </div>
 
             <div style={{ marginTop: 12 }}>
@@ -1899,6 +1898,17 @@ export default function App() {
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
       {showDeviceTypes && <DeviceTypesModal types={deviceTypes} onChanged={loadDeviceTypes} onClose={() => setShowDeviceTypes(false)} />}
+      {showTenants && (
+        <TenantsModal
+          tenants={tenants}
+          maps={maps}
+          onChanged={() => {
+            loadTenants()
+            loadMaps()
+          }}
+          onClose={() => setShowTenants(false)}
+        />
+      )}
       {showSettings && <SettingsModal settings={settings} onSaved={(next) => setSettings(next)} onClose={() => setShowSettings(false)} />}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}

@@ -44,6 +44,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		// Mapas, Tenants, Camadas e topologia completa
 		r.Get("/tenants", s.handleListTenants)
 		r.Post("/tenants", s.handleCreateTenant)
+		r.Put("/tenants/{tenantID}/maps", s.handleSetTenantMaps)
 		r.Delete("/tenants/{tenantID}", s.handleDeleteTenant)
 		r.Get("/maps", s.handleListMaps)
 		r.Post("/maps", s.handleCreateMap)
@@ -646,15 +647,15 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var d models.Device
-	var snmpID sql.NullInt64
+	var snmpID, tenantID sql.NullInt64
 	var enabledInt, webHTTPSInt int
 	err = s.store.Noc.QueryRow(`
 		SELECT id, name, primary_ip, device_type, vendor, model, serial_number, location, notes,
-		       snmp_profile_id, poll_interval_s, enabled, ssh_port, winbox_port, web_port, web_https,
+		       snmp_profile_id, tenant_id, poll_interval_s, enabled, ssh_port, winbox_port, web_port, web_https,
 		       status, last_seen_at, latency_ms, packet_loss
 		FROM devices WHERE id = ?`, devID,
 	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location, &d.Notes,
-		&snmpID, &d.PollIntervalS, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
+		&snmpID, &tenantID, &d.PollIntervalS, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
 		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
@@ -663,6 +664,10 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	if snmpID.Valid {
 		v := snmpID.Int64
 		d.SNMPProfileID = &v
+	}
+	if tenantID.Valid {
+		v := tenantID.Int64
+		d.TenantID = &v
 	}
 	d.Enabled = enabledInt == 1
 	d.WebHTTPS = webHTTPSInt == 1
@@ -719,6 +724,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		Notes         string `json:"notes"`
 		PollIntervalS int    `json:"poll_interval_s"`
 		SNMPProfileID *int64 `json:"snmp_profile_id"`
+		TenantID      *int64 `json:"tenant_id"`
 		SSHPort       int    `json:"ssh_port"`
 		WinboxPort    int    `json:"winbox_port"`
 		WebPort       int    `json:"web_port"`
@@ -747,10 +753,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	_, err = s.store.Noc.Exec(`
 		UPDATE devices
 		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, location = ?, notes = ?,
-		    poll_interval_s = ?, snmp_profile_id = ?, ssh_port = ?, winbox_port = ?, web_port = ?, updated_at = ?
+		    poll_interval_s = ?, snmp_profile_id = ?, tenant_id = ?, ssh_port = ?, winbox_port = ?, web_port = ?, updated_at = ?
 		WHERE id = ?`,
 		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.Location, req.Notes,
-		req.PollIntervalS, req.SNMPProfileID, req.SSHPort, req.WinboxPort, req.WebPort, time.Now().Unix(), devID,
+		req.PollIntervalS, req.SNMPProfileID, req.TenantID, req.SSHPort, req.WinboxPort, req.WebPort, time.Now().Unix(), devID,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1980,6 +1986,36 @@ func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = s.store.Noc.Exec(`DELETE FROM tenants WHERE id = ?`, id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSetTenantMaps(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := strconv.ParseInt(chi.URLParam(r, "tenantID"), 10, 64)
+	if err != nil || tenantID <= 0 {
+		writeErr(w, http.StatusBadRequest, "tenantID inválido")
+		return
+	}
+	var req struct {
+		MapIDs []int64 `json:"map_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	tx, err := s.store.Noc.Begin()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, _ = tx.Exec(`UPDATE maps SET tenant_id = NULL WHERE tenant_id = ?`, tenantID)
+	for _, mid := range req.MapIDs {
+		_, _ = tx.Exec(`UPDATE maps SET tenant_id = ? WHERE id = ?`, tenantID, mid)
+	}
+	if err := tx.Commit(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

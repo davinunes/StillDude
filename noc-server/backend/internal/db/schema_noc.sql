@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS map_nodes (
 
 CREATE INDEX IF NOT EXISTS idx_map_nodes_map ON map_nodes(map_id);
 CREATE INDEX IF NOT EXISTS idx_map_nodes_device ON map_nodes(device_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_map_nodes_unique_dev ON map_nodes(map_id, device_id) WHERE device_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_map_nodes_unique_dev_layer ON map_nodes(map_id, device_id, COALESCE(layer_id, 0)) WHERE device_id IS NOT NULL;
 
 -- ============================================================================
 -- 5. LINKS / CONEXÕES (Múltiplos cabos paralelos + Curvas Bezier + DDM Óptico)

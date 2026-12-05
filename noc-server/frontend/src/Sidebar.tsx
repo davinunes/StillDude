@@ -21,7 +21,7 @@ interface Props {
   activeMapId: number | null
   onSelectMap: (id: number) => void
   onCreateMap: () => void
-  onCreateTenant: () => void
+  onOpenTenants: () => void
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onOpenAlerts: () => void
   onOpenDeviceTypes: () => void
@@ -37,7 +37,7 @@ export function Sidebar({
   activeMapId,
   onSelectMap,
   onCreateMap,
-  onCreateTenant,
+  onOpenTenants,
   onAssignMapTenant,
   onOpenAlerts,
   onOpenDeviceTypes,
@@ -182,10 +182,10 @@ export function Sidebar({
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
-              onClick={onCreateTenant}
+              onClick={onOpenTenants}
               style={{ background: 'none', border: 'none', color: '#c084fc', cursor: 'pointer', fontSize: 11, fontWeight: 600 }}
             >
-              + Tenant
+              🏢 Tenants
             </button>
             <button
               onClick={onCreateMap}
