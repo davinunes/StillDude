@@ -60,15 +60,15 @@ export function SparklineTooltip({ type, id, title, x, y }: Props) {
         position: 'fixed',
         left: Math.min(window.innerWidth - 220, x + 14),
         top: Math.min(window.innerHeight - 120, y + 14),
-        background: 'rgba(9, 17, 34, 0.96)',
-        border: '1px solid #334155',
+        background: 'var(--noc-panel, rgba(9, 17, 34, 0.96))',
+        border: '1px solid var(--noc-border, #334155)',
         borderRadius: 8,
         padding: '8px 10px',
         pointerEvents: 'none',
         zIndex: 45,
-        boxShadow: '0 8px 20px rgba(0,0,0,0.5)',
+        boxShadow: '0 8px 20px rgba(0,0,0,0.28)',
         fontSize: 11,
-        color: '#e2e8f0',
+        color: 'var(--noc-text, #e2e8f0)',
         minWidth: 190
       }}
     >

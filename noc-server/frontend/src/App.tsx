@@ -5,6 +5,7 @@ import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
+import { THEMES, ThemeMode } from './theme'
 
 interface NocMap {
   id: number
@@ -124,6 +125,7 @@ export default function App() {
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device'; id: number; title: string; x: number; y: number } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
+  const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
   const [showAddModal, setShowAddModal] = useState(false)
@@ -267,30 +269,54 @@ export default function App() {
   topo?.nodes.forEach((n) => nodeById.set(n.id, n))
   const selectedLink = topo?.links.find((l) => l.id === selectedLinkId) ?? null
   const selectedSpecialNode = topo?.nodes.find((n) => n.id === selectedNodeId && n.node_kind !== 'device') ?? null
+  const t = THEMES[theme]
+  const toggleTheme = () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    localStorage.setItem('noc_theme', next)
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#060b16', userSelect: 'none' }}>
+    <div
+      style={
+        {
+          display: 'flex',
+          flexDirection: 'column',
+          height: '100vh',
+          background: t.bg,
+          color: t.text,
+          userSelect: 'none',
+          '--noc-bg': t.bg,
+          '--noc-header': t.headerBg,
+          '--noc-panel': t.panelBg,
+          '--noc-input': t.inputBg,
+          '--noc-border': t.border,
+          '--noc-text': t.text,
+          '--noc-muted': t.muted
+        } as React.CSSProperties
+      }
+    >
       <header
         style={{
           height: 50,
-          borderBottom: '1px solid #1e293b',
+          borderBottom: `1px solid ${t.border}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0 16px',
-          background: '#091122',
+          background: t.headerBg,
           gap: 12
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <strong style={{ color: '#38bdf8', letterSpacing: 1 }}>NOC TOPOLOGY</strong>
+          <strong style={{ color: theme === 'dark' ? '#38bdf8' : '#0284c7', letterSpacing: 1 }}>NOC TOPOLOGY</strong>
           <select
             value={activeMapId ?? ''}
             onChange={(e) => setActiveMapId(Number(e.target.value))}
             style={{
-              background: '#0f172a',
-              color: '#e2e8f0',
-              border: '1px solid #334155',
+              background: t.inputBg,
+              color: t.text,
+              border: `1px solid ${t.border}`,
               borderRadius: 6,
               padding: '5px 10px',
               maxWidth: 280
@@ -321,9 +347,16 @@ export default function App() {
           )}
           <button
             onClick={() => setShowAlerts(true)}
-            style={{ background: '#0f172a', color: '#fde68a', border: '1px solid #334155', borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+            style={{ background: t.inputBg, color: theme === 'dark' ? '#fde68a' : '#b45309', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
           >
             Alertas
+          </button>
+          <button
+            onClick={toggleTheme}
+            title="Alternar tema claro/escuro"
+            style={{ background: t.inputBg, color: t.text, border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+          >
+            {theme === 'dark' ? '☀️ Claro' : '🌙 Escuro'}
           </button>
           {linkingFromNodeId != null && (
             <span style={{ fontSize: 12, color: '#fbbf24', background: '#451a03', padding: '3px 8px', borderRadius: 5 }}>
@@ -401,7 +434,7 @@ export default function App() {
             position: 'relative',
             overflow: 'hidden',
             cursor: draggingCanvas.current ? 'grabbing' : 'grab',
-            backgroundImage: 'radial-gradient(#1e293b 1px, transparent 1px)',
+            backgroundImage: `radial-gradient(${t.gridDot} 1px, transparent 1px)`,
             backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
             backgroundPosition: `${pan.x}px ${pan.y}px`
           }}
@@ -589,7 +622,7 @@ export default function App() {
               const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
               const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
               const topLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
-              const strokeCol = l.oper_status === 'down' ? '#ef4444' : hasTraffic ? '#38bdf8' : '#475569'
+              const strokeCol = l.oper_status === 'down' ? '#ef4444' : hasTraffic ? '#0284c7' : t.linkIdle
               const boxH = hasTraffic ? 28 : 19
               return (
                 <g
@@ -612,11 +645,11 @@ export default function App() {
                     width={96}
                     height={boxH}
                     rx={4}
-                    fill="rgba(15, 23, 42, 0.92)"
-                    stroke="#334155"
+                    fill={t.linkBoxFill}
+                    stroke={t.border}
                     strokeWidth={1}
                   />
-                  <text x={midX} y={hasTraffic ? midY - 2 : midY + 3.5} textAnchor="middle" fill="#cbd5e1" fontSize={9.5}>
+                  <text x={midX} y={hasTraffic ? midY - 2 : midY + 3.5} textAnchor="middle" fill={t.text} fontSize={9.5}>
                     {topLabel.slice(0, 17)}
                   </text>
                   {hasTraffic && (
@@ -680,11 +713,11 @@ export default function App() {
                     <title>Duplo clique para abrir: {label}</title>
                     <path
                       d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
-                      fill="#0f172a"
-                      stroke={isSel ? '#ffffff' : '#818cf8'}
+                      fill={t.submapFill}
+                      stroke={isSel ? t.text : '#818cf8'}
                       strokeWidth={isSel ? 2.8 : 2}
                     />
-                    <text y={24} textAnchor="middle" fill="#c7d2fe" fontSize={11} fontWeight={600}>
+                    <text y={24} textAnchor="middle" fill={t.submapText} fontSize={11} fontWeight={600}>
                       {label}
                     </text>
                   </g>
@@ -722,11 +755,11 @@ export default function App() {
                       width={boxW}
                       height={28}
                       rx={14}
-                      fill="#082f49"
-                      stroke={isSel ? '#ffffff' : '#06b6d4'}
+                      fill={t.networkFill}
+                      stroke={isSel ? t.text : '#06b6d4'}
                       strokeWidth={isSel ? 2.5 : 1.6}
                     />
-                    <text y={4} textAnchor="middle" fill="#a5f3fc" fontSize={10.5} fontWeight={600}>
+                    <text y={4} textAnchor="middle" fill={t.networkText} fontSize={10.5} fontWeight={600}>
                       {label}
                     </text>
                   </g>
@@ -764,12 +797,12 @@ export default function App() {
                       width={boxW}
                       height={26}
                       rx={6}
-                      fill="#0f172a"
-                      stroke={isSel ? '#ffffff' : '#475569'}
+                      fill={t.staticFill}
+                      stroke={isSel ? t.text : t.linkIdle}
                       strokeDasharray="4 3"
                       strokeWidth={isSel ? 2.2 : 1.3}
                     />
-                    <text y={4} textAnchor="middle" fill="#cbd5e1" fontSize={10.5} fontWeight={500}>
+                    <text y={4} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={500}>
                       {label}
                     </text>
                   </g>
@@ -805,11 +838,11 @@ export default function App() {
                     setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                   }}
                 >
-                  <circle r={19} fill="#091122" stroke={isSelected ? '#ffffff' : color} strokeWidth={isSelected ? 3.2 : 2.5} />
-                  <text y={33} textAnchor="middle" fill="#e2e8f0" fontSize={11} fontWeight={600}>
+                  <circle r={19} fill={t.nodeFill} stroke={isSelected ? t.text : color} strokeWidth={isSelected ? 3.2 : 2.5} />
+                  <text y={33} textAnchor="middle" fill={t.text} fontSize={11} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
-                  <text y={46} textAnchor="middle" fill="#38bdf8" fontSize={10}>
+                  <text y={46} textAnchor="middle" fill={theme === 'dark' ? '#38bdf8' : '#0284c7'} fontSize={10}>
                     {n.device?.primary_ip}
                   </text>
                   {n.device?.status === 'up' && (n.device?.latency_ms ?? 0) > 0 && (

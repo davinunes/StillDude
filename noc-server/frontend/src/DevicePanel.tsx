@@ -26,9 +26,9 @@ interface Props {
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  background: '#0f172a',
-  color: '#e2e8f0',
-  border: '1px solid #334155',
+  background: 'var(--noc-input, #0f172a)',
+  color: 'var(--noc-text, #e2e8f0)',
+  border: '1px solid var(--noc-border, #334155)',
   borderRadius: 6,
   padding: '6px 8px',
   fontSize: 12,
@@ -38,7 +38,7 @@ const inputStyle: React.CSSProperties = {
 const labelStyle: React.CSSProperties = {
   display: 'block',
   fontSize: 11,
-  color: '#94a3b8',
+  color: 'var(--noc-muted, #94a3b8)',
   marginBottom: 3,
   marginTop: 8
 }
@@ -118,12 +118,12 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
     <aside
       style={{
         width: 350,
-        background: '#0b1220',
-        borderLeft: '1px solid #1e293b',
+        background: 'var(--noc-panel, #0b1220)',
+        borderLeft: '1px solid var(--noc-border, #1e293b)',
         padding: 14,
         overflowY: 'auto',
         fontSize: 12,
-        color: '#e2e8f0'
+        color: 'var(--noc-text, #e2e8f0)'
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>

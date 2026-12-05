@@ -26,9 +26,9 @@ interface Props {
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  background: '#0f172a',
-  color: '#e2e8f0',
-  border: '1px solid #334155',
+  background: 'var(--noc-input, #0f172a)',
+  color: 'var(--noc-text, #e2e8f0)',
+  border: '1px solid var(--noc-border, #334155)',
   borderRadius: 6,
   padding: '6px 8px',
   fontSize: 12,
@@ -74,7 +74,7 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
       : 'Elemento Estático'
 
   return (
-    <aside style={{ width: 310, background: '#0b1220', borderLeft: '1px solid #1e293b', padding: 14, fontSize: 12, color: '#e2e8f0' }}>
+    <aside style={{ width: 310, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <strong style={{ fontSize: 14, color: '#818cf8' }}>{title}</strong>
         <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
