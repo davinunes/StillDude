@@ -93,7 +93,12 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		// Notas relacionais (device, service, probe, link, map)
 		r.Get("/notes", s.handleListNotes)
 		r.Post("/notes", s.handleCreateNote)
+		r.Patch("/notes/{noteID}", s.handleUpdateNote)
 		r.Delete("/notes/{noteID}", s.handleDeleteNote)
+
+		// Configurações globais
+		r.Get("/settings", s.handleGetSettings)
+		r.Put("/settings", s.handleUpdateSettings)
 
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
@@ -1663,6 +1668,31 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
+	noteID, err := strconv.ParseInt(chi.URLParam(r, "noteID"), 10, 64)
+	if err != nil || noteID <= 0 {
+		writeErr(w, http.StatusBadRequest, "noteID inválido")
+		return
+	}
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	req.Content = strings.TrimSpace(req.Content)
+	if req.Content == "" {
+		writeErr(w, http.StatusBadRequest, "content é obrigatório")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`UPDATE notes SET content = ? WHERE id = ?`, req.Content, noteID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
 	noteID, err := strconv.ParseInt(chi.URLParam(r, "noteID"), 10, 64)
 	if err != nil || noteID <= 0 {
@@ -1674,4 +1704,44 @@ func (s *Server) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func defaultGlobalSettings() map[string]string {
+	return map[string]string{
+		"lag_display_mode":     "individual",
+		"link_appearance":      "standard",
+		"map_refresh_sec":      "5",
+		"probe_fail_threshold": "3",
+	}
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	out := defaultGlobalSettings()
+	rows, err := s.store.Noc.Query(`SELECT key, value FROM global_settings`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var k, v string
+			if rows.Scan(&k, &v) == nil {
+				out[k] = v
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var req map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	allowed := defaultGlobalSettings()
+	for k, v := range req {
+		if _, ok := allowed[k]; !ok {
+			continue
+		}
+		_, _ = s.store.Noc.Exec(`INSERT OR REPLACE INTO global_settings (key, value) VALUES (?, ?)`, k, strings.TrimSpace(v))
+	}
+	s.handleGetSettings(w, r)
 }

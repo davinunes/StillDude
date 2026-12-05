@@ -18,6 +18,8 @@ export function NotesBox({ entityType, entityId, title = 'Notas Anexadas' }: Pro
   const [notes, setNotes] = useState<NoteItem[]>([])
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingText, setEditingText] = useState('')
 
   const load = () => {
     if (!entityId) return
@@ -52,6 +54,22 @@ export function NotesBox({ entityType, entityId, title = 'Notas Anexadas' }: Pro
 
   const removeNote = (id: number) => {
     fetch(`/api/notes/${id}`, { method: 'DELETE' }).then(() => load())
+  }
+
+  const saveEdit = (id: number) => {
+    const content = editingText.trim()
+    if (!content) return
+    fetch(`/api/notes/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content })
+    }).then((r) => {
+      if (r.ok) {
+        setEditingId(null)
+        setEditingText('')
+        load()
+      }
+    })
   }
 
   return (
@@ -115,17 +133,60 @@ export function NotesBox({ entityType, entityId, title = 'Notas Anexadas' }: Pro
                 <span style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>
                   {new Date(n.created_at * 1000).toLocaleString('pt-BR')}
                 </span>
-                <button
-                  onClick={() => removeNote(n.id)}
-                  title="Excluir nota"
-                  style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12, padding: 0 }}
-                >
-                  ✕
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    onClick={() => { setEditingId(n.id); setEditingText(n.content) }}
+                    title="Editar nota"
+                    style={{ background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', fontSize: 12, padding: 0 }}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    onClick={() => removeNote(n.id)}
+                    title="Excluir nota"
+                    style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12, padding: 0 }}
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--noc-text, #e2e8f0)' }}>
-                {n.content}
-              </div>
+              {editingId === n.id ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
+                  <textarea
+                    rows={2}
+                    value={editingText}
+                    onChange={(e) => setEditingText(e.target.value)}
+                    style={{
+                      width: '100%',
+                      background: 'var(--noc-panel, #0b1220)',
+                      color: 'var(--noc-text, #e2e8f0)',
+                      border: '1px solid #3b82f6',
+                      borderRadius: 5,
+                      padding: '4px 6px',
+                      fontSize: 11,
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button
+                      onClick={() => { setEditingId(null); setEditingText('') }}
+                      style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 4, padding: '2px 8px', fontSize: 10, cursor: 'pointer' }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      onClick={() => saveEdit(n.id)}
+                      style={{ background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 4, padding: '2px 8px', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Salvar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--noc-text, #e2e8f0)' }}>
+                  {n.content}
+                </div>
+              )}
             </div>
           ))}
         </div>

@@ -1,0 +1,186 @@
+import { useState } from 'react'
+
+export interface GlobalSettings {
+  lag_display_mode: 'individual' | 'unified'
+  link_appearance: 'standard' | 'animated_heat'
+  map_refresh_sec: string
+  probe_fail_threshold: string
+}
+
+interface Props {
+  settings: GlobalSettings
+  onSaved: (next: GlobalSettings) => void
+  onClose: () => void
+}
+
+const cardOptStyle = (active: boolean): React.CSSProperties => ({
+  flex: 1,
+  padding: '10px 12px',
+  borderRadius: 8,
+  border: active ? '1px solid #38bdf8' : '1px solid var(--noc-border, #334155)',
+  background: active ? 'rgba(56, 189, 248, 0.12)' : 'var(--noc-input, #0f172a)',
+  color: 'var(--noc-text, #e2e8f0)',
+  cursor: 'pointer',
+  textAlign: 'left'
+})
+
+export function SettingsModal({ settings, onSaved, onClose }: Props) {
+  const [form, setForm] = useState<GlobalSettings>(settings)
+  const [saving, setSaving] = useState(false)
+
+  const save = () => {
+    setSaving(true)
+    fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form)
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        onSaved(data)
+        onClose()
+      })
+      .finally(() => setSaving(false))
+  }
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(2, 6, 23, 0.78)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 85
+      }}
+      onClick={onClose}
+    >
+      <div
+        style={{
+          background: 'var(--noc-panel, #0b1220)',
+          border: '1px solid var(--noc-border, #334155)',
+          borderRadius: 12,
+          padding: 20,
+          width: 540,
+          maxWidth: '94vw',
+          color: 'var(--noc-text, #e2e8f0)',
+          fontSize: 12
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <strong style={{ fontSize: 15, color: '#38bdf8' }}>⚙ Configurações Globais</strong>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
+            ✕
+          </button>
+        </div>
+
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--noc-muted, #94a3b8)', marginBottom: 6 }}>
+            Exibição de Interfaces Agregadas (LAG / LACP)
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" style={cardOptStyle(form.lag_display_mode === 'individual')} onClick={() => setForm({ ...form, lag_display_mode: 'individual' })}>
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>Cabos Individuais + Anel</div>
+              <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)' }}>
+                Exibe cada cabo físico separado com rótulo individual e anel agrupador do LAG.
+              </div>
+            </button>
+            <button type="button" style={cardOptStyle(form.lag_display_mode === 'unified')} onClick={() => setForm({ ...form, lag_display_mode: 'unified' })}>
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>Linha Múltipla Unificada</div>
+              <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)' }}>
+                Oculta os cabos filhos e desenha uma única linha dupla/tripla/quádrupla representando o LAG.
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--noc-muted, #94a3b8)', marginBottom: 6 }}>
+            Aparência dos Links na Topologia
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" style={cardOptStyle(form.link_appearance === 'standard')} onClick={() => setForm({ ...form, link_appearance: 'standard' })}>
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>Padrão Limpo</div>
+              <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)' }}>
+                Cor fixa por estado operacional / LAG, sem animação contínua.
+              </div>
+            </button>
+            <button type="button" style={cardOptStyle(form.link_appearance === 'animated_heat')} onClick={() => setForm({ ...form, link_appearance: 'animated_heat' })}>
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>Fluxo Animado + Mapa de Calor</div>
+              <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)' }}>
+                Anima o fluxo de tráfego e aquece a cor conforme a ocupação (%) da banda.
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
+          <div>
+            <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>
+              Atualização do Mapa (segundos)
+            </label>
+            <select
+              value={form.map_refresh_sec}
+              onChange={(e) => setForm({ ...form, map_refresh_sec: e.target.value })}
+              style={{
+                width: '100%',
+                background: 'var(--noc-input, #0f172a)',
+                color: 'var(--noc-text, #e2e8f0)',
+                border: '1px solid var(--noc-border, #334155)',
+                borderRadius: 6,
+                padding: '6px 8px',
+                fontSize: 12
+              }}
+            >
+              <option value="3">3 segundos</option>
+              <option value="5">5 segundos (padrão)</option>
+              <option value="10">10 segundos</option>
+              <option value="15">15 segundos</option>
+              <option value="30">30 segundos</option>
+            </select>
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>
+              Anti-flapping Padrão (falhas)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={form.probe_fail_threshold}
+              onChange={(e) => setForm({ ...form, probe_fail_threshold: e.target.value })}
+              style={{
+                width: '100%',
+                background: 'var(--noc-input, #0f172a)',
+                color: 'var(--noc-text, #e2e8f0)',
+                border: '1px solid var(--noc-border, #334155)',
+                borderRadius: 6,
+                padding: '6px 8px',
+                fontSize: 12,
+                boxSizing: 'border-box'
+              }}
+            />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button
+            onClick={onClose}
+            style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '7px 14px', fontSize: 12, cursor: 'pointer' }}
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={save}
+            disabled={saving}
+            style={{ background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+          >
+            {saving ? 'Salvando...' : 'Salvar Configurações'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

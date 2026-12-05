@@ -7,6 +7,8 @@ import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
 import { ChartModal } from './ChartModal'
+import { Sidebar } from './Sidebar'
+import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { THEMES, ThemeMode } from './theme'
 
 interface NocMap {
@@ -137,6 +139,14 @@ export default function App() {
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[] } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('noc_sidebar_collapsed') === '1')
+  const [settings, setSettings] = useState<GlobalSettings>({
+    lag_display_mode: 'individual',
+    link_appearance: 'standard',
+    map_refresh_sec: '5',
+    probe_fail_threshold: '3'
+  })
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
   const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string; childrenLinks?: { id: number; label: string }[] } | null>(null)
@@ -172,6 +182,12 @@ export default function App() {
 
   useEffect(() => {
     loadMaps()
+    fetch('/api/settings')
+      .then((r) => r.json())
+      .then((s) => {
+        if (s && s.lag_display_mode) setSettings(s)
+      })
+      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -196,12 +212,13 @@ export default function App() {
         .catch(() => {})
     }
     fetchTopo(true)
-    const timer = window.setInterval(() => fetchTopo(false), 5000)
+    const refreshMs = Math.max(2, Number(settings.map_refresh_sec) || 5) * 1000
+    const timer = window.setInterval(() => fetchTopo(false), refreshMs)
     return () => {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [activeMapId])
+  }, [activeMapId, settings.map_refresh_sec])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -408,6 +425,12 @@ export default function App() {
             Alertas
           </button>
           <button
+            onClick={() => setShowSettings(true)}
+            style={{ background: t.inputBg, color: theme === 'dark' ? '#38bdf8' : '#0284c7', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+          >
+            ⚙ Config
+          </button>
+          <button
             onClick={toggleTheme}
             title="Alternar tema claro/escuro"
             style={{ background: t.inputBg, color: t.text, border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
@@ -492,6 +515,31 @@ export default function App() {
       </header>
 
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+        <style>{`@keyframes nocFlow { to { stroke-dashoffset: -24; } }`}</style>
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => {
+            const next = !sidebarCollapsed
+            setSidebarCollapsed(next)
+            localStorage.setItem('noc_sidebar_collapsed', next ? '1' : '0')
+          }}
+          maps={maps}
+          activeMapId={activeMapId}
+          onSelectMap={(id) => setActiveMapId(id)}
+          onCreateMap={handleCreateMap}
+          onOpenAlerts={() => setShowAlerts(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          stats={
+            topo
+              ? {
+                  nodes: topo.nodes.length,
+                  links: topo.links.length,
+                  lags: topo.lags?.length || 0,
+                  down: topo.nodes.filter((n) => n.device?.status === 'down').length
+                }
+              : undefined
+          }
+        />
         <main
           style={{
             flex: 1,
@@ -769,7 +817,7 @@ export default function App() {
                 />
               )
             })()}
-            {topo?.links && (() => {
+            {topo?.links && settings.lag_display_mode === 'individual' && (() => {
               const lagMids = new Map<number, { color: string; pts: { x: number; y: number }[] }>()
               for (const l of topo.links) {
                 if (!l.lag_id) continue
@@ -830,7 +878,72 @@ export default function App() {
                 )
               })
             })()}
+            {topo?.links && settings.lag_display_mode === 'unified' && (topo.lags || []).map((lagObj) => {
+              const members = topo.links.filter((lk) => lk.lag_id === lagObj.id)
+              if (members.length === 0) return null
+              const rep = members[0]
+              const src = nodeById.get(rep.src_node_id)
+              const dst = nodeById.get(rep.dst_node_id)
+              if (!src || !dst) return null
+              const avgOff = members.reduce((s, m) => s + (effectiveCurveOffset.get(m.id) ?? m.curve_offset), 0) / members.length
+              const count = Math.min(members.length, 4)
+              const { midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, avgOff)
+              const aggRx = lagObj.if_index > 0 ? lagObj.rx_bps : members.reduce((s, m) => s + m.rx_bps, 0)
+              const aggTx = lagObj.if_index > 0 ? lagObj.tx_bps : members.reduce((s, m) => s + m.tx_bps, 0)
+              const hasTraffic = aggRx > 0 || aggTx > 0
+              const topLabel = `[LAG ${members.length}x] ${lagObj.name}`
+              const trafficStr = hasTraffic ? `↓${formatBps(aggRx)} ↑${formatBps(aggTx)}` : ''
+              const boxH = hasTraffic ? 28 : 19
+              return (
+                <g
+                  key={`lag-unified-${lagObj.id}`}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setSelectedDevId(null)
+                    setSelectedLinkId(null)
+                    setSelectedNodeId(null)
+                    setSelectedLagId(lagObj.id)
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation()
+                    const children = members.map((lk) => ({ id: lk.id, label: lk.src_if_name || `Link #${lk.id}` }))
+                    setChartTarget({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, childrenLinks: children })
+                  }}
+                  onMouseEnter={(e) => {
+                    const children = members.map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
+                    setHoverItem({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                  }}
+                  onMouseLeave={() => setHoverItem(null)}
+                >
+                  {Array.from({ length: count }).map((_, idx) => {
+                    const delta = (idx - (count - 1) / 2) * 7
+                    const g = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, avgOff + delta)
+                    return (
+                      <g key={idx}>
+                        <path d={g.path} fill="none" stroke={lagObj.color || '#a855f7'} strokeWidth={selectedLagId === lagObj.id ? 2.8 : 2} opacity={0.9} />
+                        {settings.link_appearance === 'animated_heat' && hasTraffic && (
+                          <path d={g.path} fill="none" stroke="#e9d5ff" strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite' }} />
+                        )}
+                      </g>
+                    )
+                  })}
+                  <g transform={`translate(${midX}, ${midY})`}>
+                    <rect x={-72} y={-boxH / 2} width={144} height={boxH} rx={4} fill={t.linkBoxFill} stroke={lagObj.color || '#a855f7'} strokeWidth={1.2} />
+                    <text x={0} y={hasTraffic ? -3 : 3} textAnchor="middle" fontSize={9.5} fill="#c084fc" fontWeight={600}>
+                      {topLabel.slice(0, 24)}
+                    </text>
+                    {hasTraffic && (
+                      <text x={0} y={9} textAnchor="middle" fontSize={9.5} fill={t.text} fontWeight={600}>
+                        {trafficStr}
+                      </text>
+                    )}
+                  </g>
+                </g>
+              )
+            })}
             {topo?.links.map((l) => {
+              if (settings.lag_display_mode === 'unified' && l.lag_id) return null
               const src = nodeById.get(l.src_node_id)
               const dst = nodeById.get(l.dst_node_id)
               if (!src || !dst) return null
@@ -841,7 +954,18 @@ export default function App() {
               const ifPair = l.src_if_name && l.dst_if_name ? `${l.src_if_name}↔${l.dst_if_name}` : (l.src_if_name || l.dst_if_name || '')
               const baseLabel = ifPair ? `${ifPair} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
               const topLabel = l.lag_id ? `[LAG] ${baseLabel}` : baseLabel
-              const strokeCol = l.oper_status === 'down' ? '#ef4444' : l.lag_id ? (l.lag_color || '#a855f7') : hasTraffic ? '#0284c7' : t.linkIdle
+              const utilRatio = Math.max(l.rx_bps, l.tx_bps) / (Math.max(1, l.speed_mbps) * 1_000_000)
+              const heatCol = utilRatio >= 0.85 ? '#ef4444' : utilRatio >= 0.6 ? '#f59e0b' : utilRatio >= 0.25 ? '#22c55e' : '#38bdf8'
+              const strokeCol =
+                l.oper_status === 'down'
+                  ? '#ef4444'
+                  : settings.link_appearance === 'animated_heat' && hasTraffic
+                    ? heatCol
+                    : l.lag_id
+                      ? (l.lag_color || '#a855f7')
+                      : hasTraffic
+                        ? '#0284c7'
+                        : t.linkIdle
               const boxH = hasTraffic ? 28 : 19
               return (
                 <g
@@ -915,6 +1039,9 @@ export default function App() {
                 >
                   <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
                   <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id || l.lag_id ? 3 : 2} />
+                  {settings.link_appearance === 'animated_heat' && hasTraffic && l.oper_status !== 'down' && (
+                    <path d={path} fill="none" stroke="#ffffff" strokeOpacity={0.45} strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite', pointerEvents: 'none' }} />
+                  )}
                   <rect
                     x={midX - 48}
                     y={midY - boxH / 2}
@@ -1553,6 +1680,7 @@ export default function App() {
         </div>
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
+      {showSettings && <SettingsModal settings={settings} onSaved={(next) => setSettings(next)} onClose={() => setShowSettings(false)} />}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}
     </div>

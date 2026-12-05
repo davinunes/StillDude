@@ -1,0 +1,252 @@
+import { useState } from 'react'
+
+interface MapRef {
+  id: number
+  name: string
+}
+
+interface Props {
+  collapsed: boolean
+  onToggleCollapse: () => void
+  maps: MapRef[]
+  activeMapId: number | null
+  onSelectMap: (id: number) => void
+  onCreateMap: () => void
+  onOpenAlerts: () => void
+  onOpenSettings: () => void
+  stats?: { nodes: number; links: number; lags: number; down: number }
+}
+
+export function Sidebar({
+  collapsed,
+  onToggleCollapse,
+  maps,
+  activeMapId,
+  onSelectMap,
+  onCreateMap,
+  onOpenAlerts,
+  onOpenSettings,
+  stats
+}: Props) {
+  const [filter, setFilter] = useState('')
+
+  const filteredMaps = filter.trim()
+    ? maps.filter((m) => m.name.toLowerCase().includes(filter.trim().toLowerCase()))
+    : maps
+
+  if (collapsed) {
+    return (
+      <aside
+        style={{
+          width: 42,
+          background: 'var(--noc-panel, #0b1220)',
+          borderRight: '1px solid var(--noc-border, #1e293b)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          paddingTop: 10,
+          gap: 10,
+          flexShrink: 0
+        }}
+      >
+        <button
+          onClick={onToggleCollapse}
+          title="Expandir barra lateral"
+          style={{
+            background: 'var(--noc-input, #0f172a)',
+            color: 'var(--noc-text, #e2e8f0)',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            width: 28,
+            height: 28,
+            cursor: 'pointer',
+            fontSize: 12
+          }}
+        >
+          ▶
+        </button>
+        <button
+          onClick={onOpenAlerts}
+          title="Alertas e Canais"
+          style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', fontSize: 16 }}
+        >
+          🔔
+        </button>
+        <button
+          onClick={onOpenSettings}
+          title="Configurações Globais"
+          style={{ background: 'none', border: 'none', color: '#38bdf8', cursor: 'pointer', fontSize: 16 }}
+        >
+          ⚙
+        </button>
+      </aside>
+    )
+  }
+
+  return (
+    <aside
+      style={{
+        width: 235,
+        background: 'var(--noc-panel, #0b1220)',
+        borderRight: '1px solid var(--noc-border, #1e293b)',
+        display: 'flex',
+        flexDirection: 'column',
+        flexShrink: 0,
+        overflow: 'hidden'
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '10px 12px',
+          borderBottom: '1px solid var(--noc-border, #1e293b)'
+        }}
+      >
+        <strong style={{ fontSize: 12, color: '#38bdf8', letterSpacing: 0.3 }}>EXPLORADOR</strong>
+        <button
+          onClick={onToggleCollapse}
+          title="Recolher barra lateral"
+          style={{
+            background: 'var(--noc-input, #0f172a)',
+            color: 'var(--noc-muted, #94a3b8)',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 5,
+            padding: '2px 7px',
+            cursor: 'pointer',
+            fontSize: 11
+          }}
+        >
+          ◀
+        </button>
+      </div>
+
+      <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--noc-border, #1e293b)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--noc-muted, #94a3b8)' }}>
+            MAPAS ({maps.length})
+          </span>
+          <button
+            onClick={onCreateMap}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#60a5fa',
+              cursor: 'pointer',
+              fontSize: 11,
+              fontWeight: 600
+            }}
+          >
+            + Novo
+          </button>
+        </div>
+        <input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Filtrar mapas..."
+          style={{
+            width: '100%',
+            background: 'var(--noc-input, #0f172a)',
+            color: 'var(--noc-text, #e2e8f0)',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 5,
+            padding: '4px 7px',
+            fontSize: 11,
+            boxSizing: 'border-box'
+          }}
+        />
+      </div>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
+        {filteredMaps.map((m) => {
+          const active = m.id === activeMapId
+          return (
+            <div
+              key={m.id}
+              onClick={() => onSelectMap(m.id)}
+              style={{
+                padding: '6px 8px',
+                borderRadius: 6,
+                fontSize: 12,
+                cursor: 'pointer',
+                marginBottom: 2,
+                background: active ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+                color: active ? '#38bdf8' : 'var(--noc-text, #e2e8f0)',
+                fontWeight: active ? 600 : 400,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+              title={m.name}
+            >
+              🗺 {m.name}
+            </div>
+          )
+        })}
+      </div>
+
+      {stats && (
+        <div
+          style={{
+            padding: '8px 10px',
+            borderTop: '1px solid var(--noc-border, #1e293b)',
+            fontSize: 11,
+            color: 'var(--noc-muted, #94a3b8)',
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 4
+          }}
+        >
+          <span>Nós: <strong style={{ color: 'var(--noc-text, #e2e8f0)' }}>{stats.nodes}</strong></span>
+          <span>Links: <strong style={{ color: 'var(--noc-text, #e2e8f0)' }}>{stats.links}</strong></span>
+          <span>LAGs: <strong style={{ color: '#c084fc' }}>{stats.lags}</strong></span>
+          <span>Down: <strong style={{ color: stats.down > 0 ? '#ef4444' : '#22c55e' }}>{stats.down}</strong></span>
+        </div>
+      )}
+
+      <div
+        style={{
+          padding: '8px 10px',
+          borderTop: '1px solid var(--noc-border, #1e293b)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6
+        }}
+      >
+        <button
+          onClick={onOpenAlerts}
+          style={{
+            width: '100%',
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#fde68a',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 9px',
+            fontSize: 11.5,
+            cursor: 'pointer'
+          }}
+        >
+          🔔 Alertas e Canais
+        </button>
+        <button
+          onClick={onOpenSettings}
+          style={{
+            width: '100%',
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#38bdf8',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 9px',
+            fontSize: 11.5,
+            cursor: 'pointer'
+          }}
+        >
+          ⚙ Configurações Globais
+        </button>
+      </div>
+    </aside>
+  )
+}

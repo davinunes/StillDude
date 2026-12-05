@@ -172,17 +172,38 @@ export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
         </div>
 
         <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ background: '#020617', borderRadius: 8, border: '1px solid #1e293b', display: 'block' }}>
-          <line x1={0} y1={h * 0.25} x2={w} y2={h * 0.25} stroke="#1e293b" strokeDasharray="4 4" />
-          <line x1={0} y1={h * 0.5} x2={w} y2={h * 0.5} stroke="#1e293b" strokeDasharray="4 4" />
-          <line x1={0} y1={h * 0.75} x2={w} y2={h * 0.75} stroke="#1e293b" strokeDasharray="4 4" />
-          {type === 'device' ? (
-            <polyline fill="none" stroke="#22c55e" strokeWidth={2} points={buildPoints(rtt, w, h, minV, maxV)} />
-          ) : (
-            <>
-              <polyline fill="none" stroke="#38bdf8" strokeWidth={2} points={buildPoints(rx, w, h, minV, maxV)} />
-              <polyline fill="none" stroke="#34d399" strokeWidth={2} points={buildPoints(tx, w, h, minV, maxV)} />
-            </>
-          )}
+          {(() => {
+            const padL = 68
+            const plotW = w - padL
+            const ticks = [0, 0.25, 0.5, 0.75, 1]
+            return (
+              <>
+                {ticks.map((f) => {
+                  const y = 8 + f * (h - 16)
+                  const val = maxV - f * (maxV - minV)
+                  return (
+                    <g key={f}>
+                      <line x1={padL} y1={y} x2={w} y2={y} stroke="#1e293b" strokeDasharray={f === 0 || f === 1 ? undefined : '4 4'} />
+                      <text x={padL - 6} y={y + 3} textAnchor="end" fontSize={10} fill="#94a3b8">
+                        {fmtVal(activeTarget.type, val)}
+                      </text>
+                    </g>
+                  )
+                })}
+                <line x1={padL} y1={8} x2={padL} y2={h - 8} stroke="#334155" />
+                <g transform={`translate(${padL}, 0)`}>
+                  {activeTarget.type === 'device' ? (
+                    <polyline fill="none" stroke="#22c55e" strokeWidth={2} points={buildPoints(rtt, plotW, h, minV, maxV)} />
+                  ) : (
+                    <>
+                      <polyline fill="none" stroke="#38bdf8" strokeWidth={2} points={buildPoints(rx, plotW, h, minV, maxV)} />
+                      <polyline fill="none" stroke="#34d399" strokeWidth={2} points={buildPoints(tx, plotW, h, minV, maxV)} />
+                    </>
+                  )}
+                </g>
+              </>
+            )
+          })()}
         </svg>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)', marginTop: 6 }}>

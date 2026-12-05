@@ -246,3 +246,11 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notes_entity ON notes(entity_type, entity_id);
+
+-- ============================================================================
+-- 9. CONFIGURAÇÕES GLOBAIS DO SISTEMA
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS global_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
