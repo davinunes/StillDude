@@ -71,6 +71,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/maps/{mapID}/lags", s.handleCreateLag)
 		r.Patch("/lags/{lagID}", s.handleUpdateLag)
 		r.Delete("/lags/{lagID}", s.handleDeleteLag)
+		r.Delete("/lags/{lagID}/links/{linkID}", s.handleRemoveLinkFromLag)
 
 		// Métricas (Sparkline 6h + Série completa), Canais de Alarme, Chaves SSH Globais e Probes
 		r.Get("/metrics/sparkline", s.handleSparkline)
@@ -1576,6 +1577,20 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleRemoveLinkFromLag(w http.ResponseWriter, r *http.Request) {
+	lagID, err1 := strconv.ParseInt(chi.URLParam(r, "lagID"), 10, 64)
+	linkID, err2 := strconv.ParseInt(chi.URLParam(r, "linkID"), 10, 64)
+	if err1 != nil || err2 != nil || lagID <= 0 || linkID <= 0 {
+		writeErr(w, http.StatusBadRequest, "IDs inválidos")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`UPDATE links SET lag_id = NULL WHERE id = ? AND lag_id = ?`, linkID, lagID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func isValidNoteEntityType(t string) bool {

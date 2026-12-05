@@ -203,6 +203,20 @@ export default function App() {
     }
   }, [activeMapId])
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLinkingFromNodeId(null)
+        setAggregatingFromLinkId(null)
+        setCtxMenu(null)
+        setLinkCtx(null)
+        setCanvasCtx(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const handleImportFile = (file: File) => {
     setImporting(true)
     setImportMsg('Iniciando envio...')
@@ -497,6 +511,11 @@ export default function App() {
             setCtxMenu(null)
             setLinkCtx(null)
             setCanvasCtx(null)
+            if (e.target === e.currentTarget && (linkingFromNodeId != null || aggregatingFromLinkId != null)) {
+              setLinkingFromNodeId(null)
+              setAggregatingFromLinkId(null)
+              return
+            }
             if (e.button !== 0) return
             draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
           }}
@@ -1407,7 +1426,12 @@ export default function App() {
         <LinkPanel link={selectedLink} onClose={() => setSelectedLinkId(null)} onChanged={reloadCurrentTopo} />
       )}
       {selectedLag != null && (
-        <LagPanel lag={selectedLag} onClose={() => setSelectedLagId(null)} onChanged={reloadCurrentTopo} />
+        <LagPanel
+          lag={selectedLag}
+          memberLinks={topo?.links.filter((lk) => lk.lag_id === selectedLag.id) || []}
+          onClose={() => setSelectedLagId(null)}
+          onChanged={reloadCurrentTopo}
+        />
       )}
       {selectedSpecialNode != null && (
         <NodePanel

@@ -25,8 +25,16 @@ interface DiscoveredIf {
   status: string
 }
 
+interface MemberLink {
+  id: number
+  src_if_name: string
+  dst_if_name: string
+  speed_mbps: number
+}
+
 interface Props {
   lag: LagItem
+  memberLinks: MemberLink[]
   onClose: () => void
   onChanged: () => void
 }
@@ -42,7 +50,7 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
-export function LagPanel({ lag, onClose, onChanged }: Props) {
+export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
   const [name, setName] = useState(lag.name)
   const [color, setColor] = useState(lag.color || '#a855f7')
   const [masterDevId, setMasterDevId] = useState<number>(lag.master_device_id || 0)
@@ -158,6 +166,45 @@ export function LagPanel({ lag, onClose, onChanged }: Props) {
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Interface Lógica (Nome)</label>
       <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} placeholder="ex: Eth-Trunk100" />
+
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+        <strong style={{ fontSize: 12, color: '#c084fc' }}>Interfaces Membros ({memberLinks.length})</strong>
+        {memberLinks.length === 0 ? (
+          <div style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 4 }}>Nenhum link vinculado a este LAG.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+            {memberLinks.map((lk) => (
+              <div
+                key={lk.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '5px 8px',
+                  background: 'var(--noc-input, #0f172a)',
+                  border: '1px solid var(--noc-border, #1e293b)',
+                  borderRadius: 6,
+                  fontSize: 11
+                }}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {lk.src_if_name || `Link #${lk.id}`}
+                  {lk.dst_if_name ? ` → ${lk.dst_if_name}` : ''} ({lk.speed_mbps}M)
+                </span>
+                <button
+                  onClick={() => {
+                    fetch(`/api/lags/${lag.id}/links/${lk.id}`, { method: 'DELETE' }).then(() => onChanged())
+                  }}
+                  title="Remover interface do LAG"
+                  style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#7e22ce', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Salvar LAG
