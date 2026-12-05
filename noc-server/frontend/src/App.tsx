@@ -269,6 +269,33 @@ export default function App() {
           >
             {importing ? 'Importando...' : 'Importar dude.db'}
           </button>
+          <button
+            onClick={() => {
+              if (!window.confirm('Tem certeza? Isso apagará todos os mapas, dispositivos, links e métricas para uma nova importação.')) return
+              fetch('/api/admin/reset-db', { method: 'POST' })
+                .then((r) => {
+                  if (!r.ok) throw new Error('Falha ao limpar banco')
+                  setMaps([])
+                  setActiveMapId(null)
+                  setTopo(null)
+                  setImportMsg('Banco limpo. Pronto para importar.')
+                })
+                .catch(() => setImportMsg('Erro ao limpar o banco'))
+            }}
+            disabled={importing}
+            style={{
+              background: '#3f151d',
+              color: '#fca5a5',
+              border: '1px solid #7f1d1d',
+              borderRadius: 6,
+              padding: '6px 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            Limpar DB
+          </button>
         </div>
       </header>
 

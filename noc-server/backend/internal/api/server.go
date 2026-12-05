@@ -50,8 +50,9 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 
-		// Importador do The Dude (dude.db)
+		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
+		r.Post("/admin/reset-db", s.handleResetDB)
 	})
 
 	// Frontend embutido (SPA fallback)
@@ -452,4 +453,35 @@ func (s *Server) handleImportDude(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
+}
+
+func (s *Server) handleResetDB(w http.ResponseWriter, r *http.Request) {
+	nocTables := []string{
+		"links", "map_nodes", "map_groups", "maps",
+		"device_credentials", "probes", "alert_rules",
+		"devices", "snmp_profiles",
+	}
+	tx, err := s.store.Noc.Begin()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, t := range nocTables {
+		if _, err := tx.Exec("DELETE FROM " + t); err != nil {
+			_ = tx.Rollback()
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	_, _ = tx.Exec("DELETE FROM sqlite_sequence")
+	if err := tx.Commit(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	metricTables := []string{"metrics_raw", "metrics_10m", "metrics_2h", "metrics_1d", "outages"}
+	for _, t := range metricTables {
+		_, _ = s.store.Metrics.Exec("DELETE FROM " + t)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
