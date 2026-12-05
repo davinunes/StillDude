@@ -6,6 +6,7 @@ import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
+import { ChartModal } from './ChartModal'
 import { THEMES, ThemeMode } from './theme'
 
 interface NocMap {
@@ -138,6 +139,7 @@ export default function App() {
   const [showAlerts, setShowAlerts] = useState(false)
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
+  const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
   const [showAddModal, setShowAddModal] = useState(false)
   const [allDevices, setAllDevices] = useState<Device[]>([])
@@ -777,6 +779,11 @@ export default function App() {
                       setSelectedNodeId(null)
                       setSelectedLagId(lagId)
                     }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      const lagObj = topo.lags?.find((lg) => lg.id === lagId)
+                      setChartTarget({ type: 'lag', id: lagId, title: lagObj ? `${lagObj.name} (${lagObj.if_name || 'LAG'})` : `LAG #${lagId}` })
+                    }}
                     onMouseEnter={(e) => {
                       const lagObj = topo.lags?.find((lg) => lg.id === lagId)
                       const children = topo.links
@@ -837,6 +844,15 @@ export default function App() {
                     setSelectedNodeId(null)
                     setSelectedLagId(null)
                     setSelectedLinkId(l.id)
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation()
+                    const lagObj = l.lag_id ? topo.lags?.find((lg) => lg.id === l.lag_id) : undefined
+                    if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
+                      setChartTarget({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})` })
+                    } else {
+                      setChartTarget({ type: 'link', id: l.id, title: topLabel })
+                    }
                   }}
                   onMouseDown={(e) => {
                     if (e.button !== 0 || aggregatingFromLinkId != null) return
@@ -1508,6 +1524,7 @@ export default function App() {
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
+      {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} onClose={() => setChartTarget(null)} />}
     </div>
   )
 }

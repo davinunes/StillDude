@@ -1,0 +1,165 @@
+import { useEffect, useState } from 'react'
+
+interface Pt {
+  ts: number
+  val: number
+}
+
+interface Props {
+  type: 'link' | 'lag' | 'device'
+  id: number
+  title: string
+  onClose: () => void
+}
+
+const WINDOWS = [
+  { label: '1h', hours: 1 },
+  { label: '3h', hours: 3 },
+  { label: '6h', hours: 6 },
+  { label: '12h', hours: 12 },
+  { label: '24h', hours: 24 },
+  { label: '48h', hours: 48 },
+  { label: '7d', hours: 168 },
+  { label: '30d', hours: 720 }
+]
+
+function fmtVal(type: 'link' | 'lag' | 'device', v: number): string {
+  if (type === 'device') return `${v.toFixed(1)} ms`
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)} Gbps`
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)} Mbps`
+  if (v >= 1_000) return `${Math.round(v / 1_000)} Kbps`
+  return `${Math.round(v)} bps`
+}
+
+function fmtTs(ts: number): string {
+  if (!ts) return ''
+  return new Date(ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function buildPoints(pts: Pt[], w: number, h: number, minV: number, maxV: number): string {
+  if (pts.length === 0) return ''
+  if (pts.length === 1) return `0,${h / 2} ${w},${h / 2}`
+  const span = maxV - minV
+  return pts
+    .map((p, i) => {
+      const px = (i / (pts.length - 1)) * w
+      const norm = span > 0 ? (p.val - minV) / span : 0.5
+      const py = h - Math.min(1, Math.max(0, norm)) * (h - 16) - 8
+      return `${px.toFixed(1)},${py.toFixed(1)}`
+    })
+    .join(' ')
+}
+
+function stats(pts: Pt[]) {
+  if (pts.length === 0) return { min: 0, avg: 0, max: 0, cur: 0 }
+  const vals = pts.map((p) => p.val)
+  const sum = vals.reduce((a, b) => a + b, 0)
+  return { min: Math.min(...vals), avg: sum / vals.length, max: Math.max(...vals), cur: vals[vals.length - 1] }
+}
+
+export function ChartModal({ type, id, title, onClose }: Props) {
+  const [winIdx, setWinIdx] = useState(2) // padrão 6h
+  const [rx, setRx] = useState<Pt[]>([])
+  const [tx, setTx] = useState<Pt[]>([])
+  const [rtt, setRtt] = useState<Pt[]>([])
+  const win = WINDOWS[winIdx]
+
+  useEffect(() => {
+    let cancel = false
+    fetch(`/api/metrics/series?type=${type}&id=${id}&hours=${win.hours}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancel) return
+        setRx(d.rx || [])
+        setTx(d.tx || [])
+        setRtt(d.rtt || [])
+      })
+      .catch(() => {})
+    return () => {
+      cancel = true
+    }
+  }, [type, id, win.hours])
+
+  const w = 680
+  const h = 230
+  const allVals = type === 'device' ? rtt.map((p) => p.val) : [...rx, ...tx].map((p) => p.val)
+  const minV = allVals.length > 0 ? Math.min(...allVals) : 0
+  const maxV = allVals.length > 0 ? Math.max(...allVals) : 1
+
+  const refPts = type === 'device' ? rtt : rx.length > 0 ? rx : tx
+  const tStart = refPts[0]?.ts || 0
+  const tEnd = refPts[refPts.length - 1]?.ts || 0
+
+  const rxSt = stats(rx)
+  const txSt = stats(tx)
+  const rttSt = stats(rtt)
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 80 }} onClick={onClose}>
+      <div style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 12, padding: 18, width: 740, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div>
+            <strong style={{ fontSize: 15, color: '#38bdf8' }}>{title}</strong>
+            <span style={{ marginLeft: 10, fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>Janela: {win.label}</span>
+          </div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <span style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>1h</span>
+          <input
+            type="range"
+            min={0}
+            max={WINDOWS.length - 1}
+            step={1}
+            value={winIdx}
+            onChange={(e) => setWinIdx(Number(e.target.value))}
+            style={{ flex: 1, cursor: 'pointer' }}
+          />
+          <span style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>30d</span>
+          <strong style={{ minWidth: 36, textAlign: 'right', color: '#38bdf8' }}>{win.label}</strong>
+        </div>
+
+        <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ background: '#020617', borderRadius: 8, border: '1px solid #1e293b', display: 'block' }}>
+          <line x1={0} y1={h * 0.25} x2={w} y2={h * 0.25} stroke="#1e293b" strokeDasharray="4 4" />
+          <line x1={0} y1={h * 0.5} x2={w} y2={h * 0.5} stroke="#1e293b" strokeDasharray="4 4" />
+          <line x1={0} y1={h * 0.75} x2={w} y2={h * 0.75} stroke="#1e293b" strokeDasharray="4 4" />
+          {type === 'device' ? (
+            <polyline fill="none" stroke="#22c55e" strokeWidth={2} points={buildPoints(rtt, w, h, minV, maxV)} />
+          ) : (
+            <>
+              <polyline fill="none" stroke="#38bdf8" strokeWidth={2} points={buildPoints(rx, w, h, minV, maxV)} />
+              <polyline fill="none" stroke="#34d399" strokeWidth={2} points={buildPoints(tx, w, h, minV, maxV)} />
+            </>
+          )}
+        </svg>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)', marginTop: 6 }}>
+          <span>{fmtTs(tStart)}</span>
+          <span>Mín: {fmtVal(type, minV)} • Máx: {fmtVal(type, maxV)}</span>
+          <span>{fmtTs(tEnd)}</span>
+        </div>
+
+        {type === 'device' ? (
+          <div style={{ marginTop: 10, padding: '8px 10px', background: 'var(--noc-input, #0f172a)', borderRadius: 6, display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+            <span style={{ color: '#22c55e' }}>RTT Atual: <strong>{fmtVal(type, rttSt.cur)}</strong></span>
+            <span>Mín: {fmtVal(type, rttSt.min)}</span>
+            <span>Méd: {fmtVal(type, rttSt.avg)}</span>
+            <span>Máx: {fmtVal(type, rttSt.max)}</span>
+          </div>
+        ) : (
+          <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11 }}>
+            <div style={{ padding: '8px 10px', background: 'var(--noc-input, #0f172a)', borderRadius: 6 }}>
+              <div style={{ color: '#38bdf8', fontWeight: 600, marginBottom: 4 }}>↓ RX (Download): {fmtVal(type, rxSt.cur)}</div>
+              <div style={{ color: 'var(--noc-muted, #94a3b8)' }}>Mín: {fmtVal(type, rxSt.min)} • Méd: {fmtVal(type, rxSt.avg)} • Máx: {fmtVal(type, rxSt.max)}</div>
+            </div>
+            <div style={{ padding: '8px 10px', background: 'var(--noc-input, #0f172a)', borderRadius: 6 }}>
+              <div style={{ color: '#34d399', fontWeight: 600, marginBottom: 4 }}>↑ TX (Upload): {fmtVal(type, txSt.cur)}</div>
+              <div style={{ color: 'var(--noc-muted, #94a3b8)' }}>Mín: {fmtVal(type, txSt.min)} • Méd: {fmtVal(type, txSt.avg)} • Máx: {fmtVal(type, txSt.max)}</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

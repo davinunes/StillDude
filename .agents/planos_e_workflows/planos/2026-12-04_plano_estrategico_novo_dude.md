@@ -116,7 +116,7 @@ Ferramenta de migração capaz de ler um arquivo `dude.db` (SQLite) original:
 ### Etapa 8: Tipos de Dispositivo, Repositório de Imagens, Tools & Configurações Globais
 - **Repositório de Imagens (`/data/assets`):** upload e galeria de ícones/imagens (PNG/SVG/JPG) estilo The Dude + ícones SVG nativos.
 - **Tipos de Dispositivos Customizáveis:** shape, cor, tamanho, imagem e **Templates de Serviços/Tools/Functions** exibidos conforme o tipo do equipamento.
-- **Menu de Configurações Globais:** intervalos padrão, retenção, anti-flapping global, backup/restore do banco e chaves.
+- **Menu de Configurações Globais:** intervalos padrão, retenção, anti-flapping global, backup/restore do banco, chaves, **modo de exibição de LAGs** (cabos individuais com anel vs linha única múltipla com filhos no popup) e **aparência dos links** (padrão vs animado com mapa de calor por % de ocupação da banda).
 - **Fechamento completo do Importador `dude.db`** + criação 100% do zero sem depender do Dude.
 
 ### Etapa 9: Pós-Dude (Sidebar Retrátil, Tenants, Camadas & Enriquecimento)

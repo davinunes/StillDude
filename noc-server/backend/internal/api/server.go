@@ -70,8 +70,9 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/lags/{lagID}", s.handleUpdateLag)
 		r.Delete("/lags/{lagID}", s.handleDeleteLag)
 
-		// Métricas (Sparkline 6h), Canais de Alarme, Chaves SSH Globais e Probes
+		// Métricas (Sparkline 6h + Série completa), Canais de Alarme, Chaves SSH Globais e Probes
 		r.Get("/metrics/sparkline", s.handleSparkline)
+		r.Get("/metrics/series", s.handleMetricSeries)
 		r.Get("/channels", s.handleListChannels)
 		r.Post("/channels", s.handleCreateChannel)
 		r.Delete("/channels/{channelID}", s.handleDeleteChannel)
@@ -944,6 +945,66 @@ func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"rtt": querySeries("device_rtt"),
 	})
+}
+
+func (s *Server) handleMetricSeries(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("type")
+	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	hours, _ := strconv.Atoi(r.URL.Query().Get("hours"))
+	if hours <= 0 {
+		hours = 6
+	}
+	if hours > 720 {
+		hours = 720
+	}
+
+	cutoff := time.Now().Unix() - int64(hours)*3600
+	bucket := 30
+	if hours > 24 {
+		bucket = 300
+	} else if hours > 6 {
+		bucket = 120
+	}
+
+	type pt struct {
+		Ts  int64   `json:"ts"`
+		Val float64 `json:"val"`
+	}
+	queryPts := func(st string) []pt {
+		var q string
+		if hours > 48 {
+			q = `SELECT ts, val_avg FROM metrics_10m WHERE source_type = ? AND source_id = ? AND ts >= ? ORDER BY ts ASC`
+		} else {
+			q = fmt.Sprintf(`SELECT (ts / %d) * %d AS b, AVG(val) FROM metrics_raw WHERE source_type = ? AND source_id = ? AND ts >= ? GROUP BY b ORDER BY b ASC`, bucket, bucket)
+		}
+		rows, qerr := s.store.Metrics.Query(q, st, id, cutoff)
+		if qerr != nil {
+			return []pt{}
+		}
+		defer rows.Close()
+		res := make([]pt, 0)
+		for rows.Next() {
+			var p pt
+			if rows.Scan(&p.Ts, &p.Val) == nil {
+				res = append(res, p)
+			}
+		}
+		return res
+	}
+
+	if kind == "link" {
+		writeJSON(w, http.StatusOK, map[string]any{"rx": queryPts("link_rx"), "tx": queryPts("link_tx")})
+		return
+	}
+	if kind == "lag" {
+		writeJSON(w, http.StatusOK, map[string]any{"rx": queryPts("lag_rx"), "tx": queryPts("lag_tx")})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rtt": queryPts("device_rtt")})
 }
 
 func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {

@@ -9,13 +9,15 @@ interface Props {
   childrenLinks?: { label: string; rx: number; tx: number }[]
 }
 
-function buildPoints(vals: number[], w: number, h: number, maxVal: number): string {
+function buildPoints(vals: number[], w: number, h: number, minVal: number, maxVal: number): string {
   if (vals.length === 0) return ''
   if (vals.length === 1) return `0,${h / 2} ${w},${h / 2}`
+  const span = maxVal - minVal
   return vals
     .map((v, i) => {
       const px = (i / (vals.length - 1)) * w
-      const py = h - Math.min(1, Math.max(0, v / (maxVal || 1))) * (h - 6) - 3
+      const norm = span > 0 ? (v - minVal) / span : 0.5
+      const py = h - Math.min(1, Math.max(0, norm)) * (h - 8) - 4
       return `${px.toFixed(1)},${py.toFixed(1)}`
     })
     .join(' ')
@@ -36,24 +38,32 @@ export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props
 
   useEffect(() => {
     let cancel = false
-    fetch(`/api/metrics/sparkline?type=${type}&id=${id}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (cancel) return
-        setRx(d.rx || [])
-        setTx(d.tx || [])
-        setRtt(d.rtt || [])
-      })
-      .catch(() => {})
+    const load = () => {
+      fetch(`/api/metrics/sparkline?type=${type}&id=${id}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (cancel) return
+          setRx(d.rx || [])
+          setTx(d.tx || [])
+          setRtt(d.rtt || [])
+        })
+        .catch(() => {})
+    }
+    load()
+    const tm = window.setInterval(load, 5000)
     return () => {
       cancel = true
+      window.clearInterval(tm)
     }
   }, [type, id])
 
   const w = 270
   const h = 74
-  const maxLink = Math.max(1000, ...rx, ...tx)
-  const maxRtt = Math.max(1, ...rtt)
+  const allLink = [...rx, ...tx]
+  const minLink = allLink.length > 0 ? Math.min(...allLink) : 0
+  const maxLink = allLink.length > 0 ? Math.max(...allLink) : 1000
+  const minRtt = rtt.length > 0 ? Math.min(...rtt) : 0
+  const maxRtt = rtt.length > 0 ? Math.max(...rtt) : 1
 
   return (
     <div
@@ -83,8 +93,8 @@ export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props
         ) : (
           <>
             <svg width={w} height={h} style={{ display: 'block', background: '#020617', borderRadius: 4 }}>
-              <polyline fill="none" stroke="#38bdf8" strokeWidth={1.6} points={buildPoints(rx, w, h, maxLink)} />
-              <polyline fill="none" stroke="#34d399" strokeWidth={1.6} points={buildPoints(tx, w, h, maxLink)} />
+              <polyline fill="none" stroke="#38bdf8" strokeWidth={1.6} points={buildPoints(rx, w, h, minLink, maxLink)} />
+              <polyline fill="none" stroke="#34d399" strokeWidth={1.6} points={buildPoints(tx, w, h, minLink, maxLink)} />
             </svg>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10 }}>
               <span style={{ color: '#38bdf8' }}>↓ {fmtVal(type, rx[rx.length - 1] ?? 0)}</span>
@@ -97,7 +107,7 @@ export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props
       ) : (
         <>
           <svg width={w} height={h} style={{ display: 'block', background: '#020617', borderRadius: 4 }}>
-            <polyline fill="none" stroke="#22c55e" strokeWidth={1.6} points={buildPoints(rtt, w, h, maxRtt)} />
+            <polyline fill="none" stroke="#22c55e" strokeWidth={1.6} points={buildPoints(rtt, w, h, minRtt, maxRtt)} />
           </svg>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10 }}>
             <span style={{ color: '#22c55e' }}>Atual: {fmtVal('device', rtt[rtt.length - 1] ?? 0)}</span>
