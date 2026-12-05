@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NotesBox } from './NotesBox'
+import { DeviceToolItem } from './ToolsModal'
 
 interface DeviceDetail {
   id: number
@@ -86,6 +87,9 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
   const [globalKeys, setGlobalKeys] = useState<SSHKeyItem[]>([])
   const [snmpProfiles, setSnmpProfiles] = useState<SnmpProfileItem[]>([])
   const [tenantsList, setTenantsList] = useState<{ id: number; name: string }[]>([])
+  const [devTypesList, setDevTypesList] = useState<{ slug: string; label: string }[]>([])
+  const [toolsList, setToolsList] = useState<DeviceToolItem[]>([])
+  const [runningTool, setRunningTool] = useState<string | null>(null)
   const [allProbes, setAllProbes] = useState<ProbeCatalog[]>([])
   const [devProbes, setDevProbes] = useState<DeviceProbe[]>([])
   const [selectedProbeId, setSelectedProbeId] = useState<number | ''>('')
@@ -115,6 +119,8 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
     loadKeys()
     loadSnmpProfiles()
     fetch('/api/tenants').then((r) => r.json()).then((d) => setTenantsList(Array.isArray(d) ? d : [])).catch(() => {})
+    fetch('/api/device-types').then((r) => r.json()).then((d) => setDevTypesList(Array.isArray(d) ? d : [])).catch(() => {})
+    fetch('/api/tools').then((r) => r.json()).then((d) => setToolsList(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/probes').then((r) => r.json()).then((d) => setAllProbes(d || [])).catch(() => {})
     loadDevProbes()
     fetch(`/api/devices/${deviceId}`)
@@ -232,10 +238,54 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
       </div>
 
       {pingOut && (
-        <pre style={{ background: '#020617', border: '1px solid #1e293b', borderRadius: 6, padding: 8, fontSize: 10, color: '#a7f3d0', whiteSpace: 'pre-wrap', marginBottom: 10, userSelect: 'text' }}>
+        <pre style={{ background: '#020617', border: '1px solid #1e293b', borderRadius: 6, padding: 8, fontSize: 10, color: '#a7f3d0', whiteSpace: 'pre-wrap', marginBottom: 10, userSelect: 'text', maxHeight: 180, overflowY: 'auto' }}>
           {pingOut}
         </pre>
       )}
+
+      {(() => {
+        const curType = (dev.device_type || 'router').toLowerCase()
+        const matched = toolsList.filter((tl) => {
+          if (!tl.device_types || tl.device_types.trim() === '*') return true
+          return tl.device_types.split(',').map((s) => s.trim().toLowerCase()).includes(curType)
+        })
+        if (matched.length === 0) return null
+        return (
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>
+              Tools ({curType}):
+            </div>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+              {matched.map((tl) => (
+                <button
+                  key={tl.id}
+                  disabled={runningTool === tl.name}
+                  title={tl.description || tl.command}
+                  onClick={() => {
+                    setRunningTool(tl.name)
+                    setPingOut(`Executando ${tl.name}...`)
+                    fetch(`/api/devices/${dev.id}/tools/${tl.id}/run`, { method: 'POST' })
+                      .then((r) => r.json())
+                      .then((res) => {
+                        if (res.type === 'url' && res.url) {
+                          window.open(res.url, '_blank', 'noreferrer')
+                          setPingOut(null)
+                        } else {
+                          setPingOut(res.output || '(sem saída)')
+                        }
+                      })
+                      .catch(() => setPingOut(`Erro ao executar ${tl.name}`))
+                      .finally(() => setRunningTool(null))
+                  }}
+                  style={{ background: '#1e293b', color: '#c4b5fd', border: '1px solid #334155', borderRadius: 5, padding: '3px 7px', fontSize: 10.5, cursor: 'pointer' }}
+                >
+                  {runningTool === tl.name ? '...' : tl.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
 
       {maps.length > 0 && (
         <div style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 8 }}>
@@ -254,11 +304,19 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         <div>
           <label style={labelStyle}>Tipo</label>
           <select style={inputStyle} value={dev.device_type} onChange={(e) => setDev({ ...dev, device_type: e.target.value })}>
-            <option value="router">Router</option>
-            <option value="switch">Switch</option>
-            <option value="olt">OLT</option>
-            <option value="server">Server</option>
-            <option value="radio">Rádio</option>
+            {devTypesList.length > 0 ? (
+              devTypesList.map((dt) => (
+                <option key={dt.slug} value={dt.slug}>{dt.label}</option>
+              ))
+            ) : (
+              <>
+                <option value="router">Router</option>
+                <option value="switch">Switch</option>
+                <option value="olt">OLT</option>
+                <option value="server">Server</option>
+                <option value="wireless">Rádio / AP</option>
+              </>
+            )}
           </select>
         </div>
       </div>

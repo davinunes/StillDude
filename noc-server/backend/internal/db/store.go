@@ -154,6 +154,24 @@ func (s *Store) seedDefaults() error {
 		)
 	}
 
+	defaultTools := []struct {
+		name, tType, dTypes, cmd, desc string
+	}{
+		{"Ping (4x)", "ping", "*", "", "Teste rápido de latência ICMP"},
+		{"Traceroute", "traceroute", "*", "", "Rastreamento de rota até o dispositivo"},
+		{"MikroTik Resources", "ssh_cmd", "router,switch,wireless", "/system resource print", "CPU, memória e uptime RouterOS"},
+		{"MikroTik Interfaces", "ssh_cmd", "router,switch", "/interface print brief", "Lista interfaces e status no RouterOS"},
+		{"MikroTik BGP/OSPF", "ssh_cmd", "router", "/routing ospf neighbor print", "Vizinhos OSPF ativos"},
+		{"Linux Uptime & RAM", "ssh_cmd", "server", "uptime && free -h", "Carga e memória em servidores Linux"},
+		{"Web Admin", "url", "*", "http://{{.IP}}", "Abrir interface web em nova aba"},
+	}
+	for _, tl := range defaultTools {
+		_, _ = s.Noc.Exec(
+			`INSERT OR IGNORE INTO device_tools (name, tool_type, device_types, command, description) VALUES (?, ?, ?, ?, ?)`,
+			tl.name, tl.tType, tl.dTypes, tl.cmd, tl.desc,
+		)
+	}
+
 	var mapCount int
 	if err := s.Noc.QueryRow(`SELECT COUNT(*) FROM maps`).Scan(&mapCount); err != nil {
 		return err

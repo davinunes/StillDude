@@ -25,6 +25,7 @@ interface Props {
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onOpenAlerts: () => void
   onOpenDeviceTypes: () => void
+  onOpenTools: () => void
   onOpenSettings: () => void
   stats?: { nodes: number; links: number; lags: number; down: number }
 }
@@ -41,6 +42,7 @@ export function Sidebar({
   onAssignMapTenant,
   onOpenAlerts,
   onOpenDeviceTypes,
+  onOpenTools,
   onOpenSettings,
   stats
 }: Props) {
@@ -96,6 +98,13 @@ export function Sidebar({
           style={{ background: 'none', border: 'none', color: '#c084fc', cursor: 'pointer', fontSize: 16 }}
         >
           🧩
+        </button>
+        <button
+          onClick={onOpenTools}
+          title="Tools & Functions"
+          style={{ background: 'none', border: 'none', color: '#34d399', cursor: 'pointer', fontSize: 16 }}
+        >
+          🛠
         </button>
         <button
           onClick={onOpenSettings}
@@ -317,6 +326,22 @@ export function Sidebar({
           }}
         >
           🧩 Tipos & Ícones
+        </button>
+        <button
+          onClick={onOpenTools}
+          style={{
+            width: '100%',
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#86efac',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 9px',
+            fontSize: 11.5,
+            cursor: 'pointer'
+          }}
+        >
+          🛠 Tools & Templates
         </button>
         <button
           onClick={onOpenSettings}

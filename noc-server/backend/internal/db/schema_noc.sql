@@ -284,3 +284,15 @@ CREATE TABLE IF NOT EXISTS map_layers (
     sort_order INTEGER NOT NULL DEFAULT 0,
     visible    INTEGER NOT NULL DEFAULT 1
 );
+
+-- ============================================================================
+-- 12. TOOLS & TEMPLATES PERSONALIZADOS POR TIPO DE DISPOSITIVO
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS device_tools (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL UNIQUE,
+    tool_type    TEXT NOT NULL DEFAULT 'ssh_cmd', -- ssh_cmd | url | ping | traceroute
+    device_types TEXT NOT NULL DEFAULT '*', -- '*' ou slugs separados por vírgula
+    command      TEXT NOT NULL DEFAULT '',
+    description  TEXT DEFAULT ''
+);

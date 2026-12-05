@@ -11,6 +11,7 @@ import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { TenantsModal } from './TenantsModal'
+import { ToolsModal } from './ToolsModal'
 import { SearchSelect } from './SearchSelect'
 import { THEMES, ThemeMode } from './theme'
 
@@ -157,6 +158,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [showDeviceTypes, setShowDeviceTypes] = useState(false)
   const [showTenants, setShowTenants] = useState(false)
+  const [showTools, setShowTools] = useState(false)
   const [addErr, setAddErr] = useState<string | null>(null)
   const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
   const [tenants, setTenants] = useState<TenantItem[]>([])
@@ -603,6 +605,7 @@ export default function App() {
           }}
           onOpenAlerts={() => setShowAlerts(true)}
           onOpenDeviceTypes={() => setShowDeviceTypes(true)}
+          onOpenTools={() => setShowTools(true)}
           onOpenSettings={() => setShowSettings(true)}
           stats={
             topo
@@ -1898,6 +1901,7 @@ export default function App() {
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
       {showDeviceTypes && <DeviceTypesModal types={deviceTypes} onChanged={loadDeviceTypes} onClose={() => setShowDeviceTypes(false)} />}
+      {showTools && <ToolsModal deviceTypes={deviceTypes} onClose={() => setShowTools(false)} />}
       {showTenants && (
         <TenantsModal
           tenants={tenants}

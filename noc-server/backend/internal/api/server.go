@@ -114,6 +114,13 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Put("/device-types/{slug}", s.handleUpdateDeviceType)
 		r.Delete("/device-types/{slug}", s.handleDeleteDeviceType)
 
+		// Tools & Functions personalizadas por tipo de dispositivo
+		r.Get("/tools", s.handleListTools)
+		r.Post("/tools", s.handleCreateTool)
+		r.Put("/tools/{toolID}", s.handleUpdateTool)
+		r.Delete("/tools/{toolID}", s.handleDeleteTool)
+		r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
+
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
 		r.Post("/admin/reset-db", s.handleResetDB)
@@ -2100,4 +2107,136 @@ func (s *Server) handleDeleteLayer(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = s.store.Noc.Exec(`DELETE FROM map_layers WHERE id = ?`, id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type deviceToolRow struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	ToolType    string `json:"tool_type"`
+	DeviceTypes string `json:"device_types"`
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+func (s *Server) handleListTools(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, tool_type, device_types, command, description FROM device_tools ORDER BY name ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]deviceToolRow, 0)
+	for rows.Next() {
+		var tl deviceToolRow
+		if rows.Scan(&tl.ID, &tl.Name, &tl.ToolType, &tl.DeviceTypes, &tl.Command, &tl.Description) == nil {
+			out = append(out, tl)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateTool(w http.ResponseWriter, r *http.Request) {
+	var req deviceToolRow
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	if req.ToolType == "" {
+		req.ToolType = "ssh_cmd"
+	}
+	if strings.TrimSpace(req.DeviceTypes) == "" {
+		req.DeviceTypes = "*"
+	}
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO device_tools (name, tool_type, device_types, command, description) VALUES (?, ?, ?, ?, ?)`,
+		strings.TrimSpace(req.Name), req.ToolType, strings.TrimSpace(req.DeviceTypes), req.Command, req.Description,
+	)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	req.ID, _ = res.LastInsertId()
+	writeJSON(w, http.StatusCreated, req)
+}
+
+func (s *Server) handleUpdateTool(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "toolID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "toolID inválido")
+		return
+	}
+	var req deviceToolRow
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	if strings.TrimSpace(req.DeviceTypes) == "" {
+		req.DeviceTypes = "*"
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE device_tools SET name = ?, tool_type = ?, device_types = ?, command = ?, description = ? WHERE id = ?`,
+		strings.TrimSpace(req.Name), req.ToolType, strings.TrimSpace(req.DeviceTypes), req.Command, req.Description, id,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	req.ID = id
+	writeJSON(w, http.StatusOK, req)
+}
+
+func (s *Server) handleDeleteTool(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "toolID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "toolID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM device_tools WHERE id = ?`, id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRunDeviceTool(w http.ResponseWriter, r *http.Request) {
+	devID, err1 := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	toolID, err2 := strconv.ParseInt(chi.URLParam(r, "toolID"), 10, 64)
+	if err1 != nil || err2 != nil || devID <= 0 || toolID <= 0 {
+		writeErr(w, http.StatusBadRequest, "IDs inválidos")
+		return
+	}
+	var devName, devIP string
+	if err := s.store.Noc.QueryRow(`SELECT name, primary_ip FROM devices WHERE id = ?`, devID).Scan(&devName, &devIP); err != nil {
+		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
+		return
+	}
+	var tName, tType, cmdTpl string
+	if err := s.store.Noc.QueryRow(`SELECT name, tool_type, command FROM device_tools WHERE id = ?`, toolID).Scan(&tName, &tType, &cmdTpl); err != nil {
+		writeErr(w, http.StatusNotFound, "tool não encontrada")
+		return
+	}
+	cmdRendered := strings.ReplaceAll(cmdTpl, "{{.IP}}", devIP)
+	cmdRendered = strings.ReplaceAll(cmdRendered, "{{.Name}}", devName)
+
+	switch tType {
+	case "url":
+		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "url", "url": cmdRendered, "ok": true})
+	case "ping":
+		out, err := exec.CommandContext(r.Context(), "ping", "-c", "4", "-W", "1", devIP).CombinedOutput()
+		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "output", "ok": err == nil, "output": string(out)})
+	case "traceroute":
+		out, err := exec.CommandContext(r.Context(), "traceroute", "-n", "-m", "15", "-w", "1", devIP).CombinedOutput()
+		if err != nil && len(out) == 0 {
+			out, err = exec.CommandContext(r.Context(), "busybox", "traceroute", "-n", "-m", "15", "-w", "1", devIP).CombinedOutput()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "output", "ok": err == nil, "output": string(out)})
+	case "ssh_cmd":
+		out, err := s.runDeviceSSHCommand(devID, cmdRendered)
+		msg := out
+		if err != nil {
+			if msg != "" {
+				msg += "\n"
+			}
+			msg += fmt.Sprintf("[ERRO] %v", err)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "output", "ok": err == nil, "output": msg})
+	default:
+		writeErr(w, http.StatusBadRequest, "tipo de tool não suportado")
+	}
 }

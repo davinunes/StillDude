@@ -18,18 +18,11 @@ var wsUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
-	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "deviceID inválido")
-		return
-	}
-
+func (s *Server) buildDeviceSSHConfig(devID int64, userOverride string) (string, *ssh.ClientConfig, string, error) {
 	var ip string
 	var sshPort int
 	if err := s.store.Noc.QueryRow(`SELECT primary_ip, ssh_port FROM devices WHERE id = ?`, devID).Scan(&ip, &sshPort); err != nil || ip == "" {
-		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
-		return
+		return "", nil, "", fmt.Errorf("dispositivo não encontrado")
 	}
 	if sshPort <= 0 {
 		sshPort = 22
@@ -56,27 +49,21 @@ func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Permite sobrescrever usuário via query string se o cofre ainda não tiver
-	if qUser := r.URL.Query().Get("user"); qUser != "" {
-		username = qUser
+	if userOverride != "" {
+		username = userOverride
 	}
 	if username == "" {
 		username = "admin"
 	}
 
-	conn, err := wsUpgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-
 	var authMethods []ssh.AuthMethod
+	var warn string
 	if sshKey != "" {
 		normKey := strings.TrimSpace(strings.ReplaceAll(sshKey, "\r\n", "\n")) + "\n"
 		if signer, serr := ssh.ParsePrivateKey([]byte(normKey)); serr == nil {
 			authMethods = append(authMethods, ssh.PublicKeys(signer))
 		} else {
-			_ = conn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("[AVISO] Chave SSH inválida ou com passphrase: %v\r\n", serr)))
+			warn = fmt.Sprintf("[AVISO] Chave SSH inválida ou com passphrase: %v", serr)
 		}
 	}
 	if password != "" {
@@ -105,9 +92,56 @@ func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
 		},
 		Timeout: 6 * time.Second,
 	}
+	return fmt.Sprintf("%s:%d", ip, sshPort), cfg, warn, nil
+}
 
-	addr := fmt.Sprintf("%s:%d", ip, sshPort)
-	_ = conn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("Conectando SSH em %s@%s...\r\n", username, addr)))
+func (s *Server) runDeviceSSHCommand(devID int64, cmd string) (string, error) {
+	addr, cfg, warn, err := s.buildDeviceSSHConfig(devID, "")
+	if err != nil {
+		return "", err
+	}
+	client, err := ssh.Dial("tcp", addr, cfg)
+	if err != nil {
+		if warn != "" {
+			return "", fmt.Errorf("%s\n%w", warn, err)
+		}
+		return "", err
+	}
+	defer client.Close()
+
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer session.Close()
+
+	out, err := session.CombinedOutput(cmd)
+	return string(out), err
+}
+
+func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+
+	addr, cfg, warn, err := s.buildDeviceSSHConfig(devID, r.URL.Query().Get("user"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	if warn != "" {
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(warn+"\r\n"))
+	}
+	_ = conn.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("Conectando SSH em %s@%s...\r\n", cfg.User, addr)))
 
 	client, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
