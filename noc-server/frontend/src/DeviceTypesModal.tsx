@@ -3,7 +3,7 @@ import { useState } from 'react'
 export interface DeviceTypeCfg {
   slug: string
   label: string
-  shape: 'rounded' | 'circle' | 'hexagon' | 'diamond'
+  shape: 'rounded' | 'circle' | 'hexagon' | 'hexagon_h' | 'diamond'
   color: string
   icon_image: string
 }
@@ -19,7 +19,7 @@ export function DeviceTypesModal({ types, onChanged, onClose }: Props) {
   const [creating, setCreating] = useState(false)
   const [slug, setSlug] = useState('')
   const [label, setLabel] = useState('')
-  const [shape, setShape] = useState<'rounded' | 'circle' | 'hexagon' | 'diamond'>('rounded')
+  const [shape, setShape] = useState<'rounded' | 'circle' | 'hexagon' | 'hexagon_h' | 'diamond'>('rounded')
   const [color, setColor] = useState('#38bdf8')
   const [iconImage, setIconImage] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
@@ -169,7 +169,8 @@ export function DeviceTypesModal({ types, onChanged, onClose }: Props) {
                 <select style={inputSt} value={shape} onChange={(e) => setShape(e.target.value as DeviceTypeCfg['shape'])}>
                   <option value="rounded">Retângulo Arredondado</option>
                   <option value="circle">Círculo</option>
-                  <option value="hexagon">Hexágono</option>
+                  <option value="hexagon">Hexágono (Ponta p/ Cima)</option>
+                  <option value="hexagon_h">Hexágono (Ponta p/ Lado)</option>
                   <option value="diamond">Losango</option>
                 </select>
               </div>
@@ -206,7 +207,8 @@ export function DeviceTypesModal({ types, onChanged, onClose }: Props) {
               <svg width={56} height={56} viewBox="-28 -28 56 56">
                 {shape === 'circle' && <circle r={20} fill="#0f172a" stroke={color} strokeWidth={2.5} />}
                 {shape === 'rounded' && <rect x={-20} y={-20} width={40} height={40} rx={9} fill="#0f172a" stroke={color} strokeWidth={2.5} />}
-                {shape === 'hexagon' && <polygon points="0,-22 19,-11 19,11 0,22 -19,11 -19,-11" fill="#0f172a" stroke={color} strokeWidth={2.5} />}
+                {shape === 'hexagon' && <polygon points="0,-22 21,-11 21,11 0,22 -21,11 -21,-11" fill="#0f172a" stroke={color} strokeWidth={2.5} />}
+                {shape === 'hexagon_h' && <polygon points="-24,0 -13,-19 13,-19 24,0 13,19 -13,19" fill="#0f172a" stroke={color} strokeWidth={2.5} />}
                 {shape === 'diamond' && <polygon points="0,-22 22,0 0,22 -22,0" fill="#0f172a" stroke={color} strokeWidth={2.5} />}
                 {iconImage && <image href={iconImage} x={-13} y={-13} width={26} height={26} />}
               </svg>

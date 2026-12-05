@@ -1671,7 +1671,9 @@ export default function App() {
                   {shape === 'rounded' ? (
                     <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
                   ) : shape === 'hexagon' ? (
-                    <polygon points="0,-21 18,-10 18,10 0,21 -18,10 -18,-10" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                  ) : shape === 'hexagon_h' ? (
+                    <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
                   ) : shape === 'diamond' ? (
                     <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
                   ) : (
