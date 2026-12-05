@@ -206,6 +206,7 @@ func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, ts i
 	if prevStatus == newStatus {
 		return
 	}
+	m.notifyTransition(deviceID, prevStatus, newStatus)
 	if newStatus == "down" {
 		_, _ = m.store.Metrics.Exec(
 			`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,

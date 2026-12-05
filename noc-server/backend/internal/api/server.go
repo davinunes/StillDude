@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -48,14 +49,24 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Get("/devices/{deviceID}", s.handleGetDevice)
 		r.Put("/devices/{deviceID}", s.handleUpdateDevice)
 		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
+		r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
 
-		// Nós e Links no mapa
+		// Nós, Grupos e Links no mapa
 		r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
 		r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
 		r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
+		r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
+		r.Delete("/groups/{groupID}", s.handleDeleteGroup)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
 		r.Delete("/links/{linkID}", s.handleDeleteLink)
+
+		// Métricas (Sparkline) e Canais de Alarme (Telegram/Webhook)
+		r.Get("/metrics/sparkline", s.handleSparkline)
+		r.Get("/channels", s.handleListChannels)
+		r.Post("/channels", s.handleCreateChannel)
+		r.Delete("/channels/{channelID}", s.handleDeleteChannel)
+		r.Post("/channels/{channelID}/test", s.handleTestChannel)
 
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
@@ -309,17 +320,39 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		NodeKind    string  `json:"node_kind"`
 		DeviceID    int64   `json:"device_id"`
 		X           float64 `json:"x"`
 		Y           float64 `json:"y"`
 		CustomLabel string  `json:"custom_label"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == 0 {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.NodeKind == "static" {
+		lbl := strings.TrimSpace(req.CustomLabel)
+		if lbl == "" {
+			lbl = "Nota"
+		}
+		res, err := s.store.Noc.Exec(
+			`INSERT INTO map_nodes (map_id, node_kind, x, y, custom_label) VALUES (?, 'static', ?, ?, ?)`,
+			mapID, req.X, req.Y, lbl,
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		id, _ := res.LastInsertId()
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+		return
+	}
+	if req.DeviceID == 0 {
 		writeErr(w, http.StatusBadRequest, "device_id é obrigatório")
 		return
 	}
 	res, err := s.store.Noc.Exec(
-		`INSERT INTO map_nodes (map_id, device_id, x, y, custom_label) VALUES (?, ?, ?, ?, ?)`,
+		`INSERT INTO map_nodes (map_id, node_kind, device_id, x, y, custom_label) VALUES (?, 'device', ?, ?, ?, ?)`,
 		mapID, req.DeviceID, req.X, req.Y, req.CustomLabel,
 	)
 	if err != nil {
@@ -701,4 +734,197 @@ func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	var req struct {
+		Title  string  `json:"title"`
+		X      float64 `json:"x"`
+		Y      float64 `json:"y"`
+		Width  float64 `json:"width"`
+		Height float64 `json:"height"`
+		Color  string  `json:"color"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Title) == "" {
+		writeErr(w, http.StatusBadRequest, "title é obrigatório")
+		return
+	}
+	if req.Width <= 0 {
+		req.Width = 300
+	}
+	if req.Height <= 0 {
+		req.Height = 200
+	}
+	if req.Color == "" {
+		req.Color = "#3b82f6"
+	}
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO map_groups (map_id, title, x, y, width, height, color) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		mapID, req.Title, req.X, req.Y, req.Width, req.Height, req.Color,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	groupID, err := strconv.ParseInt(chi.URLParam(r, "groupID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "groupID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM map_groups WHERE id = ?`, groupID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("type")
+	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+
+	querySeries := func(st string) []float64 {
+		rows, qerr := s.store.Metrics.Query(
+			`SELECT val FROM metrics_raw WHERE source_type = ? AND source_id = ? ORDER BY ts DESC LIMIT 30`,
+			st, id,
+		)
+		if qerr != nil {
+			return nil
+		}
+		defer rows.Close()
+		var pts []float64
+		for rows.Next() {
+			var v float64
+			if rows.Scan(&v) == nil {
+				pts = append(pts, v)
+			}
+		}
+		// Inverter para ordem cronológica
+		for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {
+			pts[i], pts[j] = pts[j], pts[i]
+		}
+		return pts
+	}
+
+	if kind == "link" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"rx": querySeries("link_rx"),
+			"tx": querySeries("link_tx"),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rtt": querySeries("device_rtt"),
+	})
+}
+
+func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, channel_type, method, body_template, enabled FROM notification_channels ORDER BY id DESC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, en int64
+		var name, cType, method, body string
+		if rows.Scan(&id, &name, &cType, &method, &body, &en) == nil {
+			out = append(out, map[string]any{
+				"id":            id,
+				"name":          name,
+				"channel_type":  cType,
+				"method":        method,
+				"body_template": body,
+				"enabled":       en == 1,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name         string `json:"name"`
+		ChannelType  string `json:"channel_type"`
+		URL          string `json:"url"`
+		BodyTemplate string `json:"body_template"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" || req.URL == "" {
+		writeErr(w, http.StatusBadRequest, "name e url são obrigatórios")
+		return
+	}
+	if req.ChannelType == "" {
+		req.ChannelType = "webhook"
+	}
+	if req.BodyTemplate == "" {
+		req.BodyTemplate = `{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","message":"{{.Message}}"}`
+	}
+	urlEnc, err := s.cipher.Encrypt([]byte(req.URL))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "erro ao criptografar URL")
+		return
+	}
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO notification_channels (name, channel_type, url_enc, method, body_template, enabled) VALUES (?, ?, ?, 'POST', ?, 1)`,
+		req.Name, req.ChannelType, urlEnc, req.BodyTemplate,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (s *Server) handleDeleteChannel(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "channelID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "channelID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM notification_channels WHERE id = ?`, id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "channelID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "channelID inválido")
+		return
+	}
+	var urlEnc []byte
+	var body string
+	if err := s.store.Noc.QueryRow(`SELECT url_enc, body_template FROM notification_channels WHERE id = ?`, id).Scan(&urlEnc, &body); err != nil {
+		writeErr(w, http.StatusNotFound, "canal não encontrado")
+		return
+	}
+	decURL, err := s.cipher.Decrypt(urlEnc)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "erro ao descriptografar URL")
+		return
+	}
+	payload := strings.ReplaceAll(body, "{{.DeviceName}}", "NOC-TESTE")
+	payload = strings.ReplaceAll(payload, "{{.DeviceIP}}", "127.0.0.1")
+	payload = strings.ReplaceAll(payload, "{{.Status}}", "TEST")
+	payload = strings.ReplaceAll(payload, "{{.Message}}", "Teste de alarme do NOC Topology")
+
+	client := &http.Client{Timeout: 6 * time.Second}
+	resp, err := client.Post(string(decURL), "application/json", bytes.NewBufferString(payload))
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	writeJSON(w, http.StatusOK, map[string]any{"http_status": resp.StatusCode})
 }

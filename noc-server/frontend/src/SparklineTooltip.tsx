@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react'
+
+interface Props {
+  type: 'link' | 'device'
+  id: number
+  title: string
+  x: number
+  y: number
+}
+
+function buildPoints(vals: number[], w: number, h: number, maxVal: number): string {
+  if (vals.length === 0) return ''
+  if (vals.length === 1) return `0,${h / 2} ${w},${h / 2}`
+  return vals
+    .map((v, i) => {
+      const px = (i / (vals.length - 1)) * w
+      const py = h - Math.min(1, Math.max(0, v / (maxVal || 1))) * (h - 6) - 3
+      return `${px.toFixed(1)},${py.toFixed(1)}`
+    })
+    .join(' ')
+}
+
+function fmtVal(type: 'link' | 'device', v: number): string {
+  if (type === 'device') return `${v.toFixed(1)} ms`
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)} Gbps`
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)} Mbps`
+  if (v >= 1_000) return `${Math.round(v / 1_000)} Kbps`
+  return `${Math.round(v)} bps`
+}
+
+export function SparklineTooltip({ type, id, title, x, y }: Props) {
+  const [rx, setRx] = useState<number[]>([])
+  const [tx, setTx] = useState<number[]>([])
+  const [rtt, setRtt] = useState<number[]>([])
+
+  useEffect(() => {
+    let cancel = false
+    fetch(`/api/metrics/sparkline?type=${type}&id=${id}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancel) return
+        setRx(d.rx || [])
+        setTx(d.tx || [])
+        setRtt(d.rtt || [])
+      })
+      .catch(() => {})
+    return () => {
+      cancel = true
+    }
+  }, [type, id])
+
+  const w = 180
+  const h = 44
+  const maxLink = Math.max(1000, ...rx, ...tx)
+  const maxRtt = Math.max(1, ...rtt)
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        left: Math.min(window.innerWidth - 220, x + 14),
+        top: Math.min(window.innerHeight - 120, y + 14),
+        background: 'rgba(9, 17, 34, 0.96)',
+        border: '1px solid #334155',
+        borderRadius: 8,
+        padding: '8px 10px',
+        pointerEvents: 'none',
+        zIndex: 45,
+        boxShadow: '0 8px 20px rgba(0,0,0,0.5)',
+        fontSize: 11,
+        color: '#e2e8f0',
+        minWidth: 190
+      }}
+    >
+      <div style={{ fontWeight: 600, color: '#cbd5e1', marginBottom: 4 }}>{title}</div>
+      {type === 'link' ? (
+        rx.length === 0 && tx.length === 0 ? (
+          <div style={{ color: '#64748b', fontSize: 10 }}>Sem histórico ainda</div>
+        ) : (
+          <>
+            <svg width={w} height={h} style={{ display: 'block', background: '#020617', borderRadius: 4 }}>
+              <polyline fill="none" stroke="#38bdf8" strokeWidth={1.6} points={buildPoints(rx, w, h, maxLink)} />
+              <polyline fill="none" stroke="#34d399" strokeWidth={1.6} points={buildPoints(tx, w, h, maxLink)} />
+            </svg>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10 }}>
+              <span style={{ color: '#38bdf8' }}>↓ {fmtVal('link', rx[rx.length - 1] ?? 0)}</span>
+              <span style={{ color: '#34d399' }}>↑ {fmtVal('link', tx[tx.length - 1] ?? 0)}</span>
+            </div>
+          </>
+        )
+      ) : rtt.length === 0 ? (
+        <div style={{ color: '#64748b', fontSize: 10 }}>Sem histórico de RTT ainda</div>
+      ) : (
+        <>
+          <svg width={w} height={h} style={{ display: 'block', background: '#020617', borderRadius: 4 }}>
+            <polyline fill="none" stroke="#22c55e" strokeWidth={1.6} points={buildPoints(rtt, w, h, maxRtt)} />
+          </svg>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10 }}>
+            <span style={{ color: '#22c55e' }}>Atual: {fmtVal('device', rtt[rtt.length - 1] ?? 0)}</span>
+            <span style={{ color: '#94a3b8' }}>Max: {fmtVal('device', Math.max(...rtt))}</span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

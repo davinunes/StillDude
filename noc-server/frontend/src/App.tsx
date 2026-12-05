@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { DevicePanel } from './DevicePanel'
 import { LinkPanel } from './LinkPanel'
+import { SparklineTooltip } from './SparklineTooltip'
+import { AlertsModal } from './AlertsModal'
+import { SshTerminalModal } from './SshTerminalModal'
 
 interface NocMap {
   id: number
@@ -116,6 +119,11 @@ export default function App() {
   const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
+  const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
+  const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device'; id: number; title: string; x: number; y: number } | null>(null)
+  const [showAlerts, setShowAlerts] = useState(false)
+  const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
+  const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
   const [showAddModal, setShowAddModal] = useState(false)
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [newDevName, setNewDevName] = useState('')
@@ -220,7 +228,8 @@ export default function App() {
       .catch(() => {})
   }
 
-  const openAddDeviceModal = () => {
+  const openAddDeviceModal = (coords = { x: 200, y: 200 }) => {
+    setAddCoords(coords)
     fetch('/api/devices')
       .then((r) => r.json())
       .then((list: Device[]) => setAllDevices(list))
@@ -293,12 +302,18 @@ export default function App() {
           </button>
           {activeMapId != null && (
             <button
-              onClick={openAddDeviceModal}
+              onClick={() => openAddDeviceModal()}
               style={{ background: '#0f172a', color: '#86efac', border: '1px solid #334155', borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
             >
               + Device
             </button>
           )}
+          <button
+            onClick={() => setShowAlerts(true)}
+            style={{ background: '#0f172a', color: '#fde68a', border: '1px solid #334155', borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+          >
+            Alertas
+          </button>
           {linkingFromNodeId != null && (
             <span style={{ fontSize: 12, color: '#fbbf24', background: '#451a03', padding: '3px 8px', borderRadius: 5 }}>
               Clique no nó de destino para conectar cabo{' '}
@@ -386,8 +401,18 @@ export default function App() {
           }}
           onMouseDown={(e) => {
             setCtxMenu(null)
+            setCanvasCtx(null)
             if (e.button !== 0) return
             draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setCtxMenu(null)
+            if (activeMapId == null) return
+            const rect = e.currentTarget.getBoundingClientRect()
+            const mapX = Math.round((e.clientX - rect.left - pan.x) / (zoom * SPREAD))
+            const mapY = Math.round((e.clientY - rect.top - pan.y) / (zoom * SPREAD))
+            setCanvasCtx({ screenX: e.clientX, screenY: e.clientY, mapX, mapY })
           }}
         onMouseMove={(e) => {
           if (draggingNode.current && topo) {
@@ -464,6 +489,8 @@ export default function App() {
                     setSelectedDevId(null)
                     setSelectedLinkId(l.id)
                   }}
+                  onMouseEnter={(e) => setHoverItem({ type: 'link', id: l.id, title: topLabel, x: e.clientX, y: e.clientY })}
+                  onMouseLeave={() => setHoverItem(null)}
                 >
                   <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
                   <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id ? 3 : 2} />
@@ -580,9 +607,16 @@ export default function App() {
                       setSelectedDevId(n.device_id)
                     }
                   }}
+                  onMouseEnter={(e) => {
+                    if (n.device_id != null) {
+                      setHoverItem({ type: 'device', id: n.device_id, title: n.device?.name || 'Device', x: e.clientX, y: e.clientY })
+                    }
+                  }}
+                  onMouseLeave={() => setHoverItem(null)}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     e.stopPropagation()
+                    setCanvasCtx(null)
                     setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                   }}
                 >
@@ -643,6 +677,15 @@ export default function App() {
                 >
                   Conectar Cabo →
                 </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#86efac', fontWeight: 600 }}
+                  onClick={() => {
+                    setSshTarget({ id: ctxMenu.node.device!.id, name: ctxMenu.node.device!.name })
+                    setCtxMenu(null)
+                  }}
+                >
+                  Terminal SSH Web
+                </div>
                 <a
                   href={`winbox://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.winbox_port || 8291}`}
                   style={{ display: 'block', padding: '6px 10px', color: '#e2e8f0', textDecoration: 'none' }}
@@ -682,8 +725,94 @@ export default function App() {
         )}
       </main>
 
+      {canvasCtx && activeMapId != null && (
+        <div
+          style={{
+            position: 'fixed',
+            left: canvasCtx.screenX,
+            top: canvasCtx.screenY,
+            background: '#0f172a',
+            border: '1px solid #334155',
+            borderRadius: 8,
+            padding: 4,
+            minWidth: 205,
+            zIndex: 50,
+            boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
+            fontSize: 12,
+            color: '#e2e8f0'
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#86efac' }}
+            onClick={() => {
+              const coords = { x: canvasCtx.mapX, y: canvasCtx.mapY }
+              setCanvasCtx(null)
+              openAddDeviceModal(coords)
+            }}
+          >
+            + Adicionar Dispositivo aqui
+          </div>
+          <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
+            onClick={() => {
+              const { mapX, mapY } = canvasCtx
+              setCanvasCtx(null)
+              const title = window.prompt('Nome da Zona / Grupo:')
+              if (!title || !title.trim()) return
+              fetch(`/api/maps/${activeMapId}/groups`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: title.trim(), x: mapX * SPREAD, y: mapY * SPREAD, width: 300, height: 200 })
+              }).then(() => reloadCurrentTopo())
+            }}
+          >
+            + Adicionar Zona / Grupo
+          </div>
+          <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#cbd5e1' }}
+            onClick={() => {
+              const { mapX, mapY } = canvasCtx
+              setCanvasCtx(null)
+              const lbl = window.prompt('Texto do elemento estático:')
+              if (!lbl || !lbl.trim()) return
+              fetch(`/api/maps/${activeMapId}/nodes`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ node_kind: 'static', custom_label: lbl.trim(), x: mapX, y: mapY })
+              }).then(() => reloadCurrentTopo())
+            }}
+          >
+            + Adicionar Nota Estática
+          </div>
+          <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#94a3b8', borderTop: '1px solid #1e293b', marginTop: 2 }}
+            onClick={() => {
+              setCanvasCtx(null)
+              if (topo && topo.nodes.length > 0) {
+                const minX = Math.min(...topo.nodes.map((n) => n.x)) * SPREAD
+                const minY = Math.min(...topo.nodes.map((n) => n.y)) * SPREAD
+                setPan({ x: 120 - minX, y: 120 - minY })
+                setZoom(1)
+              }
+            }}
+          >
+            Centralizar Mapa
+          </div>
+        </div>
+      )}
+
+      {hoverItem && !ctxMenu && !canvasCtx && (
+        <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} />
+      )}
+
       {selectedDevId != null && (
-        <DevicePanel deviceId={selectedDevId} onClose={() => setSelectedDevId(null)} onSaved={reloadCurrentTopo} />
+        <DevicePanel
+          deviceId={selectedDevId}
+          onClose={() => setSelectedDevId(null)}
+          onSaved={reloadCurrentTopo}
+          onOpenSSH={(id, name) => setSshTarget({ id, name })}
+        />
       )}
       {selectedLink != null && (
         <LinkPanel link={selectedLink} onClose={() => setSelectedLinkId(null)} onChanged={reloadCurrentTopo} />
@@ -731,7 +860,7 @@ export default function App() {
                     fetch(`/api/maps/${activeMapId}/nodes`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ device_id: reuseDevId, x: 200, y: 200 })
+                      body: JSON.stringify({ device_id: reuseDevId, x: addCoords.x, y: addCoords.y })
                     }).then(() => {
                       setShowAddModal(false)
                       setReuseDevId('')
@@ -776,7 +905,7 @@ export default function App() {
                         fetch(`/api/maps/${activeMapId}/nodes`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ device_id: d.id, x: 200, y: 200 })
+                          body: JSON.stringify({ device_id: d.id, x: addCoords.x, y: addCoords.y })
                         })
                       )
                       .then(() => {
@@ -795,6 +924,8 @@ export default function App() {
           </div>
         </div>
       )}
+      {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
+      {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
     </div>
   )
 }

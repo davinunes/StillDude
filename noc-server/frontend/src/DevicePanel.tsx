@@ -21,6 +21,7 @@ interface Props {
   deviceId: number
   onClose: () => void
   onSaved: () => void
+  onOpenSSH: (devId: number, devName: string) => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -42,7 +43,7 @@ const labelStyle: React.CSSProperties = {
   marginTop: 8
 }
 
-export function DevicePanel({ deviceId, onClose, onSaved }: Props) {
+export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
@@ -136,11 +137,14 @@ export function DevicePanel({ deviceId, onClose, onSaved }: Props) {
         <button onClick={runPing} style={{ background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
           Ping
         </button>
+        <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+          SSH Web
+        </button>
         <a href={`winbox://${dev.primary_ip}:${dev.winbox_port || 8291}`} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           Winbox
         </a>
         <a href={`ssh://${username ? `${username}@` : ''}${dev.primary_ip}:${dev.ssh_port || 22}`} style={{ background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
-          SSH
+          PuTTY/SSH
         </a>
         <a href={`http://${dev.primary_ip}:${dev.web_port || 80}`} target="_blank" rel="noreferrer" style={{ background: '#1e293b', color: '#fde68a', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           Web

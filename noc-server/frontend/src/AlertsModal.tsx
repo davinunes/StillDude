@@ -1,0 +1,133 @@
+import { useEffect, useState } from 'react'
+
+interface Channel {
+  id: number
+  name: string
+  channel_type: string
+  body_template: string
+  enabled: boolean
+}
+
+interface Props {
+  onClose: () => void
+}
+
+export function AlertsModal({ onClose }: Props) {
+  const [channels, setChannels] = useState<Channel[]>([])
+  const [name, setName] = useState('')
+  const [cType, setCType] = useState<'telegram' | 'webhook'>('telegram')
+  const [url, setUrl] = useState('')
+  const [chatId, setChatId] = useState('')
+  const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","message":"{{.Message}}"}')
+  const [msg, setMsg] = useState<string | null>(null)
+
+  const load = () => {
+    fetch('/api/channels')
+      .then((r) => r.json())
+      .then((d) => setChannels(d || []))
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  const create = () => {
+    if (!name.trim() || !url.trim()) return
+    const finalBody =
+      cType === 'telegram'
+        ? JSON.stringify({
+            chat_id: chatId.trim(),
+            text: '[{{.Status}}] {{.DeviceName}} ({{.DeviceIP}})\n{{.Message}}'
+          })
+        : body
+    fetch('/api/channels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim(), channel_type: cType, url: url.trim(), body_template: finalBody })
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error()
+        setName('')
+        setUrl('')
+        setChatId('')
+        setMsg('Canal cadastrado!')
+        load()
+      })
+      .catch(() => setMsg('Erro ao cadastrar canal'))
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70 }} onClick={onClose}>
+      <div style={{ background: '#0b1220', border: '1px solid #334155', borderRadius: 10, padding: 18, width: 480, maxHeight: '85vh', overflowY: 'auto', color: '#e2e8f0', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <strong style={{ fontSize: 14, color: '#38bdf8' }}>Alarmes HTTP & Telegram</strong>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px', gap: 8, marginBottom: 8 }}>
+          <input placeholder="Nome do canal (ex: NOC Telegram)" value={name} onChange={(e) => setName(e.target.value)} style={{ background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12 }} />
+          <select value={cType} onChange={(e) => setCType(e.target.value as 'telegram' | 'webhook')} style={{ background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}>
+            <option value="telegram">Telegram</option>
+            <option value="webhook">Webhook HTTP</option>
+          </select>
+        </div>
+
+        <input
+          placeholder={cType === 'telegram' ? 'https://api.telegram.org/bot<TOKEN>/sendMessage' : 'https://seu-webhook.com/alerta'}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+        />
+
+        {cType === 'telegram' ? (
+          <input
+            placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
+            value={chatId}
+            onChange={(e) => setChatId(e.target.value)}
+            style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+          />
+        ) : (
+          <textarea rows={2} value={body} onChange={(e) => setBody(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 8, boxSizing: 'border-box' }} />
+        )}
+
+        <button onClick={create} style={{ width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}>
+          Adicionar Canal de Alarme
+        </button>
+
+        {msg && <div style={{ fontSize: 11, color: '#34d399', marginBottom: 8 }}>{msg}</div>}
+
+        <div style={{ borderTop: '1px solid #1e293b', paddingTop: 10 }}>
+          <strong style={{ fontSize: 12, color: '#94a3b8' }}>Canais Cadastrados ({channels.length})</strong>
+          {channels.map((ch) => (
+            <div key={ch.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: '#0f172a', borderRadius: 6, marginTop: 6 }}>
+              <div>
+                <div style={{ fontWeight: 600 }}>{ch.name}</div>
+                <div style={{ fontSize: 10, color: '#64748b' }}>{ch.channel_type.toUpperCase()}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  onClick={() => {
+                    fetch(`/api/channels/${ch.id}/test`, { method: 'POST' })
+                      .then((r) => r.json())
+                      .then((res) => setMsg(`Teste "${ch.name}": HTTP ${res.http_status || 'erro'}`))
+                      .catch(() => setMsg('Falha no teste'))
+                  }}
+                  style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                >
+                  Testar
+                </button>
+                <button
+                  onClick={() => fetch(`/api/channels/${ch.id}`, { method: 'DELETE' }).then(load)}
+                  style={{ background: '#3f151d', color: '#fca5a5', border: 'none', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                >
+                  Excluir
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
