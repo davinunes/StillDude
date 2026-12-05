@@ -164,12 +164,17 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		}
 	}
 
-	// 2. Mapas
+	// 2. Mapas (reutiliza caso já importado pelo legacy_dude_id)
 	mapIDMap := make(map[uint32]int64)
 	for legacyID, obj := range maps {
 		name := strings.TrimSpace(obj.Str(tagName))
 		if name == "" {
 			name = fmt.Sprintf("Mapa %d", legacyID)
+		}
+		var existingMapID int64
+		if err := tx.QueryRow(`SELECT id FROM maps WHERE legacy_dude_id = ?`, legacyID).Scan(&existingMapID); err == nil {
+			mapIDMap[legacyID] = existingMapID
+			continue
 		}
 		res, err := tx.Exec(
 			`INSERT INTO maps (name, description, legacy_dude_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
@@ -254,17 +259,13 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		}
 	}
 
-	// 4. Nós no Mapa (Type 74 com itemType == 15)
+	// 4. Nós no Mapa (Type 74 cujo itemID aponta para um Device Type 15)
 	elemToNodeID := make(map[uint32]int64)
 	for elemID, elem := range mapElements {
-		itemType, ok := elem.U32(tagElemItemType)
-		if !ok || itemType != dudeTypeDevice {
-			continue
-		}
 		dudeMapID, _ := elem.U32(tagElemMapID)
-		dudeDevID, _ := elem.U32(tagElemItemID)
+		dudeItemID, _ := elem.U32(tagElemItemID)
 		newMapID, okMap := mapIDMap[dudeMapID]
-		newDevID, okDev := dudeDevToNewID[dudeDevID]
+		newDevID, okDev := dudeDevToNewID[dudeItemID]
 		if !okMap || !okDev {
 			continue
 		}
@@ -290,16 +291,16 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		}
 	}
 
-	// 5. Links (Type 74 com itemType == 31 + objeto Link Type 31)
+	// 5. Links (Type 74 cujo itemID aponta para um Link Type 31)
 	// Controla múltiplos cabos entre o mesmo par de nós para aplicar curve_offset automático!
 	pairCount := make(map[string]int)
 	for _, elem := range mapElements {
-		itemType, ok := elem.U32(tagElemItemType)
-		if !ok || itemType != dudeTypeLink {
-			continue
-		}
 		dudeMapID, _ := elem.U32(tagElemMapID)
 		dudeLinkID, _ := elem.U32(tagElemItemID)
+		linkObj, okLink := links[dudeLinkID]
+		if !okLink {
+			continue
+		}
 		firstElemID, _ := elem.U32(tagElemFirstID)
 		secondElemID, _ := elem.U32(tagElemSecondID)
 
@@ -310,7 +311,10 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 			continue
 		}
 
-		linkObj := links[dudeLinkID]
+		var existingLinkID int64
+		if err := tx.QueryRow(`SELECT id FROM links WHERE map_id = ? AND legacy_dude_id = ?`, newMapID, dudeLinkID).Scan(&existingLinkID); err == nil {
+			continue
+		}
 		var masterDevID *int64
 		var ifIndex int
 		var ifName string
