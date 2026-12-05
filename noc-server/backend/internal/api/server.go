@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -44,11 +45,17 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		// Dispositivos globais (reutilizáveis entre mapas)
 		r.Get("/devices", s.handleListDevices)
 		r.Post("/devices", s.handleCreateDevice)
+		r.Get("/devices/{deviceID}", s.handleGetDevice)
+		r.Put("/devices/{deviceID}", s.handleUpdateDevice)
+		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 
 		// Nós e Links no mapa
 		r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
 		r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
+		r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
+		r.Patch("/links/{linkID}", s.handleUpdateLink)
+		r.Delete("/links/{linkID}", s.handleDeleteLink)
 
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
@@ -482,6 +489,216 @@ func (s *Server) handleResetDB(w http.ResponseWriter, r *http.Request) {
 	metricTables := []string{"metrics_raw", "metrics_10m", "metrics_2h", "metrics_1d", "outages"}
 	for _, t := range metricTables {
 		_, _ = s.store.Metrics.Exec("DELETE FROM " + t)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+
+	var d models.Device
+	var snmpID sql.NullInt64
+	var enabledInt, webHTTPSInt int
+	err = s.store.Noc.QueryRow(`
+		SELECT id, name, primary_ip, device_type, vendor, model, serial_number, location, notes,
+		       snmp_profile_id, poll_interval_s, enabled, ssh_port, winbox_port, web_port, web_https,
+		       status, last_seen_at, latency_ms, packet_loss
+		FROM devices WHERE id = ?`, devID,
+	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location, &d.Notes,
+		&snmpID, &d.PollIntervalS, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
+		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
+		return
+	}
+	if snmpID.Valid {
+		v := snmpID.Int64
+		d.SNMPProfileID = &v
+	}
+	d.Enabled = enabledInt == 1
+	d.WebHTTPS = webHTTPSInt == 1
+
+	var username string
+	var hasPass, hasKey bool
+	var uEnc, pEnc, kEnc []byte
+	if err := s.store.Noc.QueryRow(`SELECT username_enc, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&uEnc, &pEnc, &kEnc); err == nil {
+		if dec, derr := s.cipher.Decrypt(uEnc); derr == nil {
+			username = string(dec)
+		}
+		hasPass = len(pEnc) > 0
+		hasKey = len(kEnc) > 0
+		d.HasCreds = username != "" || hasPass || hasKey
+	}
+
+	mapNames := make([]string, 0)
+	if mRows, merr := s.store.Noc.Query(`SELECT DISTINCT m.name FROM map_nodes mn JOIN maps m ON m.id = mn.map_id WHERE mn.device_id = ? ORDER BY m.name`, devID); merr == nil {
+		defer mRows.Close()
+		for mRows.Next() {
+			var mn string
+			if mRows.Scan(&mn) == nil {
+				mapNames = append(mapNames, mn)
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device":       d,
+		"username":     username,
+		"has_password": hasPass,
+		"has_ssh_key":  hasKey,
+		"maps":         mapNames,
+	})
+}
+
+func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var req struct {
+		Name          string `json:"name"`
+		PrimaryIP     string `json:"primary_ip"`
+		DeviceType    string `json:"device_type"`
+		Vendor        string `json:"vendor"`
+		Model         string `json:"model"`
+		Location      string `json:"location"`
+		Notes         string `json:"notes"`
+		PollIntervalS int    `json:"poll_interval_s"`
+		SSHPort       int    `json:"ssh_port"`
+		WinboxPort    int    `json:"winbox_port"`
+		WebPort       int    `json:"web_port"`
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		SSHKey        string `json:"ssh_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.PollIntervalS <= 0 {
+		req.PollIntervalS = 10
+	}
+	if req.SSHPort <= 0 {
+		req.SSHPort = 22
+	}
+	if req.WinboxPort <= 0 {
+		req.WinboxPort = 8291
+	}
+	if req.WebPort <= 0 {
+		req.WebPort = 80
+	}
+
+	_, err = s.store.Noc.Exec(`
+		UPDATE devices
+		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, location = ?, notes = ?,
+		    poll_interval_s = ?, ssh_port = ?, winbox_port = ?, web_port = ?, updated_at = ?
+		WHERE id = ?`,
+		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.Location, req.Notes,
+		req.PollIntervalS, req.SSHPort, req.WinboxPort, req.WebPort, time.Now().Unix(), devID,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if req.Username != "" || req.Password != "" || req.SSHKey != "" {
+		var uEnc, pEnc, kEnc []byte
+		_ = s.store.Noc.QueryRow(`SELECT username_enc, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&uEnc, &pEnc, &kEnc)
+		if req.Username != "" {
+			uEnc, _ = s.cipher.Encrypt([]byte(req.Username))
+		}
+		if req.Password != "" {
+			pEnc, _ = s.cipher.Encrypt([]byte(req.Password))
+		}
+		if req.SSHKey != "" {
+			kEnc, _ = s.cipher.Encrypt([]byte(req.SSHKey))
+		}
+		_, _ = s.store.Noc.Exec(`
+			INSERT INTO device_credentials (device_id, username_enc, password_enc, ssh_key_enc, updated_at)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(device_id) DO UPDATE SET
+				username_enc = excluded.username_enc,
+				password_enc = excluded.password_enc,
+				ssh_key_enc  = excluded.ssh_key_enc,
+				updated_at   = excluded.updated_at`,
+			devID, uEnc, pEnc, kEnc, time.Now().Unix(),
+		)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handlePingDevice(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var ip string
+	if err := s.store.Noc.QueryRow(`SELECT primary_ip FROM devices WHERE id = ?`, devID).Scan(&ip); err != nil || ip == "" {
+		writeErr(w, http.StatusNotFound, "IP não encontrado")
+		return
+	}
+	out, err := exec.CommandContext(r.Context(), "ping", "-c", "3", "-W", "1", ip).CombinedOutput()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ip":     ip,
+		"ok":     err == nil,
+		"output": string(out),
+	})
+}
+
+func (s *Server) handleDeleteMapNode(w http.ResponseWriter, r *http.Request) {
+	nodeID, err := strconv.ParseInt(chi.URLParam(r, "nodeID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "nodeID inválido")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`DELETE FROM map_nodes WHERE id = ?`, nodeID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
+	linkID, err := strconv.ParseInt(chi.URLParam(r, "linkID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "linkID inválido")
+		return
+	}
+	var req struct {
+		SrcIfName   string  `json:"src_if_name"`
+		SpeedMbps   int     `json:"speed_mbps"`
+		CurveOffset float64 `json:"curve_offset"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE links SET src_if_name = ?, speed_mbps = ?, curve_offset = ? WHERE id = ?`,
+		req.SrcIfName, req.SpeedMbps, req.CurveOffset, linkID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {
+	linkID, err := strconv.ParseInt(chi.URLParam(r, "linkID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "linkID inválido")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`DELETE FROM links WHERE id = ?`, linkID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

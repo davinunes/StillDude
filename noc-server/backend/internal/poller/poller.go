@@ -66,31 +66,46 @@ func (m *Manager) Start(ctx context.Context) {
 
 	go m.runCompactionLoop(ctx)
 
-	// Primeira coleta rápida após 3s da subida
-	select {
-	case <-time.After(3 * time.Second):
-		m.tick(ctx)
-	case <-ctx.Done():
-		return
-	}
-
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-
-	for {
+	go func() {
 		select {
+		case <-time.After(2 * time.Second):
+			m.pollDevices(ctx)
 		case <-ctx.Done():
-			log.Println("[POLLER] encerrado.")
 			return
-		case <-ticker.C:
-			m.tick(ctx)
 		}
-	}
-}
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				m.pollDevices(ctx)
+			}
+		}
+	}()
 
-func (m *Manager) tick(ctx context.Context) {
-	m.pollDevices(ctx)
-	m.pollLinks(ctx)
+	go func() {
+		select {
+		case <-time.After(4 * time.Second):
+			m.pollLinks(ctx)
+		case <-ctx.Done():
+			return
+		}
+		t := time.NewTicker(8 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				m.pollLinks(ctx)
+			}
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("[POLLER] encerrado.")
 }
 
 type devJob struct {
@@ -243,7 +258,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		FROM links l
 		JOIN devices d ON d.id = l.master_device_id
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
-		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.status != 'down'`)
+		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'`)
 	if err != nil {
 		return
 	}
@@ -320,8 +335,8 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 		Port:      t.port,
 		Community: t.community,
 		Version:   ver,
-		Timeout:   2 * time.Second,
-		Retries:   1,
+		Timeout:   1200 * time.Millisecond,
+		Retries:   0,
 	}
 	if err := client.Connect(); err != nil {
 		return
@@ -335,14 +350,21 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 		pkt, err := client.Get([]string{in64OID, out64OID, operOID})
 		is64 := true
-		if err != nil || pkt == nil || len(pkt.Variables) < 2 ||
+		if err != nil {
+			// Timeout/erro de rede: aborta os demais links deste device neste ciclo
+			break
+		}
+		if pkt == nil || len(pkt.Variables) < 2 ||
 			pkt.Variables[0].Type == gosnmp.NoSuchObject || pkt.Variables[0].Type == gosnmp.NoSuchInstance {
 			// Fallback 32-bit
 			in32OID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.10.%d", lt.ifIndex)
 			out32OID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.16.%d", lt.ifIndex)
 			pkt, err = client.Get([]string{in32OID, out32OID, operOID})
 			is64 = false
-			if err != nil || pkt == nil || len(pkt.Variables) < 2 {
+			if err != nil {
+				break
+			}
+			if pkt == nil || len(pkt.Variables) < 2 {
 				continue
 			}
 		}

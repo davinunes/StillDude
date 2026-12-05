@@ -1,0 +1,249 @@
+import { useEffect, useState } from 'react'
+
+interface DeviceDetail {
+  id: number
+  name: string
+  primary_ip: string
+  device_type: string
+  vendor: string
+  model: string
+  location: string
+  notes: string
+  poll_interval_s: number
+  ssh_port: number
+  winbox_port: number
+  web_port: number
+  status: string
+  latency_ms: number
+}
+
+interface Props {
+  deviceId: number
+  onClose: () => void
+  onSaved: () => void
+}
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  background: '#0f172a',
+  color: '#e2e8f0',
+  border: '1px solid #334155',
+  borderRadius: 6,
+  padding: '6px 8px',
+  fontSize: 12,
+  boxSizing: 'border-box'
+}
+
+const labelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: 11,
+  color: '#94a3b8',
+  marginBottom: 3,
+  marginTop: 8
+}
+
+export function DevicePanel({ deviceId, onClose, onSaved }: Props) {
+  const [dev, setDev] = useState<DeviceDetail | null>(null)
+  const [maps, setMaps] = useState<string[]>([])
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [sshKey, setSshKey] = useState('')
+  const [hasPass, setHasPass] = useState(false)
+  const [hasKey, setHasKey] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [pingOut, setPingOut] = useState<string | null>(null)
+
+  useEffect(() => {
+    setMsg(null)
+    setPingOut(null)
+    setPassword('')
+    setSshKey('')
+    fetch(`/api/devices/${deviceId}`)
+      .then((r) => r.json())
+      .then((res) => {
+        setDev(res.device)
+        setUsername(res.username || '')
+        setHasPass(Boolean(res.has_password))
+        setHasKey(Boolean(res.has_ssh_key))
+        setMaps(res.maps || [])
+      })
+      .catch(() => setMsg('Erro ao carregar device'))
+  }, [deviceId])
+
+  if (!dev) {
+    return (
+      <aside style={{ width: 340, background: '#0b1220', borderLeft: '1px solid #1e293b', padding: 16, color: '#94a3b8', fontSize: 12 }}>
+        Carregando dispositivo...
+      </aside>
+    )
+  }
+
+  const save = () => {
+    setSaving(true)
+    setMsg(null)
+    fetch(`/api/devices/${dev.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...dev,
+        username,
+        password,
+        ssh_key: sshKey
+      })
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error('Falha ao salvar')
+        setMsg('Salvo com sucesso!')
+        setPassword('')
+        setSshKey('')
+        if (password) setHasPass(true)
+        if (sshKey) setHasKey(true)
+        onSaved()
+      })
+      .catch(() => setMsg('Erro ao salvar alterações'))
+      .finally(() => setSaving(false))
+  }
+
+  const runPing = () => {
+    setPingOut('Executando ping...')
+    fetch(`/api/devices/${dev.id}/ping`, { method: 'POST' })
+      .then((r) => r.json())
+      .then((res) => setPingOut(res.output || (res.ok ? 'OK' : 'Falha')))
+      .catch(() => setPingOut('Erro ao executar ping'))
+  }
+
+  return (
+    <aside
+      style={{
+        width: 350,
+        background: '#0b1220',
+        borderLeft: '1px solid #1e293b',
+        padding: 14,
+        overflowY: 'auto',
+        fontSize: 12,
+        color: '#e2e8f0'
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <strong style={{ fontSize: 14, color: '#38bdf8' }}>{dev.name}</strong>
+        <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
+          ✕
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+        <button onClick={runPing} style={{ background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
+          Ping
+        </button>
+        <a href={`winbox://${dev.primary_ip}:${dev.winbox_port || 8291}`} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
+          Winbox
+        </a>
+        <a href={`ssh://${username ? `${username}@` : ''}${dev.primary_ip}:${dev.ssh_port || 22}`} style={{ background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
+          SSH
+        </a>
+        <a href={`http://${dev.primary_ip}:${dev.web_port || 80}`} target="_blank" rel="noreferrer" style={{ background: '#1e293b', color: '#fde68a', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
+          Web
+        </a>
+      </div>
+
+      {pingOut && (
+        <pre style={{ background: '#020617', border: '1px solid #1e293b', borderRadius: 6, padding: 8, fontSize: 10, color: '#a7f3d0', whiteSpace: 'pre-wrap', marginBottom: 10 }}>
+          {pingOut}
+        </pre>
+      )}
+
+      {maps.length > 0 && (
+        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>
+          Mapas ({maps.length}): <span style={{ color: '#cbd5e1' }}>{maps.join(', ')}</span>
+        </div>
+      )}
+
+      <label style={labelStyle}>Nome</label>
+      <input style={inputStyle} value={dev.name} onChange={(e) => setDev({ ...dev, name: e.target.value })} />
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div>
+          <label style={labelStyle}>IP Principal</label>
+          <input style={inputStyle} value={dev.primary_ip} onChange={(e) => setDev({ ...dev, primary_ip: e.target.value })} />
+        </div>
+        <div>
+          <label style={labelStyle}>Tipo</label>
+          <select style={inputStyle} value={dev.device_type} onChange={(e) => setDev({ ...dev, device_type: e.target.value })}>
+            <option value="router">Router</option>
+            <option value="switch">Switch</option>
+            <option value="olt">OLT</option>
+            <option value="server">Server</option>
+            <option value="radio">Rádio</option>
+          </select>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div>
+          <label style={labelStyle}>Fabricante</label>
+          <input style={inputStyle} value={dev.vendor} onChange={(e) => setDev({ ...dev, vendor: e.target.value })} />
+        </div>
+        <div>
+          <label style={labelStyle}>Modelo</label>
+          <input style={inputStyle} value={dev.model} onChange={(e) => setDev({ ...dev, model: e.target.value })} />
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6 }}>
+        <div>
+          <label style={labelStyle}>Poll (s)</label>
+          <input type="number" style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} />
+        </div>
+        <div>
+          <label style={labelStyle}>SSH</label>
+          <input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} />
+        </div>
+        <div>
+          <label style={labelStyle}>Winbox</label>
+          <input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} />
+        </div>
+        <div>
+          <label style={labelStyle}>Web</label>
+          <input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} />
+        </div>
+      </div>
+
+      <label style={labelStyle}>Notas / Detalhes Técnicos</label>
+      <textarea rows={3} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
+
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #1e293b' }}>
+        <strong style={{ fontSize: 12, color: '#93c5fd' }}>Cofre Técnico (AES-256-GCM)</strong>
+        <label style={labelStyle}>Usuário</label>
+        <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" />
+
+        <label style={labelStyle}>Senha {hasPass ? '(cadastrada)' : ''}</label>
+        <input type="password" style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={hasPass ? '•••••••• (manter atual)' : 'Nova senha'} />
+
+        <label style={labelStyle}>Chave SSH (PEM/OpenSSH) {hasKey ? '(cadastrada)' : ''}</label>
+        <textarea rows={2} style={inputStyle} value={sshKey} onChange={(e) => setSshKey(e.target.value)} placeholder={hasKey ? '(manter chave atual)' : '-----BEGIN OPENSSH PRIVATE KEY-----'} />
+      </div>
+
+      {msg && <div style={{ marginTop: 8, fontSize: 11, color: msg.includes('Erro') ? '#f87171' : '#34d399' }}>{msg}</div>}
+
+      <button
+        onClick={save}
+        disabled={saving}
+        style={{
+          marginTop: 12,
+          width: '100%',
+          background: '#1d4ed8',
+          color: '#fff',
+          border: 'none',
+          borderRadius: 6,
+          padding: '8px 12px',
+          fontSize: 12,
+          fontWeight: 600,
+          cursor: 'pointer'
+        }}
+      >
+        {saving ? 'Salvando...' : 'Salvar Alterações'}
+      </button>
+    </aside>
+  )
+}

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { DevicePanel } from './DevicePanel'
+import { LinkPanel } from './LinkPanel'
 
 interface NocMap {
   id: number
@@ -13,6 +15,9 @@ interface Device {
   device_type: string
   status: string
   latency_ms?: number
+  ssh_port?: number
+  winbox_port?: number
+  web_port?: number
 }
 
 interface MapNode {
@@ -107,6 +112,15 @@ export default function App() {
   const [zoom, setZoom] = useState(1)
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<string | null>(null)
+  const [selectedDevId, setSelectedDevId] = useState<number | null>(null)
+  const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
+  const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
+  const [showAddModal, setShowAddModal] = useState(false)
+  const [allDevices, setAllDevices] = useState<Device[]>([])
+  const [newDevName, setNewDevName] = useState('')
+  const [newDevIP, setNewDevIP] = useState('')
+  const [reuseDevId, setReuseDevId] = useState<number | ''>('')
   const draggingCanvas = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
   const draggingNode = useRef<{ nodeId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -198,8 +212,41 @@ export default function App() {
     xhr.send(fd)
   }
 
+  const reloadCurrentTopo = () => {
+    if (activeMapId == null) return
+    fetch(`/api/maps/${activeMapId}/topology`)
+      .then((r) => r.json())
+      .then((data: Topology) => setTopo(data))
+      .catch(() => {})
+  }
+
+  const openAddDeviceModal = () => {
+    fetch('/api/devices')
+      .then((r) => r.json())
+      .then((list: Device[]) => setAllDevices(list))
+      .catch(() => {})
+    setShowAddModal(true)
+  }
+
+  const handleCreateMap = () => {
+    const name = window.prompt('Nome do novo mapa:')
+    if (!name || !name.trim()) return
+    fetch('/api/maps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim() })
+    })
+      .then((r) => r.json())
+      .then((m: NocMap) => {
+        setMaps((prev) => [...prev, m])
+        setActiveMapId(m.id)
+      })
+      .catch(() => {})
+  }
+
   const nodeById = new Map<number, MapNode>()
   topo?.nodes.forEach((n) => nodeById.set(n.id, n))
+  const selectedLink = topo?.links.find((l) => l.id === selectedLinkId) ?? null
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#060b16', userSelect: 'none' }}>
@@ -238,6 +285,28 @@ export default function App() {
           <span style={{ fontSize: 12, color: '#64748b' }}>
             {topo ? `${topo.nodes.length} nós • ${topo.links.length} links` : ''}
           </span>
+          <button
+            onClick={handleCreateMap}
+            style={{ background: '#0f172a', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+          >
+            + Mapa
+          </button>
+          {activeMapId != null && (
+            <button
+              onClick={openAddDeviceModal}
+              style={{ background: '#0f172a', color: '#86efac', border: '1px solid #334155', borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+            >
+              + Device
+            </button>
+          )}
+          {linkingFromNodeId != null && (
+            <span style={{ fontSize: 12, color: '#fbbf24', background: '#451a03', padding: '3px 8px', borderRadius: 5 }}>
+              Clique no nó de destino para conectar cabo{' '}
+              <button onClick={() => setLinkingFromNodeId(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', marginLeft: 4 }}>
+                Cancelar
+              </button>
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -299,25 +368,27 @@ export default function App() {
         </div>
       </header>
 
-      <main
-        style={{
-          flex: 1,
-          position: 'relative',
-          overflow: 'hidden',
-          cursor: draggingCanvas.current ? 'grabbing' : 'grab',
-          backgroundImage: 'radial-gradient(#1e293b 1px, transparent 1px)',
-          backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`
-        }}
-        onWheel={(e) => {
-          e.preventDefault()
-          const factor = e.deltaY < 0 ? 1.1 : 0.9
-          setZoom((z) => Math.min(3, Math.max(0.2, z * factor)))
-        }}
-        onMouseDown={(e) => {
-          if (e.button !== 0) return
-          draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
-        }}
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+        <main
+          style={{
+            flex: 1,
+            position: 'relative',
+            overflow: 'hidden',
+            cursor: draggingCanvas.current ? 'grabbing' : 'grab',
+            backgroundImage: 'radial-gradient(#1e293b 1px, transparent 1px)',
+            backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
+            backgroundPosition: `${pan.x}px ${pan.y}px`
+          }}
+          onWheel={(e) => {
+            e.preventDefault()
+            const factor = e.deltaY < 0 ? 1.1 : 0.9
+            setZoom((z) => Math.min(3, Math.max(0.2, z * factor)))
+          }}
+          onMouseDown={(e) => {
+            setCtxMenu(null)
+            if (e.button !== 0) return
+            draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+          }}
         onMouseMove={(e) => {
           if (draggingNode.current && topo) {
             const dx = (e.clientX - draggingNode.current.startX) / (zoom * SPREAD)
@@ -385,8 +456,17 @@ export default function App() {
               const strokeCol = l.oper_status === 'down' ? '#ef4444' : hasTraffic ? '#38bdf8' : '#475569'
               const boxH = hasTraffic ? 28 : 19
               return (
-                <g key={l.id}>
-                  <path d={path} fill="none" stroke={strokeCol} strokeWidth={2} />
+                <g
+                  key={l.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setSelectedDevId(null)
+                    setSelectedLinkId(l.id)
+                  }}
+                >
+                  <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
+                  <path d={path} fill="none" stroke={strokeCol} strokeWidth={selectedLinkId === l.id ? 3 : 2} />
                   <rect
                     x={midX - 48}
                     y={midY - boxH / 2}
@@ -412,7 +492,21 @@ export default function App() {
             {topo?.nodes.map((n) => {
               const handleDown = (e: React.MouseEvent) => {
                 e.stopPropagation()
-                draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
+                setCtxMenu(null)
+                if (linkingFromNodeId != null && linkingFromNodeId !== n.id && activeMapId != null) {
+                  fetch(`/api/maps/${activeMapId}/links`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ src_node_id: linkingFromNodeId, dst_node_id: n.id, speed_mbps: 1000 })
+                  }).then(() => {
+                    setLinkingFromNodeId(null)
+                    reloadCurrentTopo()
+                  })
+                  return
+                }
+                if (e.button === 0) {
+                  draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
+                }
               }
 
               if (n.node_kind === 'submap') {
@@ -472,14 +566,27 @@ export default function App() {
               }
 
               const color = statusColor(n.device?.status)
+              const isSelected = n.device_id != null && selectedDevId === n.device_id
               return (
                 <g
                   key={n.id}
                   transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
-                  style={{ cursor: 'move' }}
+                  style={{ cursor: linkingFromNodeId ? 'crosshair' : 'move' }}
                   onMouseDown={handleDown}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (n.device_id != null && !linkingFromNodeId) {
+                      setSelectedLinkId(null)
+                      setSelectedDevId(n.device_id)
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
+                  }}
                 >
-                  <circle r={19} fill="#091122" stroke={color} strokeWidth={2.5} />
+                  <circle r={19} fill="#091122" stroke={isSelected ? '#ffffff' : color} strokeWidth={isSelected ? 3.2 : 2.5} />
                   <text y={33} textAnchor="middle" fill="#e2e8f0" fontSize={11} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
@@ -496,7 +603,198 @@ export default function App() {
             })}
           </g>
         </svg>
+
+        {ctxMenu && (
+          <div
+            style={{
+              position: 'fixed',
+              left: ctxMenu.x,
+              top: ctxMenu.y,
+              background: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: 8,
+              padding: 4,
+              minWidth: 190,
+              zIndex: 50,
+              boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
+              fontSize: 12,
+              color: '#e2e8f0'
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {ctxMenu.node.device && (
+              <>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
+                  onClick={() => {
+                    setSelectedLinkId(null)
+                    setSelectedDevId(ctxMenu.node.device!.id)
+                    setCtxMenu(null)
+                  }}
+                >
+                  Propriedades & Cofre
+                </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
+                  onClick={() => {
+                    setLinkingFromNodeId(ctxMenu.node.id)
+                    setCtxMenu(null)
+                  }}
+                >
+                  Conectar Cabo →
+                </div>
+                <a
+                  href={`winbox://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.winbox_port || 8291}`}
+                  style={{ display: 'block', padding: '6px 10px', color: '#e2e8f0', textDecoration: 'none' }}
+                  onClick={() => setCtxMenu(null)}
+                >
+                  Abrir Winbox
+                </a>
+                <a
+                  href={`ssh://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.ssh_port || 22}`}
+                  style={{ display: 'block', padding: '6px 10px', color: '#86efac', textDecoration: 'none' }}
+                  onClick={() => setCtxMenu(null)}
+                >
+                  Abrir SSH (Local/PuTTY)
+                </a>
+                <a
+                  href={`http://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.web_port || 80}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ display: 'block', padding: '6px 10px', color: '#fde68a', textDecoration: 'none' }}
+                  onClick={() => setCtxMenu(null)}
+                >
+                  Abrir Web
+                </a>
+              </>
+            )}
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fca5a5', borderTop: '1px solid #1e293b', marginTop: 2 }}
+              onClick={() => {
+                const nid = ctxMenu.node.id
+                setCtxMenu(null)
+                fetch(`/api/nodes/${nid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+              }}
+            >
+              Remover deste Mapa
+            </div>
+          </div>
+        )}
       </main>
+
+      {selectedDevId != null && (
+        <DevicePanel deviceId={selectedDevId} onClose={() => setSelectedDevId(null)} onSaved={reloadCurrentTopo} />
+      )}
+      {selectedLink != null && (
+        <LinkPanel link={selectedLink} onClose={() => setSelectedLinkId(null)} onChanged={reloadCurrentTopo} />
+      )}
+      </div>
+
+      {showAddModal && activeMapId != null && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 6, 23, 0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 60
+          }}
+          onClick={() => setShowAddModal(false)}
+        >
+          <div
+            style={{ background: '#0b1220', border: '1px solid #334155', borderRadius: 10, padding: 18, width: 380, color: '#e2e8f0', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#38bdf8' }}>Adicionar Dispositivo ao Mapa</strong>
+
+            <div style={{ marginTop: 12, paddingBottom: 12, borderBottom: '1px solid #1e293b' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>1. Reutilizar dispositivo existente (sem clonar):</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <select
+                  value={reuseDevId}
+                  onChange={(e) => setReuseDevId(e.target.value ? Number(e.target.value) : '')}
+                  style={{ flex: 1, background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
+                >
+                  <option value="">Selecione um dispositivo...</option>
+                  {allDevices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.primary_ip})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={!reuseDevId}
+                  onClick={() => {
+                    if (!reuseDevId) return
+                    fetch(`/api/maps/${activeMapId}/nodes`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ device_id: reuseDevId, x: 200, y: 200 })
+                    }).then(() => {
+                      setShowAddModal(false)
+                      setReuseDevId('')
+                      reloadCurrentTopo()
+                    })
+                  }}
+                  style={{ background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 10px', cursor: 'pointer' }}
+                >
+                  Adicionar
+                </button>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>2. Ou cadastrar novo dispositivo global:</div>
+              <input
+                placeholder="Nome (ex: BDR-CCR2116)"
+                value={newDevName}
+                onChange={(e) => setNewDevName(e.target.value)}
+                style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+              />
+              <input
+                placeholder="IP (ex: 10.0.0.1)"
+                value={newDevIP}
+                onChange={(e) => setNewDevIP(e.target.value)}
+                style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 10, boxSizing: 'border-box' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button onClick={() => setShowAddModal(false)} style={{ background: '#1e293b', color: '#cbd5e1', border: 'none', borderRadius: 6, padding: '6px 12px', cursor: 'pointer' }}>
+                  Cancelar
+                </button>
+                <button
+                  disabled={!newDevName.trim() || !newDevIP.trim()}
+                  onClick={() => {
+                    fetch('/api/devices', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ name: newDevName.trim(), primary_ip: newDevIP.trim() })
+                    })
+                      .then((r) => r.json())
+                      .then((d: Device) =>
+                        fetch(`/api/maps/${activeMapId}/nodes`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ device_id: d.id, x: 200, y: 200 })
+                        })
+                      )
+                      .then(() => {
+                        setShowAddModal(false)
+                        setNewDevName('')
+                        setNewDevIP('')
+                        reloadCurrentTopo()
+                      })
+                  }}
+                  style={{ background: '#15803d', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Criar e Inserir
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
