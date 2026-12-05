@@ -17,6 +17,28 @@ interface DeviceDetail {
   latency_ms: number
 }
 
+interface SSHKeyItem {
+  id: number
+  name: string
+}
+
+interface ProbeCatalog {
+  id: number
+  name: string
+  probe_type: string
+}
+
+interface DeviceProbe {
+  id: number
+  probe_id: number
+  name: string
+  probe_type: string
+  status: string
+  last_value: string
+  last_error: string
+  fail_streak: number
+}
+
 interface Props {
   deviceId: number
   onClose: () => void
@@ -49,17 +71,33 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [sshKey, setSshKey] = useState('')
+  const [sshKeyId, setSshKeyId] = useState<number>(0)
+  const [globalKeys, setGlobalKeys] = useState<SSHKeyItem[]>([])
+  const [allProbes, setAllProbes] = useState<ProbeCatalog[]>([])
+  const [devProbes, setDevProbes] = useState<DeviceProbe[]>([])
+  const [selectedProbeId, setSelectedProbeId] = useState<number | ''>('')
   const [hasPass, setHasPass] = useState(false)
   const [hasKey, setHasKey] = useState(false)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [pingOut, setPingOut] = useState<string | null>(null)
 
+  const loadKeys = () => {
+    fetch('/api/ssh-keys').then((r) => r.json()).then((d) => setGlobalKeys(d || [])).catch(() => {})
+  }
+
+  const loadDevProbes = () => {
+    fetch(`/api/devices/${deviceId}/probes`).then((r) => r.json()).then((d) => setDevProbes(d || [])).catch(() => {})
+  }
+
   useEffect(() => {
     setMsg(null)
     setPingOut(null)
     setPassword('')
     setSshKey('')
+    loadKeys()
+    fetch('/api/probes').then((r) => r.json()).then((d) => setAllProbes(d || [])).catch(() => {})
+    loadDevProbes()
     fetch(`/api/devices/${deviceId}`)
       .then((r) => r.json())
       .then((res) => {
@@ -67,6 +105,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         setUsername(res.username || '')
         setHasPass(Boolean(res.has_password))
         setHasKey(Boolean(res.has_ssh_key))
+        setSshKeyId(res.ssh_key_id || 0)
         setMaps(res.maps || [])
       })
       .catch(() => setMsg('Erro ao carregar device'))
@@ -74,7 +113,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
 
   if (!dev) {
     return (
-      <aside style={{ width: 340, background: '#0b1220', borderLeft: '1px solid #1e293b', padding: 16, color: '#94a3b8', fontSize: 12 }}>
+      <aside style={{ width: 350, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 16, color: 'var(--noc-muted, #94a3b8)', fontSize: 12 }}>
         Carregando dispositivo...
       </aside>
     )
@@ -90,7 +129,8 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         ...dev,
         username,
         password,
-        ssh_key: sshKey
+        ssh_key: sshKey,
+        ssh_key_id: sshKeyId
       })
     })
       .then((r) => {
@@ -106,6 +146,27 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
       .finally(() => setSaving(false))
   }
 
+  const saveGlobalKey = () => {
+    if (!sshKey.trim()) return
+    const keyName = window.prompt('Nome para salvar esta chave no Cofre Global (ex: Chave Backbone):')
+    if (!keyName || !keyName.trim()) return
+    fetch('/api/ssh-keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: keyName.trim(), private_key: sshKey })
+    })
+      .then((r) => r.json())
+      .then((created) => {
+        if (created.id) {
+          setSshKeyId(created.id)
+          setSshKey('')
+          loadKeys()
+          setMsg(`Chave "${created.name}" salva no Cofre Global!`)
+        }
+      })
+      .catch(() => setMsg('Erro ao salvar chave global'))
+  }
+
   const runPing = () => {
     setPingOut('Executando ping...')
     fetch(`/api/devices/${dev.id}/ping`, { method: 'POST' })
@@ -117,7 +178,7 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
   return (
     <aside
       style={{
-        width: 350,
+        width: 360,
         background: 'var(--noc-panel, #0b1220)',
         borderLeft: '1px solid var(--noc-border, #1e293b)',
         padding: 14,
@@ -152,14 +213,14 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
       </div>
 
       {pingOut && (
-        <pre style={{ background: '#020617', border: '1px solid #1e293b', borderRadius: 6, padding: 8, fontSize: 10, color: '#a7f3d0', whiteSpace: 'pre-wrap', marginBottom: 10 }}>
+        <pre style={{ background: '#020617', border: '1px solid #1e293b', borderRadius: 6, padding: 8, fontSize: 10, color: '#a7f3d0', whiteSpace: 'pre-wrap', marginBottom: 10, userSelect: 'text' }}>
           {pingOut}
         </pre>
       )}
 
       {maps.length > 0 && (
-        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>
-          Mapas ({maps.length}): <span style={{ color: '#cbd5e1' }}>{maps.join(', ')}</span>
+        <div style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 8 }}>
+          Mapas ({maps.length}): <span style={{ color: 'var(--noc-text, #cbd5e1)' }}>{maps.join(', ')}</span>
         </div>
       )}
 
@@ -195,28 +256,54 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6 }}>
-        <div>
-          <label style={labelStyle}>Poll (s)</label>
-          <input type="number" style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} />
-        </div>
-        <div>
-          <label style={labelStyle}>SSH</label>
-          <input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} />
-        </div>
-        <div>
-          <label style={labelStyle}>Winbox</label>
-          <input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} />
-        </div>
-        <div>
-          <label style={labelStyle}>Web</label>
-          <input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} />
-        </div>
+        <div><label style={labelStyle}>Poll (s)</label><input type="number" style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} /></div>
+        <div><label style={labelStyle}>SSH</label><input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} /></div>
+        <div><label style={labelStyle}>Winbox</label><input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} /></div>
+        <div><label style={labelStyle}>Web</label><input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} /></div>
       </div>
 
       <label style={labelStyle}>Notas / Detalhes Técnicos</label>
-      <textarea rows={3} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
+      <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
 
-      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #1e293b' }}>
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+        <strong style={{ fontSize: 12, color: '#38bdf8' }}>Serviços / Probes (Alerta após 3 falhas)</strong>
+        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+          <select style={{ ...inputStyle, flex: 1 }} value={selectedProbeId} onChange={(e) => setSelectedProbeId(e.target.value ? Number(e.target.value) : '')}>
+            <option value="">Adicionar serviço...</option>
+            {allProbes.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+          <button
+            disabled={!selectedProbeId}
+            onClick={() => {
+              if (!selectedProbeId) return
+              fetch(`/api/devices/${dev.id}/probes`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ probe_id: selectedProbeId })
+              }).then(() => { setSelectedProbeId(''); loadDevProbes() })
+            }}
+            style={{ background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '0 10px', cursor: 'pointer', fontWeight: 600 }}
+          >
+            +
+          </button>
+        </div>
+        {devProbes.map((dp) => (
+          <div key={dp.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, padding: '5px 8px', background: 'var(--noc-input, #0f172a)', borderRadius: 6, border: '1px solid var(--noc-border, #1e293b)' }}>
+            <div>
+              <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', marginRight: 6, background: dp.status === 'up' ? '#22c55e' : dp.status === 'down' ? '#ef4444' : '#38bdf8' }} />
+              <strong>{dp.name}</strong>
+              <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>
+                {dp.status === 'up' ? dp.last_value : dp.status === 'down' ? `${dp.last_error} (${dp.fail_streak}/3)` : 'Aguardando...'}
+              </div>
+            </div>
+            <button onClick={() => fetch(`/api/device-probes/${dp.id}`, { method: 'DELETE' }).then(loadDevProbes)} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 13 }}>✕</button>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
         <strong style={{ fontSize: 12, color: '#93c5fd' }}>Cofre Técnico (AES-256-GCM)</strong>
         <label style={labelStyle}>Usuário</label>
         <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" />
@@ -224,8 +311,21 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         <label style={labelStyle}>Senha {hasPass ? '(cadastrada)' : ''}</label>
         <input type="password" style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={hasPass ? '•••••••• (manter atual)' : 'Nova senha'} />
 
-        <label style={labelStyle}>Chave SSH (PEM/OpenSSH) {hasKey ? '(cadastrada)' : ''}</label>
-        <textarea rows={2} style={inputStyle} value={sshKey} onChange={(e) => setSshKey(e.target.value)} placeholder={hasKey ? '(manter chave atual)' : '-----BEGIN OPENSSH PRIVATE KEY-----'} />
+        <label style={labelStyle}>Chave SSH Salva (Global)</label>
+        <select style={inputStyle} value={sshKeyId} onChange={(e) => setSshKeyId(Number(e.target.value))}>
+          <option value={0}>(Usar chave individual abaixo ou nenhuma)</option>
+          {globalKeys.map((k) => (
+            <option key={k.id} value={k.id}>🔑 {k.name}</option>
+          ))}
+        </select>
+
+        <label style={labelStyle}>Ou Chave SSH Individual {hasKey ? '(cadastrada)' : ''}</label>
+        <textarea rows={2} style={inputStyle} value={sshKey} onChange={(e) => setSshKey(e.target.value)} placeholder={hasKey ? '(manter chave atual)' : '-----BEGIN RSA PRIVATE KEY-----'} />
+        {sshKey.trim().length > 20 && (
+          <button onClick={saveGlobalKey} style={{ marginTop: 6, background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
+            + Salvar esta chave no Cofre Global para reutilizar
+          </button>
+        )}
       </div>
 
       {msg && <div style={{ marginTop: 8, fontSize: 11, color: msg.includes('Erro') ? '#f87171' : '#34d399' }}>{msg}</div>}

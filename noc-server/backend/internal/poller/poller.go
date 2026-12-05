@@ -104,22 +104,43 @@ func (m *Manager) Start(ctx context.Context) {
 		}
 	}()
 
+	go func() {
+		select {
+		case <-time.After(6 * time.Second):
+			m.pollProbes(ctx)
+		case <-ctx.Done():
+			return
+		}
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				m.pollProbes(ctx)
+			}
+		}
+	}()
+
 	<-ctx.Done()
 	log.Println("[POLLER] encerrado.")
 }
 
 type devJob struct {
-	id         int64
-	ip         string
-	prevStatus string
-	intervalS  int
-	sshPort    int
-	webPort    int
+	id          int64
+	ip          string
+	prevStatus  string
+	failStreak  int
+	alertedDown bool
+	intervalS   int
+	sshPort     int
+	webPort     int
 }
 
 func (m *Manager) pollDevices(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT id, primary_ip, status, poll_interval_s, ssh_port, web_port
+		SELECT id, primary_ip, status, fail_streak, alerted_down, poll_interval_s, ssh_port, web_port
 		FROM devices
 		WHERE enabled = 1 AND primary_ip != '' AND primary_ip != '0.0.0.0'`)
 	if err != nil {
@@ -132,9 +153,11 @@ func (m *Manager) pollDevices(ctx context.Context) {
 	m.mu.Lock()
 	for rows.Next() {
 		var j devJob
-		if err := rows.Scan(&j.id, &j.ip, &j.prevStatus, &j.intervalS, &j.sshPort, &j.webPort); err != nil {
+		var alertedInt int
+		if err := rows.Scan(&j.id, &j.ip, &j.prevStatus, &j.failStreak, &alertedInt, &j.intervalS, &j.sshPort, &j.webPort); err != nil {
 			continue
 		}
+		j.alertedDown = alertedInt == 1
 		if j.intervalS <= 0 {
 			j.intervalS = 10
 		}
@@ -181,43 +204,64 @@ func (m *Manager) pollDevices(ctx context.Context) {
 
 				if up {
 					_, _ = m.store.Noc.Exec(
-						`UPDATE devices SET status = ?, latency_ms = ?, packet_loss = ?, last_seen_at = ? WHERE id = ?`,
-						newStatus, rttMs, loss, ts, j.id,
+						`UPDATE devices SET status = 'up', latency_ms = ?, packet_loss = 0, last_seen_at = ?, fail_streak = 0, alerted_down = 0 WHERE id = ?`,
+						rttMs, ts, j.id,
 					)
 					_, _ = m.store.Metrics.Exec(
 						`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('device_rtt', ?, ?, ?)`,
 						j.id, ts, rttMs,
 					)
+					m.trackOutage(j.id, j.prevStatus, "up", 0, j.alertedDown, ts)
 				} else {
+					newStreak := j.failStreak + 1
+					newAlerted := j.alertedDown
+					if newStreak >= 3 {
+						newAlerted = true
+					}
+					alertInt := 0
+					if newAlerted {
+						alertInt = 1
+					}
 					_, _ = m.store.Noc.Exec(
-						`UPDATE devices SET status = ?, packet_loss = ? WHERE id = ?`,
-						newStatus, loss, j.id,
+						`UPDATE devices SET status = 'down', packet_loss = 100, fail_streak = ?, alerted_down = ? WHERE id = ?`,
+						newStreak, alertInt, j.id,
 					)
+					m.trackOutage(j.id, j.prevStatus, "down", newStreak, j.alertedDown, ts)
 				}
-
-				m.trackOutage(j.id, j.prevStatus, newStatus, ts)
 			}
 		}()
 	}
 	wg.Wait()
 }
 
-func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, ts int64) {
-	if prevStatus == newStatus {
-		return
-	}
+func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, failStreak int, wasAlerted bool, ts int64) {
 	if newStatus == "down" {
-		_, _ = m.store.Metrics.Exec(
-			`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,
-			deviceID, ts,
-		)
-	} else if newStatus == "up" && prevStatus == "down" {
-		_, _ = m.store.Metrics.Exec(
-			`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE id = (SELECT id FROM outages WHERE device_id = ? AND ended_at = 0 ORDER BY started_at DESC LIMIT 1)`,
-			ts, ts, deviceID,
-		)
+		if prevStatus != "down" {
+			_, _ = m.store.Metrics.Exec(
+				`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,
+				deviceID, ts,
+			)
+		}
+		// Anti-flapping: só dispara alerta após 3 falhas consecutivas
+		if failStreak == 3 && !wasAlerted {
+			m.notifyAlert(deviceID, "ICMP Ping", "down", "", "ALERTA: Equipamento inacessível após 3 testes consecutivos (DOWN)")
+		}
+	} else if newStatus == "up" {
+		if prevStatus == "down" {
+			_, _ = m.store.Metrics.Exec(
+				`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE id = (SELECT id FROM outages WHERE device_id = ? AND ended_at = 0 ORDER BY started_at DESC LIMIT 1)`,
+				ts, ts, deviceID,
+			)
+		}
+		if wasAlerted {
+			downtime := ""
+			var dur int64
+			if err := m.store.Metrics.QueryRow(`SELECT duration_s FROM outages WHERE device_id = ? AND ended_at > 0 ORDER BY id DESC LIMIT 1`, deviceID).Scan(&dur); err == nil && dur > 0 {
+				downtime = formatDurationS(dur)
+			}
+			m.notifyAlert(deviceID, "ICMP Ping", "up", downtime, "Equipamento voltou a responder (UP)")
+		}
 	}
-	m.notifyTransition(deviceID, prevStatus, newStatus)
 }
 
 func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bool, float64) {

@@ -121,6 +121,7 @@ export default function App() {
   const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
+  const [mouseSvgPos, setMouseSvgPos] = useState<{ x: number; y: number } | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device'; id: number; title: string; x: number; y: number } | null>(null)
@@ -459,6 +460,13 @@ export default function App() {
             setCanvasCtx({ screenX: e.clientX, screenY: e.clientY, mapX, mapY })
           }}
         onMouseMove={(e) => {
+          if (linkingFromNodeId != null) {
+            const rect = e.currentTarget.getBoundingClientRect()
+            setMouseSvgPos({
+              x: (e.clientX - rect.left - pan.x) / zoom,
+              y: (e.clientY - rect.top - pan.y) / zoom
+            })
+          }
           if (draggingGroup.current && topo) {
             const dx = (e.clientX - draggingGroup.current.startX) / zoom
             const dy = (e.clientY - draggingGroup.current.startY) / zoom
@@ -614,6 +622,22 @@ export default function App() {
               </g>
             ))}
 
+            {linkingFromNodeId != null && mouseSvgPos && (() => {
+              const src = nodeById.get(linkingFromNodeId)
+              if (!src) return null
+              return (
+                <line
+                  x1={src.x * SPREAD}
+                  y1={src.y * SPREAD}
+                  x2={mouseSvgPos.x}
+                  y2={mouseSvgPos.y}
+                  stroke="#38bdf8"
+                  strokeWidth={2}
+                  strokeDasharray="6 4"
+                  style={{ pointerEvents: 'none' }}
+                />
+              )
+            })()}
             {topo?.links.map((l) => {
               const src = nodeById.get(l.src_node_id)
               const dst = nodeById.get(l.dst_node_id)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,12 +37,22 @@ func (s *Server) handleDeviceSSHWS(w http.ResponseWriter, r *http.Request) {
 
 	var username, password, sshKey string
 	var pEnc, kEnc []byte
-	if err := s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&username, &pEnc, &kEnc); err == nil {
+	var keyID sql.NullInt64
+	if err := s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc, ssh_key_id FROM device_credentials WHERE device_id = ?`, devID).Scan(&username, &pEnc, &kEnc, &keyID); err == nil {
 		if dec, derr := s.cipher.Decrypt(pEnc); derr == nil {
 			password = string(dec)
 		}
-		if dec, derr := s.cipher.Decrypt(kEnc); derr == nil {
-			sshKey = string(dec)
+		if len(kEnc) > 0 {
+			if dec, derr := s.cipher.Decrypt(kEnc); derr == nil {
+				sshKey = string(dec)
+			}
+		} else if keyID.Valid && keyID.Int64 > 0 {
+			var gkEnc []byte
+			if err := s.store.Noc.QueryRow(`SELECT key_enc FROM ssh_keys WHERE id = ?`, keyID.Int64).Scan(&gkEnc); err == nil {
+				if dec, derr := s.cipher.Decrypt(gkEnc); derr == nil {
+					sshKey = string(dec)
+				}
+			}
 		}
 	}
 

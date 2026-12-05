@@ -49,8 +49,8 @@ export function SparklineTooltip({ type, id, title, x, y }: Props) {
     }
   }, [type, id])
 
-  const w = 180
-  const h = 44
+  const w = 270
+  const h = 74
   const maxLink = Math.max(1000, ...rx, ...tx)
   const maxRtt = Math.max(1, ...rtt)
 
@@ -58,21 +58,24 @@ export function SparklineTooltip({ type, id, title, x, y }: Props) {
     <div
       style={{
         position: 'fixed',
-        left: Math.min(window.innerWidth - 220, x + 14),
-        top: Math.min(window.innerHeight - 120, y + 14),
+        left: Math.min(window.innerWidth - 310, x + 14),
+        top: Math.min(window.innerHeight - 150, y + 14),
         background: 'var(--noc-panel, rgba(9, 17, 34, 0.96))',
         border: '1px solid var(--noc-border, #334155)',
         borderRadius: 8,
-        padding: '8px 10px',
+        padding: '10px 12px',
         pointerEvents: 'none',
         zIndex: 45,
         boxShadow: '0 8px 20px rgba(0,0,0,0.28)',
         fontSize: 11,
         color: 'var(--noc-text, #e2e8f0)',
-        minWidth: 190
+        minWidth: 290
       }}
     >
-      <div style={{ fontWeight: 600, color: '#cbd5e1', marginBottom: 4 }}>{title}</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <span style={{ fontWeight: 600 }}>{title}</span>
+        <span style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>Últimas 6h</span>
+      </div>
       {type === 'link' ? (
         rx.length === 0 && tx.length === 0 ? (
           <div style={{ color: '#64748b', fontSize: 10 }}>Sem histórico ainda</div>

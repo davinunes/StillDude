@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS devices (
     last_seen_at    INTEGER DEFAULT 0,
     latency_ms      REAL DEFAULT 0,
     packet_loss     REAL DEFAULT 0,
+    fail_streak     INTEGER NOT NULL DEFAULT 0,
+    alerted_down    INTEGER NOT NULL DEFAULT 0,
 
     -- Metadados de migração do The Dude (opcional)
     legacy_dude_id  INTEGER,
@@ -49,12 +51,20 @@ CREATE INDEX IF NOT EXISTS idx_devices_legacy ON devices(legacy_dude_id);
 -- ============================================================================
 -- 2. COFRE TÉCNICO CRIPTOGRAFADO (Credenciais por dispositivo)
 -- ============================================================================
+CREATE TABLE IF NOT EXISTS ssh_keys (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT NOT NULL UNIQUE,
+    key_enc         BLOB NOT NULL,
+    created_at      INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS device_credentials (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     device_id       INTEGER NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
     username        TEXT DEFAULT '',
     password_enc    BLOB, -- Criptografado com AES-256-GCM
     ssh_key_enc     BLOB, -- Chave privada SSH criptografada com AES-256-GCM
+    ssh_key_id      INTEGER REFERENCES ssh_keys(id) ON DELETE SET NULL,
     ssh_pass_enc    BLOB, -- Passphrase da chave SSH (se houver)
     enable_pass_enc BLOB, -- Senha enable (Cisco/Huawei/OLT)
     updated_at      INTEGER NOT NULL

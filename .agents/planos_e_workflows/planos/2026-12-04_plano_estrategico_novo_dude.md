@@ -107,6 +107,24 @@ Ferramenta de migração capaz de ler um arquivo `dude.db` (SQLite) original:
 - Testes de estresse (500+ dispositivos, 1.000+ links em 5s de polling em Alpine Linux).
 - Build final da imagem Docker pronta para produção.
 
+### Etapa 7: Serviços (Probes), Anti-Flapping, Chaves SSH Globais & UX de Links
+- **Probes / Serviços (`probes` + `device_probes`):** ICMP, TCP, HTTP, SNMP OID com regra **anti-flapping** (`min_fail_streak = 3` falhas consecutivas antes de disparar alerta Telegram/Webhook).
+- **Cofre Reutilizável de Chaves SSH (`ssh_keys`):** cadastro global e seleção rápida nos dispositivos.
+- **UX de Conexão:** linha elástica presa ao ponteiro do mouse ao clicar em *Conectar Cabo* / *Agregar Link*, e **Links Agregados (LAGs)** com destaque visual (anel/cor) e soma de tráfego.
+- **Minigráfico (Sparkline):** janela ampliada com visão das últimas **6 horas**.
+
+### Etapa 8: Tipos de Dispositivo, Repositório de Imagens, Tools & Configurações Globais
+- **Repositório de Imagens (`/data/assets`):** upload e galeria de ícones/imagens (PNG/SVG/JPG) estilo The Dude + ícones SVG nativos.
+- **Tipos de Dispositivos Customizáveis:** shape, cor, tamanho, imagem e **Templates de Serviços/Tools/Functions** exibidos conforme o tipo do equipamento.
+- **Menu de Configurações Globais:** intervalos padrão, retenção, anti-flapping global, backup/restore do banco e chaves.
+- **Fechamento completo do Importador `dude.db`** + criação 100% do zero sem depender do Dude.
+
+### Etapa 9: Pós-Dude (Sidebar Retrátil, Tenants, Camadas & Enriquecimento)
+- **Sidebar Retrátil:** navegação inspirada no The Dude (árvore de Mapas, Devices, Probes, Gráficos) sem poluir a tela.
+- **Tenants:** agrupamento de mapas por cliente/operação, mantendo suporte a conexões inter-tenants.
+- **Camadas (Layers) & Dependência Pai/Filho:** separação de camada física/lógica e supressão inteligente de alertas quando o dispositivo pai cair.
+- **Enriquecimento de Cadastros:** rodada dedicada para detalhar atributos técnicos de cada elemento (Device, Link, Rede, Nuvem, Zona).
+
 ---
 
 ## 5. Decisões Arquiteturais Definidas

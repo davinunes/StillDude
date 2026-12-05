@@ -64,12 +64,20 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
 		r.Delete("/links/{linkID}", s.handleDeleteLink)
 
-		// Métricas (Sparkline) e Canais de Alarme (Telegram/Webhook)
+		// Métricas (Sparkline 6h), Canais de Alarme, Chaves SSH Globais e Probes
 		r.Get("/metrics/sparkline", s.handleSparkline)
 		r.Get("/channels", s.handleListChannels)
 		r.Post("/channels", s.handleCreateChannel)
 		r.Delete("/channels/{channelID}", s.handleDeleteChannel)
 		r.Post("/channels/{channelID}/test", s.handleTestChannel)
+		r.Get("/ssh-keys", s.handleListSSHKeys)
+		r.Post("/ssh-keys", s.handleCreateSSHKey)
+		r.Delete("/ssh-keys/{keyID}", s.handleDeleteSSHKey)
+		r.Get("/probes", s.handleListProbes)
+		r.Post("/probes", s.handleCreateProbe)
+		r.Get("/devices/{deviceID}/probes", s.handleListDeviceProbes)
+		r.Post("/devices/{deviceID}/probes", s.handleAddDeviceProbe)
+		r.Delete("/device-probes/{dpID}", s.handleDeleteDeviceProbe)
 
 		// Importador do The Dude (dude.db) e manutenção
 		r.Post("/import/dude", s.handleImportDude)
@@ -561,10 +569,16 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	var username string
 	var hasPass, hasKey bool
 	var pEnc, kEnc []byte
-	if err := s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&username, &pEnc, &kEnc); err == nil {
+	var sshKeyID sql.NullInt64
+	if err := s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc, ssh_key_id FROM device_credentials WHERE device_id = ?`, devID).Scan(&username, &pEnc, &kEnc, &sshKeyID); err == nil {
 		hasPass = len(pEnc) > 0
 		hasKey = len(kEnc) > 0
-		d.HasCreds = username != "" || hasPass || hasKey
+		d.HasCreds = username != "" || hasPass || hasKey || (sshKeyID.Valid && sshKeyID.Int64 > 0)
+	}
+	var keyIDVal *int64
+	if sshKeyID.Valid {
+		v := sshKeyID.Int64
+		keyIDVal = &v
 	}
 
 	mapNames := make([]string, 0)
@@ -583,6 +597,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		"username":     username,
 		"has_password": hasPass,
 		"has_ssh_key":  hasKey,
+		"ssh_key_id":   keyIDVal,
 		"maps":         mapNames,
 	})
 }
@@ -608,6 +623,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		Username      string `json:"username"`
 		Password      string `json:"password"`
 		SSHKey        string `json:"ssh_key"`
+		SSHKeyID      *int64 `json:"ssh_key_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -639,10 +655,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Username != "" || req.Password != "" || req.SSHKey != "" {
+	if req.Username != "" || req.Password != "" || req.SSHKey != "" || req.SSHKeyID != nil {
 		var curUser string
 		var pEnc, kEnc []byte
-		_ = s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc FROM device_credentials WHERE device_id = ?`, devID).Scan(&curUser, &pEnc, &kEnc)
+		var curKeyID sql.NullInt64
+		_ = s.store.Noc.QueryRow(`SELECT username, password_enc, ssh_key_enc, ssh_key_id FROM device_credentials WHERE device_id = ?`, devID).Scan(&curUser, &pEnc, &kEnc, &curKeyID)
 		if req.Username != "" {
 			curUser = req.Username
 		}
@@ -652,15 +669,26 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		if req.SSHKey != "" {
 			kEnc, _ = s.cipher.Encrypt([]byte(req.SSHKey))
 		}
+		var newKeyID any
+		if req.SSHKeyID != nil {
+			if *req.SSHKeyID > 0 {
+				newKeyID = *req.SSHKeyID
+			} else {
+				newKeyID = nil
+			}
+		} else if curKeyID.Valid {
+			newKeyID = curKeyID.Int64
+		}
 		if _, cerr := s.store.Noc.Exec(`
-			INSERT INTO device_credentials (device_id, username, password_enc, ssh_key_enc, updated_at)
-			VALUES (?, ?, ?, ?, ?)
+			INSERT INTO device_credentials (device_id, username, password_enc, ssh_key_enc, ssh_key_id, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(device_id) DO UPDATE SET
 				username     = excluded.username,
 				password_enc = excluded.password_enc,
 				ssh_key_enc  = excluded.ssh_key_enc,
+				ssh_key_id   = excluded.ssh_key_id,
 				updated_at   = excluded.updated_at`,
-			devID, curUser, pEnc, kEnc, time.Now().Unix(),
+			devID, curUser, pEnc, kEnc, newKeyID, time.Now().Unix(),
 		); cerr != nil {
 			writeErr(w, http.StatusInternalServerError, cerr.Error())
 			return
@@ -834,10 +862,11 @@ func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cutoff6h := time.Now().Unix() - 6*3600
 	querySeries := func(st string) []float64 {
 		rows, qerr := s.store.Metrics.Query(
-			`SELECT val FROM metrics_raw WHERE source_type = ? AND source_id = ? ORDER BY ts DESC LIMIT 30`,
-			st, id,
+			`SELECT AVG(val) FROM metrics_raw WHERE source_type = ? AND source_id = ? AND ts >= ? GROUP BY (ts / 300) ORDER BY ts ASC`,
+			st, id, cutoff6h,
 		)
 		if qerr != nil {
 			return nil
@@ -849,10 +878,6 @@ func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 			if rows.Scan(&v) == nil {
 				pts = append(pts, v)
 			}
-		}
-		// Inverter para ordem cronológica
-		for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {
-			pts[i], pts[j] = pts[j], pts[i]
 		}
 		return pts
 	}
@@ -955,7 +980,7 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "erro ao descriptografar URL")
 		return
 	}
-	payload := poller.RenderAlertPayload(body, "NOC-TESTE", "127.0.0.1", "UP", "2m 15s", "Link Borda Teste", "Teste de alarme do NOC Topology")
+	payload := poller.RenderAlertPayload(body, "NOC-TESTE", "127.0.0.1", "ICMP Ping", "UP", "2m 15s", "Link Borda Teste", "Teste de alarme do NOC Topology")
 
 	client := &http.Client{Timeout: 6 * time.Second}
 	resp, err := client.Post(string(decURL), "application/json", bytes.NewBufferString(payload))
@@ -989,5 +1014,177 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleListSSHKeys(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, created_at FROM ssh_keys ORDER BY name ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, createdAt int64
+		var name string
+		if rows.Scan(&id, &name, &createdAt) == nil {
+			out = append(out, map[string]any{"id": id, "name": name, "created_at": createdAt})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateSSHKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name       string `json:"name"`
+		PrivateKey string `json:"private_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.PrivateKey) == "" {
+		writeErr(w, http.StatusBadRequest, "name e private_key são obrigatórios")
+		return
+	}
+	keyEnc, err := s.cipher.Encrypt([]byte(req.PrivateKey))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "erro ao criptografar chave")
+		return
+	}
+	res, err := s.store.Noc.Exec(`INSERT INTO ssh_keys (name, key_enc, created_at) VALUES (?, ?, ?)`, strings.TrimSpace(req.Name), keyEnc, time.Now().Unix())
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": strings.TrimSpace(req.Name)})
+}
+
+func (s *Server) handleDeleteSSHKey(w http.ResponseWriter, r *http.Request) {
+	keyID, err := strconv.ParseInt(chi.URLParam(r, "keyID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "keyID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM ssh_keys WHERE id = ?`, keyID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleListProbes(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, probe_type, config_json, interval_s, builtin FROM probes ORDER BY builtin DESC, name ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, intervalS, builtin int64
+		var name, pType, cfg string
+		if rows.Scan(&id, &name, &pType, &cfg, &intervalS, &builtin) == nil {
+			out = append(out, map[string]any{
+				"id":          id,
+				"name":        name,
+				"probe_type":  pType,
+				"config_json": cfg,
+				"interval_s":  intervalS,
+				"builtin":     builtin == 1,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name       string `json:"name"`
+		ProbeType  string `json:"probe_type"`
+		ConfigJSON string `json:"config_json"`
+		IntervalS  int    `json:"interval_s"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || req.ProbeType == "" {
+		writeErr(w, http.StatusBadRequest, "name e probe_type são obrigatórios")
+		return
+	}
+	if req.IntervalS <= 0 {
+		req.IntervalS = 15
+	}
+	if req.ConfigJSON == "" {
+		req.ConfigJSON = "{}"
+	}
+	res, err := s.store.Noc.Exec(`INSERT INTO probes (name, probe_type, config_json, interval_s, builtin) VALUES (?, ?, ?, ?, 0)`, strings.TrimSpace(req.Name), req.ProbeType, req.ConfigJSON, req.IntervalS)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	rows, err := s.store.Noc.Query(`
+		SELECT dp.id, dp.probe_id, p.name, p.probe_type, dp.status, dp.last_value, dp.last_error, dp.fail_streak, dp.last_check_at
+		FROM device_probes dp
+		JOIN probes p ON p.id = dp.probe_id
+		WHERE dp.device_id = ?
+		ORDER BY p.name ASC`, devID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, probeID, failStreak, lastCheck int64
+		var name, pType, status, lastVal, lastErr string
+		if rows.Scan(&id, &probeID, &name, &pType, &status, &lastVal, &lastErr, &failStreak, &lastCheck) == nil {
+			out = append(out, map[string]any{
+				"id":            id,
+				"probe_id":      probeID,
+				"name":          name,
+				"probe_type":    pType,
+				"status":        status,
+				"last_value":    lastVal,
+				"last_error":    lastErr,
+				"fail_streak":   failStreak,
+				"last_check_at": lastCheck,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleAddDeviceProbe(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var req struct {
+		ProbeID int64 `json:"probe_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ProbeID <= 0 {
+		writeErr(w, http.StatusBadRequest, "probe_id é obrigatório")
+		return
+	}
+	res, err := s.store.Noc.Exec(`INSERT OR IGNORE INTO device_probes (device_id, probe_id, enabled) VALUES (?, ?, 1)`, devID, req.ProbeID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (s *Server) handleDeleteDeviceProbe(w http.ResponseWriter, r *http.Request) {
+	dpID, err := strconv.ParseInt(chi.URLParam(r, "dpID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "dpID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM device_probes WHERE id = ?`, dpID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

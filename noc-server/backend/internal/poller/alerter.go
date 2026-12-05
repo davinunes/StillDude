@@ -39,14 +39,18 @@ func formatDurationS(sec int64) string {
 }
 
 // RenderAlertPayload substitui variáveis de template com escape JSON seguro.
-func RenderAlertPayload(body, devName, devIP, status, downtime, notes, msg string) string {
+func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes, msg string) string {
 	emoji := "🔴🔴"
 	if strings.EqualFold(status, "up") {
 		emoji = "✅🟢"
 	}
+	if probeName == "" {
+		probeName = "ICMP Ping"
+	}
 	out := body
 	out = strings.ReplaceAll(out, "{{.DeviceName}}", jsonInnerEscape(devName))
 	out = strings.ReplaceAll(out, "{{.DeviceIP}}", jsonInnerEscape(devIP))
+	out = strings.ReplaceAll(out, "{{.ProbeName}}", jsonInnerEscape(probeName))
 	out = strings.ReplaceAll(out, "{{.Status}}", jsonInnerEscape(strings.ToUpper(status)))
 	out = strings.ReplaceAll(out, "{{.Emoji}}", jsonInnerEscape(emoji))
 	out = strings.ReplaceAll(out, "{{.Downtime}}", jsonInnerEscape(downtime))
@@ -55,24 +59,10 @@ func RenderAlertPayload(body, devName, devIP, status, downtime, notes, msg strin
 	return out
 }
 
-func (m *Manager) notifyTransition(deviceID int64, prevStatus, newStatus string) {
-	if prevStatus == newStatus || (prevStatus == "unknown" && newStatus == "up") {
-		return
-	}
-
+func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg string) {
 	var devName, devIP, notes string
 	if err := m.store.Noc.QueryRow(`SELECT name, primary_ip, notes FROM devices WHERE id = ?`, deviceID).Scan(&devName, &devIP, &notes); err != nil {
 		return
-	}
-
-	downtime := ""
-	msg := "ALERTA: Equipamento inacessível (DOWN)"
-	if newStatus == "up" {
-		msg = "Equipamento voltou a responder (UP)"
-		var dur int64
-		if err := m.store.Metrics.QueryRow(`SELECT duration_s FROM outages WHERE device_id = ? AND ended_at > 0 ORDER BY id DESC LIMIT 1`, deviceID).Scan(&dur); err == nil && dur > 0 {
-			downtime = formatDurationS(dur)
-		}
 	}
 
 	rows, err := m.store.Noc.Query(`SELECT id, channel_type, url_enc, method, body_template FROM notification_channels WHERE enabled = 1`)
@@ -106,7 +96,7 @@ func (m *Manager) notifyTransition(deviceID int64, prevStatus, newStatus string)
 	go func() {
 		client := &http.Client{Timeout: 6 * time.Second}
 		for _, ch := range list {
-			payload := RenderAlertPayload(ch.body, devName, devIP, newStatus, downtime, notes, msg)
+			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg)
 
 			method := ch.method
 			if method == "" {

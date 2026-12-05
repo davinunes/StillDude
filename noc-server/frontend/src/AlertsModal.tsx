@@ -94,7 +94,7 @@ export function AlertsModal({ onClose }: Props) {
         )}
 
         <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 10, lineHeight: 1.5 }}>
-          Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
+          Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.ProbeName}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
         </div>
 
         <button onClick={create} style={{ width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}>

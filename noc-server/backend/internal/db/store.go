@@ -41,6 +41,11 @@ func Open(dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("erro ao aplicar schema de noc.db: %w", err)
 	}
 
+	// Migrações idempotentes para bancos já existentes
+	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN fail_streak INTEGER NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN alerted_down INTEGER NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`ALTER TABLE device_credentials ADD COLUMN ssh_key_id INTEGER REFERENCES ssh_keys(id) ON DELETE SET NULL`)
+
 	metricsDB, err := openSQLite(metricsPath)
 	if err != nil {
 		_ = nocDB.Close()
@@ -104,6 +109,7 @@ func (s *Store) seedDefaults() error {
 		{"SSH (TCP 22)", "tcp", `{"port":22,"timeout_ms":2000}`, 30},
 		{"Winbox (TCP 8291)", "tcp", `{"port":8291,"timeout_ms":2000}`, 30},
 		{"HTTP (TCP 80)", "http", `{"port":80,"path":"/","expected_code":200}`, 30},
+		{"HTTPS (TCP 443)", "tcp", `{"port":443,"timeout_ms":2000}`, 30},
 	}
 
 	for _, p := range defaultProbes {
