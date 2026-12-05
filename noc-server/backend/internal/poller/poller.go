@@ -473,9 +473,14 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 				lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
 			)
 		} else {
+			lagID := -lt.linkID
 			_, _ = m.store.Noc.Exec(
 				`UPDATE lags SET rx_bps = ?, tx_bps = ? WHERE id = ?`,
-				rxBps, txBps, -lt.linkID,
+				rxBps, txBps, lagID,
+			)
+			_, _ = m.store.Metrics.Exec(
+				`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('lag_rx', ?, ?, ?), ('lag_tx', ?, ?, ?)`,
+				lagID, ts, rxBps, lagID, ts, txBps,
 			)
 		}
 	}

@@ -769,6 +769,7 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		SrcIfName      string  `json:"src_if_name"`
+		DstIfName      string  `json:"dst_if_name"`
 		SrcIfIndex     *int    `json:"src_if_index"`
 		MasterDeviceID *int64  `json:"master_device_id"`
 		SpeedMbps      int     `json:"speed_mbps"`
@@ -780,16 +781,16 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SrcIfIndex != nil || req.MasterDeviceID != nil {
 		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), speed_mbps = ?, curve_offset = ? WHERE id = ?`,
-			req.SrcIfName, req.SrcIfIndex, req.MasterDeviceID, req.SpeedMbps, req.CurveOffset, linkID,
+			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), master_device_id = COALESCE(?, master_device_id), speed_mbps = ?, curve_offset = ? WHERE id = ?`,
+			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.MasterDeviceID, req.SpeedMbps, req.CurveOffset, linkID,
 		); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	} else {
 		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, speed_mbps = ?, curve_offset = ? WHERE id = ?`,
-			req.SrcIfName, req.SpeedMbps, req.CurveOffset, linkID,
+			`UPDATE links SET src_if_name = ?, dst_if_name = ?, speed_mbps = ?, curve_offset = ? WHERE id = ?`,
+			req.SrcIfName, req.DstIfName, req.SpeedMbps, req.CurveOffset, linkID,
 		); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -930,6 +931,13 @@ func (s *Server) handleSparkline(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"rx": querySeries("link_rx"),
 			"tx": querySeries("link_tx"),
+		})
+		return
+	}
+	if kind == "lag" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"rx": querySeries("lag_rx"),
+			"tx": querySeries("lag_tx"),
 		})
 		return
 	}

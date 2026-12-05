@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 
 interface Props {
-  type: 'link' | 'device'
+  type: 'link' | 'device' | 'lag'
   id: number
   title: string
   x: number
   y: number
+  childrenLinks?: { label: string; rx: number; tx: number }[]
 }
 
 function buildPoints(vals: number[], w: number, h: number, maxVal: number): string {
@@ -20,7 +21,7 @@ function buildPoints(vals: number[], w: number, h: number, maxVal: number): stri
     .join(' ')
 }
 
-function fmtVal(type: 'link' | 'device', v: number): string {
+function fmtVal(type: 'link' | 'device' | 'lag', v: number): string {
   if (type === 'device') return `${v.toFixed(1)} ms`
   if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)} Gbps`
   if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)} Mbps`
@@ -28,7 +29,7 @@ function fmtVal(type: 'link' | 'device', v: number): string {
   return `${Math.round(v)} bps`
 }
 
-export function SparklineTooltip({ type, id, title, x, y }: Props) {
+export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props) {
   const [rx, setRx] = useState<number[]>([])
   const [tx, setTx] = useState<number[]>([])
   const [rtt, setRtt] = useState<number[]>([])
@@ -76,7 +77,7 @@ export function SparklineTooltip({ type, id, title, x, y }: Props) {
         <span style={{ fontWeight: 600 }}>{title}</span>
         <span style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>Últimas 6h</span>
       </div>
-      {type === 'link' ? (
+      {type === 'link' || type === 'lag' ? (
         rx.length === 0 && tx.length === 0 ? (
           <div style={{ color: '#64748b', fontSize: 10 }}>Sem histórico ainda</div>
         ) : (
@@ -86,8 +87,8 @@ export function SparklineTooltip({ type, id, title, x, y }: Props) {
               <polyline fill="none" stroke="#34d399" strokeWidth={1.6} points={buildPoints(tx, w, h, maxLink)} />
             </svg>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10 }}>
-              <span style={{ color: '#38bdf8' }}>↓ {fmtVal('link', rx[rx.length - 1] ?? 0)}</span>
-              <span style={{ color: '#34d399' }}>↑ {fmtVal('link', tx[tx.length - 1] ?? 0)}</span>
+              <span style={{ color: '#38bdf8' }}>↓ {fmtVal(type, rx[rx.length - 1] ?? 0)}</span>
+              <span style={{ color: '#34d399' }}>↑ {fmtVal(type, tx[tx.length - 1] ?? 0)}</span>
             </div>
           </>
         )
@@ -103,6 +104,16 @@ export function SparklineTooltip({ type, id, title, x, y }: Props) {
             <span style={{ color: '#94a3b8' }}>Max: {fmtVal('device', Math.max(...rtt))}</span>
           </div>
         </>
+      )}
+      {childrenLinks && childrenLinks.length > 0 && (
+        <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--noc-border, #334155)', fontSize: 10 }}>
+          {childrenLinks.map((cl, idx) => (
+            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 2 }}>
+              <span style={{ color: 'var(--noc-muted, #94a3b8)' }}>{cl.label}</span>
+              <span style={{ color: '#38bdf8' }}>↓{fmtVal('link', cl.rx)} ↑{fmtVal('link', cl.tx)}</span>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   )

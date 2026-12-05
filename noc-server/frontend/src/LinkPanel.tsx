@@ -5,6 +5,7 @@ interface LinkItem {
   master_device_id?: number | null
   src_if_index?: number
   src_if_name: string
+  dst_if_name: string
   speed_mbps: number
   curve_offset: number
   rx_bps: number
@@ -45,6 +46,7 @@ const inputStyle: React.CSSProperties = {
 
 export function LinkPanel({ link, onClose, onChanged }: Props) {
   const [ifName, setIfName] = useState(link.src_if_name)
+  const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
   const [ifIndex, setIfIndex] = useState<number>(link.src_if_index || 0)
   const [masterDevId, setMasterDevId] = useState<number>(link.master_device_id || 0)
   const [speed, setSpeed] = useState(link.speed_mbps)
@@ -56,13 +58,14 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
 
   useEffect(() => {
     setIfName(link.src_if_name)
+    setDstIfName(link.dst_if_name || '')
     setIfIndex(link.src_if_index || 0)
     setMasterDevId(link.master_device_id || 0)
     setSpeed(link.speed_mbps)
     setCurve(link.curve_offset)
     setInterfaces([])
     setErrMsg(null)
-  }, [link.id, link.src_if_name, link.src_if_index, link.master_device_id, link.speed_mbps, link.curve_offset])
+  }, [link.id, link.src_if_name, link.dst_if_name, link.src_if_index, link.master_device_id, link.speed_mbps, link.curve_offset])
 
   useEffect(() => {
     fetch('/api/devices')
@@ -98,6 +101,7 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         src_if_name: ifName,
+        dst_if_name: dstIfName,
         src_if_index: ifIndex,
         master_device_id: masterDevId || null,
         speed_mbps: speed,
@@ -182,8 +186,16 @@ export function LinkPanel({ link, onClose, onChanged }: Props) {
         </>
       )}
 
-      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Interface</label>
-      <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Origem (SNMP)</label>
+          <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} placeholder="ex: sfp1" />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Destino (Nota)</label>
+          <input style={inputStyle} value={dstIfName} onChange={(e) => setDstIfName(e.target.value)} placeholder="ex: eth1" />
+        </div>
+      </div>
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Velocidade (Mbps)</label>
       <input type="number" style={inputStyle} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />

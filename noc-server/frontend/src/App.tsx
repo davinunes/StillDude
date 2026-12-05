@@ -134,7 +134,7 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
   const [linkCtx, setLinkCtx] = useState<{ x: number; y: number; link: Link } | null>(null)
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
-  const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device'; id: number; title: string; x: number; y: number } | null>(null)
+  const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[] } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
@@ -522,7 +522,8 @@ export default function App() {
             const dx = dc.dstX - dc.srcX
             const dy = dc.dstY - dc.srcY
             const len = Math.hypot(dx, dy) || 1
-            const newOffset = Math.round((2 * ((mxMouse - midX) * (-dy / len) + (myMouse - midY) * (dx / len))) / 5) * 5
+            let newOffset = Math.round((2 * ((mxMouse - midX) * (-dy / len) + (myMouse - midY) * (dx / len))) / 5) * 5
+            if (newOffset === 0) newOffset = 1
             setTopo({
               ...topo,
               links: topo.links.map((l) => (l.id === dc.linkId ? { ...l, curve_offset: newOffset } : l))
@@ -573,16 +574,20 @@ export default function App() {
           }
         }}
         onMouseUp={() => {
+          let waitPatch = false
           if (draggingLinkCurve.current && topo) {
             const dc = draggingLinkCurve.current
             if (dc.moved) {
               const lk = topo.links.find((l) => l.id === dc.linkId)
               if (lk) {
+                waitPatch = true
                 fetch(`/api/links/${lk.id}`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ src_if_name: lk.src_if_name, speed_mbps: lk.speed_mbps, curve_offset: lk.curve_offset })
-                }).catch(() => {})
+                  body: JSON.stringify({ src_if_name: lk.src_if_name, dst_if_name: lk.dst_if_name || '', speed_mbps: lk.speed_mbps, curve_offset: lk.curve_offset })
+                }).finally(() => {
+                  draggingLinkCurve.current = null
+                })
               }
             }
           }
@@ -609,7 +614,9 @@ export default function App() {
           draggingGroup.current = null
           draggingNode.current = null
           draggingCanvas.current = null
-          setTimeout(() => { draggingLinkCurve.current = null }, 0)
+          if (!waitPatch) {
+            setTimeout(() => { draggingLinkCurve.current = null }, 0)
+          }
         }}
       >
         <svg width="100%" height="100%">
@@ -770,6 +777,16 @@ export default function App() {
                       setSelectedNodeId(null)
                       setSelectedLagId(lagId)
                     }}
+                    onMouseEnter={(e) => {
+                      const lagObj = topo.lags?.find((lg) => lg.id === lagId)
+                      const children = topo.links
+                        .filter((lk) => lk.lag_id === lagId)
+                        .map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
+                      if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
+                        setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                      }
+                    }}
+                    onMouseLeave={() => setHoverItem(null)}
                   >
                     <circle
                       cx={cx}
@@ -792,7 +809,8 @@ export default function App() {
               const { path, midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, off)
               const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
               const trafficStr = hasTraffic ? `↓${formatBps(l.rx_bps)} ↑${formatBps(l.tx_bps)}` : ''
-              const baseLabel = l.src_if_name ? `${l.src_if_name} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
+              const ifPair = l.src_if_name && l.dst_if_name ? `${l.src_if_name}↔${l.dst_if_name}` : (l.src_if_name || l.dst_if_name || '')
+              const baseLabel = ifPair ? `${ifPair} • ${formatSpeed(l.speed_mbps)}` : formatSpeed(l.speed_mbps)
               const topLabel = l.lag_id ? `[LAG] ${baseLabel}` : baseLabel
               const strokeCol = l.oper_status === 'down' ? '#ef4444' : l.lag_id ? (l.lag_color || '#a855f7') : hasTraffic ? '#0284c7' : t.linkIdle
               const boxH = hasTraffic ? 28 : 19
@@ -841,7 +859,17 @@ export default function App() {
                     setCanvasCtx(null)
                     setLinkCtx({ x: e.clientX, y: e.clientY, link: l })
                   }}
-                  onMouseEnter={(e) => setHoverItem({ type: 'link', id: l.id, title: topLabel, x: e.clientX, y: e.clientY })}
+                  onMouseEnter={(e) => {
+                    const lagObj = l.lag_id ? topo.lags?.find((lg) => lg.id === l.lag_id) : undefined
+                    if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
+                      const children = topo.links
+                        .filter((lk) => lk.lag_id === lagObj.id)
+                        .map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
+                      setHoverItem({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                      return
+                    }
+                    setHoverItem({ type: 'link', id: l.id, title: topLabel, x: e.clientX, y: e.clientY })
+                  }}
                   onMouseLeave={() => setHoverItem(null)}
                 >
                   <path d={path} fill="none" stroke="transparent" strokeWidth={12} />
@@ -1341,8 +1369,8 @@ export default function App() {
         </div>
       )}
 
-      {hoverItem && !ctxMenu && !canvasCtx && (
-        <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} />
+      {hoverItem && !ctxMenu && !linkCtx && !canvasCtx && (
+        <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} childrenLinks={hoverItem.childrenLinks} />
       )}
 
       {selectedDevId != null && (
