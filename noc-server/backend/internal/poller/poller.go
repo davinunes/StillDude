@@ -303,7 +303,15 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		FROM links l
 		JOIN devices d ON d.id = l.master_device_id
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
-		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'`)
+		WHERE l.master_device_id IS NOT NULL AND l.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
+		UNION ALL
+		SELECT -lg.id, lg.master_device_id, lg.if_index,
+		       d.primary_ip, d.status,
+		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
+		FROM lags lg
+		JOIN devices d ON d.id = lg.master_device_id
+		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
+		WHERE lg.master_device_id IS NOT NULL AND lg.if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'`)
 	if err != nil {
 		return
 	}
@@ -441,7 +449,9 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 		m.mu.Unlock()
 
 		if !hasPrev {
-			_, _ = m.store.Noc.Exec(`UPDATE links SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
+			if lt.linkID > 0 {
+				_, _ = m.store.Noc.Exec(`UPDATE links SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
+			}
 			continue
 		}
 
@@ -453,14 +463,21 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 		rxBps := calcBps(prev.inOctets, inOctets, dt, prev.is64 && is64)
 		txBps := calcBps(prev.outOctets, outOctets, dt, prev.is64 && is64)
 
-		_, _ = m.store.Noc.Exec(
-			`UPDATE links SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`,
-			rxBps, txBps, operStatus, lt.linkID,
-		)
-		_, _ = m.store.Metrics.Exec(
-			`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx', ?, ?, ?), ('link_tx', ?, ?, ?)`,
-			lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
-		)
+		if lt.linkID > 0 {
+			_, _ = m.store.Noc.Exec(
+				`UPDATE links SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`,
+				rxBps, txBps, operStatus, lt.linkID,
+			)
+			_, _ = m.store.Metrics.Exec(
+				`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx', ?, ?, ?), ('link_tx', ?, ?, ?)`,
+				lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
+			)
+		} else {
+			_, _ = m.store.Noc.Exec(
+				`UPDATE lags SET rx_bps = ?, tx_bps = ? WHERE id = ?`,
+				rxBps, txBps, -lt.linkID,
+			)
+		}
 	}
 }
 

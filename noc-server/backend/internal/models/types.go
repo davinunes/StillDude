@@ -90,10 +90,24 @@ type Link struct {
 	LagColor       string   `json:"lag_color,omitempty"`
 }
 
+// Lag representa um grupo de links agregados com coleta SNMP opcional da interface lógica.
+type Lag struct {
+	ID             int64   `json:"id"`
+	MapID          int64   `json:"map_id"`
+	Name           string  `json:"name"`
+	Color          string  `json:"color"`
+	MasterDeviceID *int64  `json:"master_device_id"`
+	IfIndex        int     `json:"if_index"`
+	IfName         string  `json:"if_name"`
+	RxBps          float64 `json:"rx_bps"`
+	TxBps          float64 `json:"tx_bps"`
+}
+
 // MapTopology agrega tudo que o Canvas precisa para renderizar um mapa de uma só vez.
 type MapTopology struct {
 	Map    Map        `json:"map"`
 	Groups []MapGroup `json:"groups"`
 	Nodes  []MapNode  `json:"nodes"`
 	Links  []Link     `json:"links"`
+	Lags   []Lag      `json:"lags"`
 }

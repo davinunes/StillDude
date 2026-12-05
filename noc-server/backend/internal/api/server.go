@@ -67,6 +67,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
 		r.Delete("/links/{linkID}", s.handleDeleteLink)
 		r.Post("/maps/{mapID}/lags", s.handleCreateLag)
+		r.Patch("/lags/{lagID}", s.handleUpdateLag)
 		r.Delete("/lags/{lagID}", s.handleDeleteLag)
 
 		// Métricas (Sparkline 6h), Canais de Alarme, Chaves SSH Globais e Probes
@@ -248,6 +249,21 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 					l.LagID = &v
 				}
 				topo.Links = append(topo.Links, l)
+			}
+		}
+	}
+
+	// LAGs do mapa
+	lgRows, err := s.store.Noc.Query(`
+		SELECT id, map_id, name, color, master_device_id, if_index, if_name, rx_bps, tx_bps
+		FROM lags WHERE map_id = ?`, mapID)
+	if err == nil {
+		defer lgRows.Close()
+		topo.Lags = make([]models.Lag, 0)
+		for lgRows.Next() {
+			var lg models.Lag
+			if lgRows.Scan(&lg.ID, &lg.MapID, &lg.Name, &lg.Color, &lg.MasterDeviceID, &lg.IfIndex, &lg.IfName, &lg.RxBps, &lg.TxBps) == nil {
+				topo.Lags = append(topo.Lags, lg)
 			}
 		}
 	}
@@ -1248,6 +1264,39 @@ func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.Noc.Exec(`UPDATE links SET lag_id = ? WHERE id = ? AND map_id = ?`, lagID, lid, mapID)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": lagID, "name": req.Name})
+}
+
+func (s *Server) handleUpdateLag(w http.ResponseWriter, r *http.Request) {
+	lagID, err := strconv.ParseInt(chi.URLParam(r, "lagID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "lagID inválido")
+		return
+	}
+	var req struct {
+		Name           string `json:"name"`
+		Color          string `json:"color"`
+		MasterDeviceID *int64 `json:"master_device_id"`
+		IfIndex        int    `json:"if_index"`
+		IfName         string `json:"if_name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = "LAG"
+	}
+	if req.Color == "" {
+		req.Color = "#a855f7"
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE lags SET name = ?, color = ?, master_device_id = ?, if_index = ?, if_name = ? WHERE id = ?`,
+		strings.TrimSpace(req.Name), req.Color, req.MasterDeviceID, req.IfIndex, req.IfName, lagID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleDeleteLag(w http.ResponseWriter, r *http.Request) {

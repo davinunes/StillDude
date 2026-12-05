@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DevicePanel } from './DevicePanel'
 import { LinkPanel } from './LinkPanel'
+import { LagItem, LagPanel } from './LagPanel'
 import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
@@ -71,6 +72,7 @@ interface Topology {
   groups: MapGroup[]
   nodes: MapNode[]
   links: Link[]
+  lags?: LagItem[]
 }
 
 const SPREAD = 1.65
@@ -124,6 +126,7 @@ export default function App() {
   const [importMsg, setImportMsg] = useState<string | null>(null)
   const [selectedDevId, setSelectedDevId] = useState<number | null>(null)
   const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
+  const [selectedLagId, setSelectedLagId] = useState<number | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
   const [aggregatingFromLinkId, setAggregatingFromLinkId] = useState<number | null>(null)
@@ -144,6 +147,7 @@ export default function App() {
   const draggingCanvas = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
   const draggingNode = useRef<{ nodeId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
   const draggingGroup = useRef<{ groupId: number; mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null)
+  const draggingLinkCurve = useRef<{ linkId: number; srcX: number; srcY: number; dstX: number; dstY: number; startClientX: number; startClientY: number; moved: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const loadMaps = (selectLast = false) => {
@@ -176,7 +180,7 @@ export default function App() {
       fetch(`/api/maps/${activeMapId}/topology`)
         .then((r) => r.json())
         .then((data: Topology) => {
-          if (cancelled || draggingNode.current || draggingGroup.current) return
+          if (cancelled || draggingNode.current || draggingGroup.current || draggingLinkCurve.current) return
           setTopo(data)
           if (centerView && data.nodes && data.nodes.length > 0) {
             const xs = data.nodes.map((n) => n.x)
@@ -276,6 +280,7 @@ export default function App() {
   const nodeById = new Map<number, MapNode>()
   topo?.nodes.forEach((n) => nodeById.set(n.id, n))
   const selectedLink = topo?.links.find((l) => l.id === selectedLinkId) ?? null
+  const selectedLag = topo?.lags?.find((lg) => lg.id === selectedLagId) ?? null
   const selectedSpecialNode = topo?.nodes.find((n) => n.id === selectedNodeId && n.node_kind !== 'device') ?? null
   const effectiveCurveOffset = new Map<number, number>()
   if (topo?.links) {
@@ -504,6 +509,26 @@ export default function App() {
             setCanvasCtx({ screenX: e.clientX, screenY: e.clientY, mapX, mapY })
           }}
         onMouseMove={(e) => {
+          if (draggingLinkCurve.current && topo) {
+            const dc = draggingLinkCurve.current
+            if (Math.hypot(e.clientX - dc.startClientX, e.clientY - dc.startClientY) > 4) {
+              dc.moved = true
+            }
+            const rect = e.currentTarget.getBoundingClientRect()
+            const mxMouse = (e.clientX - rect.left - pan.x) / zoom
+            const myMouse = (e.clientY - rect.top - pan.y) / zoom
+            const midX = (dc.srcX + dc.dstX) / 2
+            const midY = (dc.srcY + dc.dstY) / 2
+            const dx = dc.dstX - dc.srcX
+            const dy = dc.dstY - dc.srcY
+            const len = Math.hypot(dx, dy) || 1
+            const newOffset = Math.round((2 * ((mxMouse - midX) * (-dy / len) + (myMouse - midY) * (dx / len))) / 5) * 5
+            setTopo({
+              ...topo,
+              links: topo.links.map((l) => (l.id === dc.linkId ? { ...l, curve_offset: newOffset } : l))
+            })
+            return
+          }
           if (linkingFromNodeId != null || aggregatingFromLinkId != null) {
             const rect = e.currentTarget.getBoundingClientRect()
             setMouseSvgPos({
@@ -548,6 +573,19 @@ export default function App() {
           }
         }}
         onMouseUp={() => {
+          if (draggingLinkCurve.current && topo) {
+            const dc = draggingLinkCurve.current
+            if (dc.moved) {
+              const lk = topo.links.find((l) => l.id === dc.linkId)
+              if (lk) {
+                fetch(`/api/links/${lk.id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ src_if_name: lk.src_if_name, speed_mbps: lk.speed_mbps, curve_offset: lk.curve_offset })
+                }).catch(() => {})
+              }
+            }
+          }
           if (draggingGroup.current && topo) {
             const movedG = topo.groups.find((g) => g.id === draggingGroup.current?.groupId)
             if (movedG) {
@@ -571,6 +609,7 @@ export default function App() {
           draggingGroup.current = null
           draggingNode.current = null
           draggingCanvas.current = null
+          setTimeout(() => { draggingLinkCurve.current = null }, 0)
         }}
       >
         <svg width="100%" height="100%">
@@ -721,17 +760,27 @@ export default function App() {
                 const cy = info.pts.reduce((s, p) => s + p.y, 0) / info.pts.length
                 const maxD = Math.max(...info.pts.map((p) => Math.hypot(p.x - cx, p.y - cy)))
                 return (
-                  <circle
+                  <g
                     key={`lag-ring-${lagId}`}
-                    cx={cx}
-                    cy={cy}
-                    r={Math.max(24, maxD + 16)}
-                    fill="none"
-                    stroke={info.color}
-                    strokeWidth={1.8}
-                    strokeDasharray="5 4"
-                    style={{ pointerEvents: 'none', opacity: 0.8 }}
-                  />
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(null)
+                      setSelectedLagId(lagId)
+                    }}
+                  >
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={Math.max(24, maxD + 16)}
+                      fill="rgba(168, 85, 247, 0.04)"
+                      stroke={info.color}
+                      strokeWidth={selectedLagId === lagId ? 2.6 : 1.8}
+                      strokeDasharray="5 4"
+                    />
+                  </g>
                 )
               })
             })()}
@@ -753,6 +802,7 @@ export default function App() {
                   style={{ cursor: aggregatingFromLinkId ? 'crosshair' : 'pointer' }}
                   onClick={(e) => {
                     e.stopPropagation()
+                    if (draggingLinkCurve.current?.moved) return
                     if (aggregatingFromLinkId != null && aggregatingFromLinkId !== l.id && activeMapId != null) {
                       const lagName = window.prompt('Nome do Link Agregado (LAG):', 'LAG-Backbone') || 'LAG'
                       fetch(`/api/maps/${activeMapId}/lags`, {
@@ -767,7 +817,22 @@ export default function App() {
                     }
                     setSelectedDevId(null)
                     setSelectedNodeId(null)
+                    setSelectedLagId(null)
                     setSelectedLinkId(l.id)
+                  }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0 || aggregatingFromLinkId != null) return
+                    e.stopPropagation()
+                    draggingLinkCurve.current = {
+                      linkId: l.id,
+                      srcX: src.x * SPREAD,
+                      srcY: src.y * SPREAD,
+                      dstX: dst.x * SPREAD,
+                      dstY: dst.y * SPREAD,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      moved: false
+                    }
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault()
@@ -1158,16 +1223,31 @@ export default function App() {
               Agregar Link (LAG) →
             </div>
             {linkCtx.link.lag_id && (
-              <div
-                style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fde68a' }}
-                onClick={() => {
-                  const lid = linkCtx.link.lag_id!
-                  setLinkCtx(null)
-                  fetch(`/api/lags/${lid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
-                }}
-              >
-                Desfazer LAG ({linkCtx.link.lag_name || 'LAG'})
-              </div>
+              <>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#d8b4fe', fontWeight: 600 }}
+                  onClick={() => {
+                    const lid = linkCtx.link.lag_id!
+                    setLinkCtx(null)
+                    setSelectedDevId(null)
+                    setSelectedLinkId(null)
+                    setSelectedNodeId(null)
+                    setSelectedLagId(lid)
+                  }}
+                >
+                  Editar LAG & SNMP ({linkCtx.link.lag_name || 'LAG'})
+                </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fde68a' }}
+                  onClick={() => {
+                    const lid = linkCtx.link.lag_id!
+                    setLinkCtx(null)
+                    fetch(`/api/lags/${lid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+                  }}
+                >
+                  Desfazer LAG ({linkCtx.link.lag_name || 'LAG'})
+                </div>
+              </>
             )}
             <div
               style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fca5a5', borderTop: `1px solid ${t.border}`, marginTop: 2 }}
@@ -1275,6 +1355,9 @@ export default function App() {
       )}
       {selectedLink != null && (
         <LinkPanel link={selectedLink} onClose={() => setSelectedLinkId(null)} onChanged={reloadCurrentTopo} />
+      )}
+      {selectedLag != null && (
+        <LagPanel lag={selectedLag} onClose={() => setSelectedLagId(null)} onChanged={reloadCurrentTopo} />
       )}
       {selectedSpecialNode != null && (
         <NodePanel
