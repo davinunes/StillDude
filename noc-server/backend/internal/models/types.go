@@ -48,17 +48,20 @@ type MapGroup struct {
 	Color  string  `json:"color"`
 }
 
-// MapNode posiciona um Device global dentro de um mapa específico.
+// MapNode posiciona um Device, atalho de submapa (nuvem) ou elemento estático dentro de um mapa.
 type MapNode struct {
-	ID          int64   `json:"id"`
-	MapID       int64   `json:"map_id"`
-	DeviceID    int64   `json:"device_id"`
-	GroupID     *int64  `json:"group_id"`
-	X           float64 `json:"x"`
-	Y           float64 `json:"y"`
-	CustomLabel string  `json:"custom_label"`
-	Badge       string  `json:"badge"`
-	Device      *Device `json:"device,omitempty"`
+	ID            int64   `json:"id"`
+	MapID         int64   `json:"map_id"`
+	NodeKind      string  `json:"node_kind"`
+	DeviceID      *int64  `json:"device_id"`
+	TargetMapID   *int64  `json:"target_map_id"`
+	TargetMapName string  `json:"target_map_name,omitempty"`
+	GroupID       *int64  `json:"group_id"`
+	X             float64 `json:"x"`
+	Y             float64 `json:"y"`
+	CustomLabel   string  `json:"custom_label"`
+	Badge         string  `json:"badge"`
+	Device        *Device `json:"device,omitempty"`
 }
 
 // Link conecta dois MapNodes com suporte a múltiplos cabos paralelos e curvas Bezier.

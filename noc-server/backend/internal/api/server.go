@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -146,22 +147,42 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Nós com dados dos Devices globais
+	// Nós com dados dos Devices globais, atalhos de submapa (nuvens) ou estáticos
 	nRows, err := s.store.Noc.Query(`
-		SELECT mn.id, mn.map_id, mn.device_id, mn.group_id, mn.x, mn.y, mn.custom_label, mn.badge,
+		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''),
+		       mn.group_id, mn.x, mn.y, mn.custom_label, mn.badge,
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
-		JOIN devices d ON d.id = mn.device_id
+		LEFT JOIN devices d ON d.id = mn.device_id
+		LEFT JOIN maps tm ON tm.id = mn.target_map_id
 		WHERE mn.map_id = ?`, mapID)
 	if err == nil {
 		defer nRows.Close()
 		topo.Nodes = make([]models.MapNode, 0)
 		for nRows.Next() {
 			var n models.MapNode
-			var d models.Device
-			if err := nRows.Scan(&n.ID, &n.MapID, &n.DeviceID, &n.GroupID, &n.X, &n.Y, &n.CustomLabel, &n.Badge,
-				&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.Status, &d.LatencyMs, &d.SSHPort, &d.WinboxPort, &d.WebPort); err == nil {
-				n.Device = &d
+			var devID sql.NullInt64
+			var devName, devIP, devType, devVendor, devModel, devStatus sql.NullString
+			var devLat sql.NullFloat64
+			var sshPort, winboxPort, webPort sql.NullInt64
+			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName,
+				&n.GroupID, &n.X, &n.Y, &n.CustomLabel, &n.Badge,
+				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLat, &sshPort, &winboxPort, &webPort); err == nil {
+				if devID.Valid {
+					n.Device = &models.Device{
+						ID:         devID.Int64,
+						Name:       devName.String,
+						PrimaryIP:  devIP.String,
+						DeviceType: devType.String,
+						Vendor:     devVendor.String,
+						Model:      devModel.String,
+						Status:     devStatus.String,
+						LatencyMs:  devLat.Float64,
+						SSHPort:    int(sshPort.Int64),
+						WinboxPort: int(winboxPort.Int64),
+						WebPort:    int(webPort.Int64),
+					}
+				}
 				topo.Nodes = append(topo.Nodes, n)
 			}
 		}

@@ -16,7 +16,10 @@ interface Device {
 
 interface MapNode {
   id: number
-  device_id: number
+  node_kind: 'device' | 'submap' | 'static'
+  device_id: number | null
+  target_map_id?: number | null
+  target_map_name?: string
   x: number
   y: number
   custom_label: string
@@ -350,16 +353,75 @@ export default function App() {
             })}
 
             {topo?.nodes.map((n) => {
+              const handleDown = (e: React.MouseEvent) => {
+                e.stopPropagation()
+                draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
+              }
+
+              if (n.node_kind === 'submap') {
+                const label = n.custom_label || n.target_map_name || 'Submapa'
+                return (
+                  <g
+                    key={n.id}
+                    transform={`translate(${n.x}, ${n.y})`}
+                    style={{ cursor: 'pointer' }}
+                    onMouseDown={handleDown}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      if (n.target_map_id) setActiveMapId(n.target_map_id)
+                    }}
+                  >
+                    <path
+                      d="M -22 10 C -30 10 -34 2 -30 -5 C -27 -11 -20 -13 -15 -10 C -11 -20 4 -22 12 -14 C 19 -17 28 -12 28 -3 C 34 0 33 10 24 10 Z"
+                      fill="#0f172a"
+                      stroke="#818cf8"
+                      strokeWidth={2}
+                    />
+                    <text y={28} textAnchor="middle" fill="#c7d2fe" fontSize={12} fontWeight={600}>
+                      {label}
+                    </text>
+                    <text y={41} textAnchor="middle" fill="#6366f1" fontSize={10}>
+                      Submapa (2x clique)
+                    </text>
+                  </g>
+                )
+              }
+
+              if (n.node_kind === 'static') {
+                const label = (n.custom_label || 'Static').split(/\r?\n/)[0].slice(0, 32)
+                const boxW = Math.max(84, label.length * 7.2 + 20)
+                return (
+                  <g
+                    key={n.id}
+                    transform={`translate(${n.x}, ${n.y})`}
+                    style={{ cursor: 'move' }}
+                    onMouseDown={handleDown}
+                  >
+                    <rect
+                      x={-boxW / 2}
+                      y={-15}
+                      width={boxW}
+                      height={30}
+                      rx={6}
+                      fill="#0f172a"
+                      stroke="#475569"
+                      strokeDasharray="4 3"
+                      strokeWidth={1.5}
+                    />
+                    <text y={4} textAnchor="middle" fill="#cbd5e1" fontSize={11} fontWeight={500}>
+                      {label}
+                    </text>
+                  </g>
+                )
+              }
+
               const color = statusColor(n.device?.status)
               return (
                 <g
                   key={n.id}
                   transform={`translate(${n.x}, ${n.y})`}
                   style={{ cursor: 'move' }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation()
-                    draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
-                  }}
+                  onMouseDown={handleDown}
                 >
                   <circle r={24} fill="#091122" stroke={color} strokeWidth={2.5} />
                   <text y={40} textAnchor="middle" fill="#e2e8f0" fontSize={12} fontWeight={600}>

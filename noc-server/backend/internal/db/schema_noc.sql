@@ -110,17 +110,19 @@ CREATE TABLE IF NOT EXISTS map_groups (
 CREATE TABLE IF NOT EXISTS map_nodes (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     map_id          INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
-    device_id       INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    node_kind       TEXT NOT NULL DEFAULT 'device', -- device | submap | static
+    device_id       INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+    target_map_id   INTEGER REFERENCES maps(id) ON DELETE CASCADE,
     group_id        INTEGER REFERENCES map_groups(id) ON DELETE SET NULL,
     x               REAL NOT NULL DEFAULT 0,
     y               REAL NOT NULL DEFAULT 0,
     custom_label    TEXT DEFAULT '',
-    badge           TEXT DEFAULT '', -- ex: NEW, CORE, BORDA
-    UNIQUE(map_id, device_id) -- Um dispositivo aparece uma vez por mapa (sem duplicar entidade)
+    badge           TEXT DEFAULT '' -- ex: NEW, CORE, BORDA
 );
 
 CREATE INDEX IF NOT EXISTS idx_map_nodes_map ON map_nodes(map_id);
 CREATE INDEX IF NOT EXISTS idx_map_nodes_device ON map_nodes(device_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_map_nodes_unique_dev ON map_nodes(map_id, device_id) WHERE device_id IS NOT NULL;
 
 -- ============================================================================
 -- 5. LINKS / CONEXÕES (Múltiplos cabos paralelos + Curvas Bezier + DDM Óptico)

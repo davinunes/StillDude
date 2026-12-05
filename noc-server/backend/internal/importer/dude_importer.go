@@ -44,6 +44,7 @@ const (
 	tagElemItemType uint32 = 0x105dc7
 	tagElemFirstID  uint32 = 0x105ddb
 	tagElemSecondID uint32 = 0x105ddc
+	tagElemLinkID   uint32 = 0x105ddd
 
 	// Tags Link (Type 31)
 	tagLinkMasterDev uint32 = 0x1055f1
@@ -259,44 +260,87 @@ func ImportDudeDB(dudeDBPath string, store *db.Store, cipher *vault.Cipher) (*Im
 		}
 	}
 
-	// 4. Nós no Mapa (Type 74 cujo itemID aponta para um Device Type 15)
+	// 4. Nós no Mapa (Type 74): Devices (Type 15), Nuvens/Submapas (Type 10) e Estáticos (0xffffffff sem endpoints)
 	elemToNodeID := make(map[uint32]int64)
 	for elemID, elem := range mapElements {
 		dudeMapID, _ := elem.U32(tagElemMapID)
-		dudeItemID, _ := elem.U32(tagElemItemID)
 		newMapID, okMap := mapIDMap[dudeMapID]
-		newDevID, okDev := dudeDevToNewID[dudeItemID]
-		if !okMap || !okDev {
+		if !okMap {
 			continue
 		}
 
+		dudeItemID, okItem := elem.U32(tagElemItemID)
 		x, _ := elem.I32(tagElemX)
 		y, _ := elem.I32(tagElemY)
 
-		res, err := tx.Exec(
-			`INSERT OR IGNORE INTO map_nodes (map_id, device_id, x, y) VALUES (?, ?, ?, ?)`,
-			newMapID, newDevID, float64(x), float64(y),
-		)
-		if err == nil {
-			nodeID, _ := res.LastInsertId()
-			if nodeID == 0 {
-				// Caso já exista (dispositivo duplicado no mesmo mapa do Dude), reutiliza o nó
-				_ = tx.QueryRow(`SELECT id FROM map_nodes WHERE map_id = ? AND device_id = ?`, newMapID, newDevID).Scan(&nodeID)
-			} else {
-				summary.Nodes++
+		// 4a. Dispositivo normal
+		if newDevID, okDev := dudeDevToNewID[dudeItemID]; okDev {
+			res, err := tx.Exec(
+				`INSERT OR IGNORE INTO map_nodes (map_id, node_kind, device_id, x, y) VALUES (?, 'device', ?, ?, ?)`,
+				newMapID, newDevID, float64(x), float64(y),
+			)
+			if err == nil {
+				nodeID, _ := res.LastInsertId()
+				if nodeID == 0 {
+					_ = tx.QueryRow(`SELECT id FROM map_nodes WHERE map_id = ? AND device_id = ?`, newMapID, newDevID).Scan(&nodeID)
+				} else {
+					summary.Nodes++
+				}
+				if nodeID > 0 {
+					elemToNodeID[elemID] = nodeID
+				}
 			}
-			if nodeID > 0 {
-				elemToNodeID[elemID] = nodeID
+			continue
+		}
+
+		// 4b. Atalho para outro Mapa (Nuvem / Submap)
+		if targetMapID, okTarget := mapIDMap[dudeItemID]; okTarget {
+			label := strings.TrimSpace(elem.Str(tagName))
+			res, err := tx.Exec(
+				`INSERT INTO map_nodes (map_id, node_kind, target_map_id, x, y, custom_label) VALUES (?, 'submap', ?, ?, ?, ?)`,
+				newMapID, targetMapID, float64(x), float64(y), label,
+			)
+			if err == nil {
+				if nodeID, _ := res.LastInsertId(); nodeID > 0 {
+					elemToNodeID[elemID] = nodeID
+					summary.Nodes++
+				}
+			}
+			continue
+		}
+
+		// 4c. Elemento Estático (0xffffffff sem endpoints de link)
+		if okItem && dudeItemID == 0xffffffff {
+			firstID, okFirst := elem.U32(tagElemFirstID)
+			secondID, okSecond := elem.U32(tagElemSecondID)
+			if (!okFirst || firstID == 0xffffffff) && (!okSecond || secondID == 0xffffffff) {
+				label := strings.TrimSpace(elem.Str(tagName))
+				if label == "" {
+					label = "Static"
+				}
+				res, err := tx.Exec(
+					`INSERT INTO map_nodes (map_id, node_kind, x, y, custom_label) VALUES (?, 'static', ?, ?, ?)`,
+					newMapID, float64(x), float64(y), label,
+				)
+				if err == nil {
+					if nodeID, _ := res.LastInsertId(); nodeID > 0 {
+						elemToNodeID[elemID] = nodeID
+						summary.Nodes++
+					}
+				}
 			}
 		}
 	}
 
-	// 5. Links (Type 74 cujo itemID aponta para um Link Type 31)
+	// 5. Links (Type 74 cujo tagElemLinkID 0x105ddd aponta para um Link Type 31)
 	// Controla múltiplos cabos entre o mesmo par de nós para aplicar curve_offset automático!
 	pairCount := make(map[string]int)
 	for _, elem := range mapElements {
 		dudeMapID, _ := elem.U32(tagElemMapID)
-		dudeLinkID, _ := elem.U32(tagElemItemID)
+		dudeLinkID, okLinkTag := elem.U32(tagElemLinkID)
+		if !okLinkTag || dudeLinkID == 0xffffffff {
+			continue
+		}
 		linkObj, okLink := links[dudeLinkID]
 		if !okLink {
 			continue
