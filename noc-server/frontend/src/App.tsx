@@ -13,6 +13,7 @@ import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { SearchSelect } from './SearchSelect'
+import { StillDudeLogo } from './StillDudeLogo'
 import { THEMES, ThemeMode } from './theme'
 
 interface NocMap {
@@ -443,7 +444,15 @@ export default function App() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <strong style={{ color: theme === 'dark' ? '#38bdf8' : '#0284c7', letterSpacing: 1 }}>NOC TOPOLOGY</strong>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <StillDudeLogo size={28} />
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.05 }}>
+              <strong style={{ color: theme === 'dark' ? '#F1F5F9' : '#0f172a', fontSize: 14, letterSpacing: 0.4 }}>
+                Still<span style={{ color: '#22D3EE' }}>Dude</span>
+              </strong>
+              <span style={{ fontSize: 9, color: '#A855F7', letterSpacing: 1.1, fontWeight: 600 }}>NOC TOPOLOGY</span>
+            </div>
+          </div>
           <select
             value={activeMapId ?? ''}
             onChange={(e) => setActiveMapId(Number(e.target.value))}
