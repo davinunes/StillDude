@@ -22,6 +22,7 @@ import { LoginModal, AuthUser } from './LoginModal'
 import { UsersModal } from './UsersModal'
 import { DevicesModal } from './DevicesModal'
 import { OutagesModal } from './OutagesModal'
+import { parseCoordPair } from './coordParser'
 import { playAlertSound } from './soundAlert'
 import { SearchSelect } from './SearchSelect'
 import { StillDudeLogo } from './StillDudeLogo'
@@ -1174,14 +1175,17 @@ export default function App() {
           }}
           onEditMapCoords={(m) => {
             const cur = m.latitude != null && m.longitude != null ? `${m.latitude}, ${m.longitude}` : ''
-            const raw = window.prompt(`Coordenadas (Latitude, Longitude) de "${m.name}":`, cur)
+            const raw = window.prompt(`Coordenadas (Decimal, DMS ou Link Google Maps) de "${m.name}":`, cur)
             if (raw == null) return
-            const parts = raw.split(',').map((s) => Number(s.trim()))
-            if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return
+            const pair = parseCoordPair(raw)
+            if (!pair) {
+              window.alert('Formato de coordenadas não reconhecido. Exemplos: -15.7938, -47.8827 ou 15°47\'37.7"S 47°52\'57.7"W')
+              return
+            }
             fetch(`/api/maps/${m.id}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ latitude: parts[0], longitude: parts[1] })
+              body: JSON.stringify({ latitude: pair.lat, longitude: pair.lng })
             }).then(() => loadMaps())
           }}
           onOpenAlerts={() => setShowAlerts(true)}

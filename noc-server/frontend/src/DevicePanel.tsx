@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NotesBox } from './NotesBox'
 import { DeviceToolItem } from './ToolsModal'
+import { parseCoordPair, parseSingleCoord } from './coordParser'
 
 interface DeviceDetail {
   id: number
@@ -401,23 +402,71 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         <div>
           <label style={labelStyle}>Latitude</label>
           <input
-            type="number"
-            step="any"
+            type="text"
+            inputMode="decimal"
             style={inputStyle}
             value={dev.latitude ?? ''}
-            onChange={(e) => setDev({ ...dev, latitude: e.target.value === '' ? null : Number(e.target.value) })}
-            placeholder="-15.7938"
+            onPaste={(e) => {
+              const txt = e.clipboardData.getData('text')
+              const pair = parseCoordPair(txt)
+              if (pair) {
+                e.preventDefault()
+                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+              } else {
+                const single = parseSingleCoord(txt)
+                if (single != null) {
+                  e.preventDefault()
+                  setDev({ ...dev, latitude: single })
+                }
+              }
+            }}
+            onChange={(e) => {
+              const v = e.target.value
+              if (v === '') { setDev({ ...dev, latitude: null }); return }
+              const pair = parseCoordPair(v)
+              if (pair) {
+                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+                return
+              }
+              const n = Number(v.replace(',', '.'))
+              if (!Number.isNaN(n)) setDev({ ...dev, latitude: n })
+            }}
+            placeholder="-15.7938 ou cole o par"
           />
         </div>
         <div>
           <label style={labelStyle}>Longitude</label>
           <input
-            type="number"
-            step="any"
+            type="text"
+            inputMode="decimal"
             style={inputStyle}
             value={dev.longitude ?? ''}
-            onChange={(e) => setDev({ ...dev, longitude: e.target.value === '' ? null : Number(e.target.value) })}
-            placeholder="-47.8827"
+            onPaste={(e) => {
+              const txt = e.clipboardData.getData('text')
+              const pair = parseCoordPair(txt)
+              if (pair) {
+                e.preventDefault()
+                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+              } else {
+                const single = parseSingleCoord(txt)
+                if (single != null) {
+                  e.preventDefault()
+                  setDev({ ...dev, longitude: single })
+                }
+              }
+            }}
+            onChange={(e) => {
+              const v = e.target.value
+              if (v === '') { setDev({ ...dev, longitude: null }); return }
+              const pair = parseCoordPair(v)
+              if (pair) {
+                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+                return
+              }
+              const n = Number(v.replace(',', '.'))
+              if (!Number.isNaN(n)) setDev({ ...dev, longitude: n })
+            }}
+            placeholder="-47.8827 ou cole o par"
           />
         </div>
       </div>

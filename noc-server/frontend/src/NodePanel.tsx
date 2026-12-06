@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { parseCoordPair, parseSingleCoord } from './coordParser'
 
 interface NodeItem {
   id: number
@@ -153,11 +154,81 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude Mapa</label>
-                  <input type="number" step="any" style={inputStyle} value={mapLat} onChange={(e) => setMapLat(e.target.value)} placeholder="-15.79" />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    style={inputStyle}
+                    value={mapLat}
+                    onPaste={(e) => {
+                      const txt = e.clipboardData.getData('text')
+                      const pair = parseCoordPair(txt)
+                      if (pair) {
+                        e.preventDefault()
+                        setMapLat(String(pair.lat))
+                        setMapLng(String(pair.lng))
+                      } else {
+                        const single = parseSingleCoord(txt)
+                        if (single != null) {
+                          e.preventDefault()
+                          setMapLat(String(single))
+                        }
+                      }
+                    }}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      const pair = parseCoordPair(v)
+                      if (pair) {
+                        setMapLat(String(pair.lat))
+                        setMapLng(String(pair.lng))
+                      } else {
+                        setMapLat(v)
+                      }
+                    }}
+                    onBlur={() => {
+                      const single = parseSingleCoord(mapLat)
+                      if (single != null) setMapLat(String(single))
+                    }}
+                    placeholder="-15.79 ou cole o par"
+                  />
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Longitude Mapa</label>
-                  <input type="number" step="any" style={inputStyle} value={mapLng} onChange={(e) => setMapLng(e.target.value)} placeholder="-47.88" />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    style={inputStyle}
+                    value={mapLng}
+                    onPaste={(e) => {
+                      const txt = e.clipboardData.getData('text')
+                      const pair = parseCoordPair(txt)
+                      if (pair) {
+                        e.preventDefault()
+                        setMapLat(String(pair.lat))
+                        setMapLng(String(pair.lng))
+                      } else {
+                        const single = parseSingleCoord(txt)
+                        if (single != null) {
+                          e.preventDefault()
+                          setMapLng(String(single))
+                        }
+                      }
+                    }}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      const pair = parseCoordPair(v)
+                      if (pair) {
+                        setMapLat(String(pair.lat))
+                        setMapLng(String(pair.lng))
+                      } else {
+                        setMapLng(v)
+                      }
+                    }}
+                    onBlur={() => {
+                      const single = parseSingleCoord(mapLng)
+                      if (single != null) setMapLng(String(single))
+                    }}
+                    placeholder="-47.88 ou cole o par"
+                  />
                 </div>
               </div>
               <button
