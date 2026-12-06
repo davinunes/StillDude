@@ -110,6 +110,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
 				r.Delete("/links/{linkID}", s.handleDeleteLink)
 				r.Post("/maps/{mapID}/lags", s.handleCreateLag)
+				r.Get("/lags/match", s.handleMatchLags)
 				r.Patch("/lags/{lagID}", s.handleUpdateLag)
 				r.Delete("/lags/{lagID}", s.handleDeleteLag)
 				r.Delete("/lags/{lagID}/links/{linkID}", s.handleRemoveLinkFromLag)
@@ -562,10 +563,11 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// LAGs do mapa
+	// LAGs do mapa (inclui LAGs criados neste mapa ou reaproveitados por links deste mapa)
 	lgRows, err := s.store.Noc.Query(`
 		SELECT id, map_id, name, color, master_device_id, if_index, if_name, rx_bps, tx_bps
-		FROM lags WHERE map_id = ?`, mapID)
+		FROM lags
+		WHERE map_id = ? OR id IN (SELECT DISTINCT lag_id FROM links WHERE map_id = ? AND lag_id IS NOT NULL)`, mapID, mapID)
 	if err == nil {
 		defer lgRows.Close()
 		topo.Lags = make([]models.Lag, 0)
@@ -2253,6 +2255,70 @@ func (s *Server) handleDeleteDeviceProbe(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (s *Server) handleMatchLags(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("cable_ids"))
+	if raw == "" {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	var ids []int64
+	for _, part := range strings.Split(raw, ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	q := fmt.Sprintf(`
+		SELECT DISTINCT lg.id, lg.name, lg.color, lg.map_id, COALESCE(m.name, ''), lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), lg.rx_bps, lg.tx_bps
+		FROM lags lg
+		JOIN links l ON l.lag_id = lg.id
+		LEFT JOIN maps m ON m.id = lg.map_id
+		WHERE l.cable_id IN (%s)
+		ORDER BY lg.id ASC`, placeholders)
+	rows, err := s.store.Noc.Query(q, args...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, mapID int64
+		var name, color, mapName, ifName string
+		var masterID sql.NullInt64
+		var ifIndex int
+		var rx, tx float64
+		if rows.Scan(&id, &name, &color, &mapID, &mapName, &masterID, &ifIndex, &ifName, &rx, &tx) == nil {
+			var mPtr *int64
+			if masterID.Valid {
+				v := masterID.Int64
+				mPtr = &v
+			}
+			out = append(out, map[string]any{
+				"id":               id,
+				"name":             name,
+				"color":            color,
+				"map_id":           mapID,
+				"map_name":         mapName,
+				"master_device_id": mPtr,
+				"if_index":         ifIndex,
+				"if_name":          ifName,
+				"rx_bps":           rx,
+				"tx_bps":           tx,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
 	if err != nil {
@@ -2260,12 +2326,20 @@ func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name    string  `json:"name"`
-		Color   string  `json:"color"`
-		LinkIDs []int64 `json:"link_ids"`
+		Name       string  `json:"name"`
+		Color      string  `json:"color"`
+		LinkIDs    []int64 `json:"link_ids"`
+		ReuseLagID *int64  `json:"reuse_lag_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.LinkIDs) < 1 {
 		writeErr(w, http.StatusBadRequest, "informe ao menos 1 link_id")
+		return
+	}
+	if req.ReuseLagID != nil && *req.ReuseLagID > 0 {
+		for _, lid := range req.LinkIDs {
+			_, _ = s.store.Noc.Exec(`UPDATE links SET lag_id = ? WHERE id = ? AND map_id = ?`, *req.ReuseLagID, lid, mapID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": *req.ReuseLagID, "reused": true})
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {

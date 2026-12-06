@@ -4,6 +4,7 @@ import { LinkPanel } from './LinkPanel'
 import { LagItem, LagPanel } from './LagPanel'
 import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
+import { SubmapPreviewTooltip } from './SubmapPreviewTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
 import { WinboxModal } from './WinboxModal'
@@ -83,6 +84,7 @@ interface MapGroup {
 
 interface Link {
   id: number
+  cable_id?: number | null
   src_node_id: number
   dst_node_id: number
   cable_id?: number | null
@@ -210,6 +212,76 @@ export default function App() {
   const [hideTrafficCards, setHideTrafficCards] = useState(() => localStorage.getItem('noc_hide_traffic_cards') === '1')
   const [showEyeMenu, setShowEyeMenu] = useState(false)
   const [geoMode, setGeoMode] = useState(false)
+  const [hoverSubmap, setHoverSubmap] = useState<{ mapId: number; title: string; x: number; y: number } | null>(null)
+  const hoverSubmapTimer = useRef<number | null>(null)
+
+  const scheduleSubmapPreview = (info: { mapId: number; title: string; x: number; y: number } | null) => {
+    if (hoverSubmapTimer.current != null) {
+      window.clearTimeout(hoverSubmapTimer.current)
+      hoverSubmapTimer.current = null
+    }
+    if (!info) {
+      setHoverSubmap(null)
+      return
+    }
+    hoverSubmapTimer.current = window.setTimeout(() => {
+      setHoverSubmap(info)
+    }, 350)
+  }
+
+  const createOrReuseLag = async (linkIds: number[], defaultName: string) => {
+    if (activeMapId == null || !topo) return
+    const cableIds = linkIds
+      .map((lid) => topo.links.find((lk) => lk.id === lid)?.cable_id)
+      .filter((cid): cid is number => typeof cid === 'number' && cid > 0)
+
+    let reuseLagId: number | null = null
+    if (cableIds.length > 0) {
+      try {
+        const res = await fetch(`/api/lags/match?cable_ids=${cableIds.join(',')}`)
+        const matches = await res.json().catch(() => [])
+        if (Array.isArray(matches) && matches.length > 0) {
+          const m = matches[0]
+          const useExisting = window.confirm(
+            `Este(s) cabo(s) já pertencem ao LAG "${m.name}" (Mapa: ${m.map_name || 'outro'}).\n\nOK = Reaproveitar este LAG existente (compartilhar coleta SNMP)\nCancelar = Criar um novo LAG independente`
+          )
+          if (useExisting) reuseLagId = m.id
+        }
+      } catch {
+        // ignora erro de lookup e segue para criação normal
+      }
+    }
+
+    if (reuseLagId != null) {
+      const res = await fetch(`/api/maps/${activeMapId}/lags`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reuse_lag_id: reuseLagId, link_ids: linkIds }),
+      })
+      const created = await res.json().catch(() => ({}))
+      setAggregatingFromLinkId(null)
+      setSelectedLinkId(null)
+      if (created?.id) setSelectedLagId(created.id)
+      reloadCurrentTopo()
+      return
+    }
+
+    const lagName = window.prompt('Nome do Link Agregado (LAG):', defaultName)
+    if (!lagName || !lagName.trim()) {
+      setAggregatingFromLinkId(null)
+      return
+    }
+    const res = await fetch(`/api/maps/${activeMapId}/lags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: lagName.trim(), link_ids: linkIds }),
+    })
+    const created = await res.json().catch(() => ({}))
+    setAggregatingFromLinkId(null)
+    setSelectedLinkId(null)
+    if (created?.id) setSelectedLagId(created.id)
+    reloadCurrentTopo()
+  }
   const [rightPanelW, setRightPanelW] = useState<number>(() => {
     const v = Number(localStorage.getItem('noc_right_panel_w') || '350')
     return Number.isFinite(v) && v >= 280 ? Math.min(720, v) : 350
@@ -414,23 +486,7 @@ export default function App() {
         const dName = (dNode?.device?.name || dNode?.custom_label || dNode?.target_map_name || 'B').replace(/\s+/g, '')
         const lagIdx = (topo.lags?.length || 0) + 1
         const defaultLagName = `lag-${sName}-${dName}-${lagIdx}`
-        const lagName = window.prompt('Nome do Link Agregado (LAG - 1 interface):', defaultLagName)
-        if (!lagName || !lagName.trim()) {
-          setAggregatingFromLinkId(null)
-          return
-        }
-        fetch(`/api/maps/${activeMapId}/lags`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: lagName.trim(), link_ids: [aggregatingFromLinkId] })
-        })
-          .then((r) => r.json())
-          .then((created) => {
-            setAggregatingFromLinkId(null)
-            setSelectedLinkId(null)
-            if (created?.id) setSelectedLagId(created.id)
-            reloadCurrentTopo()
-          })
+        void createOrReuseLag([aggregatingFromLinkId], defaultLagName)
         return
       }
 
@@ -1068,6 +1124,7 @@ export default function App() {
           onOpenDeviceTypes={() => setShowDeviceTypes(true)}
           onOpenTools={() => setShowTools(true)}
           onOpenSettings={() => setShowSettings(true)}
+          onHoverMap={scheduleSubmapPreview}
           stats={
             topo
               ? {
@@ -1711,19 +1768,7 @@ export default function App() {
                       const dstName = (dst.device?.name || dst.custom_label || dst.target_map_name || `N${dst.id}`).replace(/\s+/g, '')
                       const lagIdx = (topo.lags?.length || 0) + 1
                       const defaultLagName = `lag-${srcName}-${dstName}-${lagIdx}`
-                      const lagName = window.prompt('Nome do Link Agregado (LAG):', defaultLagName)
-                      if (!lagName || !lagName.trim()) {
-                        setAggregatingFromLinkId(null)
-                        return
-                      }
-                      fetch(`/api/maps/${activeMapId}/lags`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ name: lagName.trim(), link_ids: [aggregatingFromLinkId, l.id] })
-                      }).then(() => {
-                        setAggregatingFromLinkId(null)
-                        reloadCurrentTopo()
-                      })
+                      void createOrReuseLag([aggregatingFromLinkId, l.id], defaultLagName)
                       return
                     }
                     setSelectedDevId(null)
@@ -1911,6 +1956,12 @@ export default function App() {
                       e.stopPropagation()
                       if (n.target_map_id) setActiveMapId(n.target_map_id)
                     }}
+                    onMouseEnter={(e) => {
+                      if (n.target_map_id) {
+                        scheduleSubmapPreview({ mapId: n.target_map_id, title: label, x: e.clientX, y: e.clientY })
+                      }
+                    }}
+                    onMouseLeave={() => scheduleSubmapPreview(null)}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -1959,6 +2010,12 @@ export default function App() {
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    onMouseEnter={(e) => {
+                      if (n.target_map_id) {
+                        scheduleSubmapPreview({ mapId: n.target_map_id, title: label, x: e.clientX, y: e.clientY })
+                      }
+                    }}
+                    onMouseLeave={() => scheduleSubmapPreview(null)}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -2002,6 +2059,12 @@ export default function App() {
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    onMouseEnter={(e) => {
+                      if (n.target_map_id) {
+                        scheduleSubmapPreview({ mapId: n.target_map_id, title: label, x: e.clientX, y: e.clientY })
+                      }
+                    }}
+                    onMouseLeave={() => scheduleSubmapPreview(null)}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -2434,6 +2497,9 @@ export default function App() {
 
       {hoverItem && !ctxMenu && !linkCtx && !canvasCtx && (
         <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} childrenLinks={hoverItem.childrenLinks} />
+      )}
+      {hoverSubmap && !hoverItem && !ctxMenu && !linkCtx && !canvasCtx && (
+        <SubmapPreviewTooltip mapId={hoverSubmap.mapId} title={hoverSubmap.title} x={hoverSubmap.x} y={hoverSubmap.y} />
       )}
 
       {(selectedDevId != null || selectedLink != null || selectedLag != null || selectedSpecialNode != null) && (

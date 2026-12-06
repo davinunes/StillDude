@@ -31,6 +31,7 @@ interface Props {
   onOpenDeviceTypes: () => void
   onOpenTools: () => void
   onOpenSettings: () => void
+  onHoverMap?: (info: { mapId: number; title: string; x: number; y: number } | null) => void
   stats?: { nodes: number; links: number; lags: number; down: number }
 }
 
@@ -50,6 +51,7 @@ export function Sidebar({
   onOpenDeviceTypes,
   onOpenTools,
   onOpenSettings,
+  onHoverMap,
   stats
 }: Props) {
   const [filter, setFilter] = useState('')
@@ -129,6 +131,8 @@ export function Sidebar({
       <div
         key={m.id}
         onClick={() => onSelectMap(m.id)}
+        onMouseEnter={(e) => onHoverMap?.({ mapId: m.id, title: m.name, x: e.clientX, y: e.clientY })}
+        onMouseLeave={() => onHoverMap?.(null)}
         style={{
           display: 'flex',
           alignItems: 'center',
