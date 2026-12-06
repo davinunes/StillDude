@@ -6,6 +6,7 @@ import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
+import { WinboxModal } from './WinboxModal'
 import { ChartModal } from './ChartModal'
 import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
@@ -185,6 +186,7 @@ export default function App() {
   const [showTenants, setShowTenants] = useState(false)
   const [showTools, setShowTools] = useState(false)
   const [mergeDeviceTarget, setMergeDeviceTarget] = useState<MergeDeviceItem | null>(null)
+  const [winboxTarget, setWinboxTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [addErr, setAddErr] = useState<string | null>(null)
   const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
   const [tenants, setTenants] = useState<TenantItem[]>([])
@@ -1826,12 +1828,22 @@ export default function App() {
                 >
                   Terminal SSH Web
                 </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', color: '#93c5fd', fontWeight: 600 }}
+                  onClick={() => {
+                    const d = ctxMenu.node.device!
+                    setWinboxTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                    setCtxMenu(null)
+                  }}
+                >
+                  🖥️ Winbox v4 Web
+                </div>
                 <a
                   href={`winbox://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.winbox_port || 8291}`}
                   style={{ display: 'block', padding: '6px 10px', color: '#e2e8f0', textDecoration: 'none' }}
                   onClick={() => setCtxMenu(null)}
                 >
-                  Abrir Winbox
+                  Abrir Winbox (App Local)
                 </a>
                 <a
                   href={`ssh://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.ssh_port || 22}`}
@@ -2042,6 +2054,7 @@ export default function App() {
           onClose={() => setSelectedDevId(null)}
           onSaved={reloadCurrentTopo}
           onOpenSSH={(id, name) => setSshTarget({ id, name })}
+          onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
         />
       )}
       {selectedLink != null && (
@@ -2273,6 +2286,14 @@ export default function App() {
         />
       )}
       {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
+      {winboxTarget && (
+        <WinboxModal
+          deviceId={winboxTarget.id}
+          deviceName={winboxTarget.name}
+          deviceIp={winboxTarget.ip}
+          onClose={() => setWinboxTarget(null)}
+        />
+      )}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}
     </div>
   )

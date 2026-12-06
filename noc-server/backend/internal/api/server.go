@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,7 +136,24 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Post("/import/dude", s.handleImportDude)
 		r.Post("/admin/reset-db", s.handleResetDB)
 		r.Get("/admin/export-backup", s.handleExportBackup)
+		r.Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
 	})
+
+	// Proxy reverso para o Sidecar WinBox v4 Web (noVNC HTTP + WebSocket)
+	winboxURL := strings.TrimRight(os.Getenv("NOC_WINBOX_URL"), "/")
+	if winboxURL == "" {
+		winboxURL = "http://winbox-web:6080"
+	}
+	if u, perr := url.Parse(winboxURL); perr == nil {
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		r.HandleFunc("/winbox-web/*", func(w http.ResponseWriter, req *http.Request) {
+			req.URL.Path = strings.TrimPrefix(req.URL.Path, "/winbox-web")
+			if req.URL.Path == "" {
+				req.URL.Path = "/"
+			}
+			proxy.ServeHTTP(w, req)
+		})
+	}
 
 	// Frontend embutido (SPA fallback)
 	if staticFS != nil {
@@ -158,6 +177,69 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "ok",
 		"time":   time.Now().Unix(),
+	})
+}
+
+func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil || devID <= 0 {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var ip string
+	var port int
+	if err := s.store.Noc.QueryRow(`SELECT primary_ip, COALESCE(winbox_port, 8291) FROM devices WHERE id = ?`, devID).Scan(&ip, &port); err != nil {
+		writeErr(w, http.StatusNotFound, "device não encontrado")
+		return
+	}
+	if port <= 0 {
+		port = 8291
+	}
+	target := ip
+	if ip != "" && port != 8291 {
+		target = fmt.Sprintf("%s:%d", ip, port)
+	}
+
+	var username string
+	var passEnc []byte
+	_ = s.store.Noc.QueryRow(`
+		SELECT username, password_enc FROM device_credentials
+		WHERE device_id = ?
+		ORDER BY CASE WHEN service = 'winbox' THEN 0 ELSE 1 END, id ASC
+		LIMIT 1`, devID,
+	).Scan(&username, &passEnc)
+
+	password := ""
+	if len(passEnc) > 0 && s.cipher != nil {
+		if dec, derr := s.cipher.Decrypt(passEnc); derr == nil {
+			password = string(dec)
+		}
+	}
+
+	launcherURL := strings.TrimRight(os.Getenv("NOC_WINBOX_LAUNCHER_URL"), "/")
+	if launcherURL == "" {
+		launcherURL = "http://winbox-web:6081"
+	}
+	payload, _ := json.Marshal(map[string]string{
+		"target":   target,
+		"username": username,
+		"password": password,
+	})
+	client := &http.Client{Timeout: 4 * time.Second}
+	resp, perr := client.Post(launcherURL+"/launch", "application/json", bytes.NewReader(payload))
+	if perr != nil {
+		writeErr(w, http.StatusBadGateway, "Sidecar WinBox Web indisponível: "+perr.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		writeErr(w, http.StatusBadGateway, "Falha no launcher WinBox: "+string(body))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=remote&reconnect=1",
 	})
 }
 

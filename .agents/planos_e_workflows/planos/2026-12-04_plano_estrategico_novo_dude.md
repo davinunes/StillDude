@@ -125,6 +125,13 @@ Ferramenta de migração capaz de ler um arquivo `dude.db` (SQLite) original:
 - **Camadas (Layers) & Dependência Pai/Filho:** separação de camada física/lógica e supressão inteligente de alertas quando o dispositivo pai cair.
 - **Enriquecimento de Cadastros:** rodada dedicada para detalhar atributos técnicos de cada elemento (Device, Link, Rede, Nuvem, Zona).
 
+### Etapa 10: Gestão de Usuários (RBAC por Tenant) & Alerta Sonoro
+- **Autenticação & Gestão de Usuários:** tela de login, sessão segura (JWT/Cookie HttpOnly), hash de senhas (`bcrypt`/`argon2`) e cadastro de usuários.
+- **RBAC por Tenant & Superuser:**
+  - Perfil **Superuser**: acesso total administrativo, configurações globais, usuários e todos os tenants.
+  - Permissões granulares por **Tenant**: controle de **visibilidade** (quais tenants/mapas o usuário enxerga) e nível de acesso (**Leitura** vs **Leitura e Escrita**).
+- **Alerta Sonoro:** notificações sonoras configuráveis no painel (Web Audio API / arquivos de áudio por severidade) quando dispositivos ou links entrarem em falha (`down`) ou recuperarem, com opção de mudo rápido na barra superior.
+
 ---
 
 ## 5. Decisões Arquiteturais Definidas

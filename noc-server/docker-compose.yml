@@ -14,6 +14,16 @@ services:
       - NOC_DATA_DIR=/data
       - NOC_LISTEN_ADDR=:8080
       - NOC_MASTER_KEY=troque-esta-chave-mestre-em-producao
+      - NOC_WINBOX_URL=http://winbox-web:6080
+      - NOC_WINBOX_LAUNCHER_URL=http://winbox-web:6081
     # Necessário futuramente para ICMP Raw Ping sem root ou com cap_net_raw
     cap_add:
       - NET_RAW
+
+  winbox-web:
+    build:
+      context: ./winbox-sidecar
+      dockerfile: Dockerfile
+    container_name: winbox-web
+    restart: unless-stopped
+    shm_size: "512m"

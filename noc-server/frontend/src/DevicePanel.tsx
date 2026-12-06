@@ -61,6 +61,7 @@ interface Props {
   onClose: () => void
   onSaved: () => void
   onOpenSSH: (devId: number, devName: string) => void
+  onOpenWinbox?: (devId: number, devName: string, ip: string) => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -82,7 +83,7 @@ const labelStyle: React.CSSProperties = {
   marginTop: 8
 }
 
-export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
+export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH, onOpenWinbox }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
@@ -258,8 +259,13 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH }: Props) {
         <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
           SSH Web
         </button>
+        {onOpenWinbox && (
+          <button onClick={() => onOpenWinbox(dev.id, dev.name, dev.primary_ip)} style={{ background: '#1e3a8a', color: '#93c5fd', border: '1px solid #1d4ed8', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+            Winbox Web
+          </button>
+        )}
         <a href={`winbox://${dev.primary_ip}:${dev.winbox_port || 8291}`} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
-          Winbox
+          Winbox Local
         </a>
         <a href={`ssh://${username ? `${username}@` : ''}${dev.primary_ip}:${dev.ssh_port || 22}`} style={{ background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           PuTTY/SSH
