@@ -22,6 +22,7 @@ RUN curl -fsSL "https://download.mikrotik.com/routeros/winbox/${WINBOX_VERSION}/
 
 COPY launcher.py /opt/winbox/launcher.py
 COPY entrypoint.sh /opt/winbox/entrypoint.sh
+COPY rc.xml /root/.config/openbox/rc.xml
 RUN chmod +x /opt/winbox/entrypoint.sh
 
 EXPOSE 6080 6081
