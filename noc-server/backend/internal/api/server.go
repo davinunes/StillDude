@@ -461,9 +461,9 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 	// Nós com dados dos Devices globais, atalhos de submapa (nuvens) ou estáticos
 	nRows, err := s.store.Noc.Query(`
-		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''),
+		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''), tm.latitude, tm.longitude,
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge,
-		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.ssh_port, d.winbox_port, d.web_port
+		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
 		LEFT JOIN maps tm ON tm.id = mn.target_map_id
@@ -475,12 +475,21 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var n models.MapNode
 			var devID sql.NullInt64
 			var devName, devIP, devType, devVendor, devModel, devStatus sql.NullString
-			var devLat sql.NullFloat64
+			var devLatMs, devLat, devLng sql.NullFloat64
 			var sshPort, winboxPort, webPort sql.NullInt64
-			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName,
+			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
 				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge,
-				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLat, &sshPort, &winboxPort, &webPort); err == nil {
+				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
 				if devID.Valid {
+					var latPtr, lngPtr *float64
+					if devLat.Valid {
+						v := devLat.Float64
+						latPtr = &v
+					}
+					if devLng.Valid {
+						v := devLng.Float64
+						lngPtr = &v
+					}
 					n.Device = &models.Device{
 						ID:         devID.Int64,
 						Name:       devName.String,
@@ -489,7 +498,9 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 						Vendor:     devVendor.String,
 						Model:      devModel.String,
 						Status:     devStatus.String,
-						LatencyMs:  devLat.Float64,
+						LatencyMs:  devLatMs.Float64,
+						Latitude:   latPtr,
+						Longitude:  lngPtr,
 						SSHPort:    int(sshPort.Int64),
 						WinboxPort: int(winboxPort.Int64),
 						WebPort:    int(webPort.Int64),

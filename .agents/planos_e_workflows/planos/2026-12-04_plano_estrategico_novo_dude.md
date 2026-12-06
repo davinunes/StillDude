@@ -144,6 +144,9 @@ Ferramenta de migração capaz de ler um arquivo `dude.db` (SQLite) original:
 
 ---
 
+### Etapa 13: Reorganização de Menus (Sidebar & Barra Superior)
+- **Despoluição Visual & Agrupamento:** consolidar ações redundantes hoje duplicadas entre a Sidebar e a Barra Superior, agrupando ferramentas e configurações em menus mais enxutos para maximizar a área útil da topologia.
+
 ## 5. Decisões Arquiteturais Definidas
 1. **Acesso Remoto Híbrido (Web + Local):**
    - **SSH:** Terminal Web integrado (`xterm.js`) como padrão, mantendo opção no menu de contexto para chamar PuTTY/cliente local (`ssh://`).

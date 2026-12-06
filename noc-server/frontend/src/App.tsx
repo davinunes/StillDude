@@ -9,6 +9,7 @@ import { SshTerminalModal } from './SshTerminalModal'
 import { WinboxModal } from './WinboxModal'
 import { BrowserModal } from './BrowserModal'
 import { AboutModal } from './AboutModal'
+import { GeoMapView } from './GeoMapView'
 import { ChartModal } from './ChartModal'
 import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
@@ -47,6 +48,8 @@ interface Device {
   device_type: string
   status: string
   latency_ms?: number
+  latitude?: number | null
+  longitude?: number | null
   ssh_port?: number
   winbox_port?: number
   web_port?: number
@@ -58,6 +61,8 @@ interface MapNode {
   device_id: number | null
   target_map_id?: number | null
   target_map_name?: string
+  target_map_lat?: number | null
+  target_map_lng?: number | null
   x: number
   y: number
   custom_label: string
@@ -204,6 +209,7 @@ export default function App() {
   const [hideIfCards, setHideIfCards] = useState(() => localStorage.getItem('noc_hide_if_cards') === '1')
   const [hideTrafficCards, setHideTrafficCards] = useState(() => localStorage.getItem('noc_hide_traffic_cards') === '1')
   const [showEyeMenu, setShowEyeMenu] = useState(false)
+  const [geoMode, setGeoMode] = useState(false)
   const [rightPanelW, setRightPanelW] = useState<number>(() => {
     const v = Number(localStorage.getItem('noc_right_panel_w') || '350')
     return Number.isFinite(v) && v >= 280 ? Math.min(720, v) : 350
@@ -849,6 +855,22 @@ export default function App() {
               </div>
             )}
           </div>
+          <button
+            onClick={() => setGeoMode((v) => !v)}
+            title="Alternar entre Topologia Lógica e Camada Geográfica (Google Híbrido)"
+            style={{
+              background: geoMode ? '#065f46' : t.inputBg,
+              color: geoMode ? '#6ee7b7' : '#93c5fd',
+              border: `1px solid ${geoMode ? '#10b981' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 9px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            {geoMode ? '🕸️ Topologia' : '🛰️ Geo'}
+          </button>
           {!canEditActiveMap && (
             <span style={{ fontSize: 11, background: 'rgba(234, 179, 8, 0.16)', color: '#fde047', border: '1px solid #ca8a04', borderRadius: 5, padding: '3px 8px', fontWeight: 600 }}>
               👁️ Somente Leitura
@@ -1314,6 +1336,54 @@ export default function App() {
             </button>
           )}
         </div>
+        {geoMode && topo ? (
+          <GeoMapView
+            mapId={topo.map.id}
+            mapLat={topo.map.latitude}
+            mapLng={topo.map.longitude}
+            nodes={topo.nodes.map((n) => ({
+              id: n.id,
+              node_kind: n.node_kind,
+              target_map_id: n.target_map_id,
+              target_map_name: n.target_map_name,
+              target_map_lat: n.target_map_lat,
+              target_map_lng: n.target_map_lng,
+              custom_label: n.custom_label,
+              layer_id: n.layer_id,
+              device: n.device
+                ? {
+                    id: n.device.id,
+                    name: n.device.name,
+                    primary_ip: n.device.primary_ip,
+                    status: n.device.status,
+                    latency_ms: n.device.latency_ms || 0,
+                    latitude: n.device.latitude,
+                    longitude: n.device.longitude,
+                  }
+                : undefined,
+            }))}
+            links={topo.links}
+            onSelectDevice={(devId) => {
+              setSelectedLinkId(null)
+              setSelectedNodeId(null)
+              setSelectedLagId(null)
+              setSelectedDevId(devId)
+            }}
+            onSelectNode={(nodeId) => {
+              setSelectedDevId(null)
+              setSelectedLinkId(null)
+              setSelectedLagId(null)
+              setSelectedNodeId(nodeId)
+            }}
+            onSelectLink={(linkId) => {
+              setSelectedDevId(null)
+              setSelectedNodeId(null)
+              setSelectedLagId(null)
+              setSelectedLinkId(linkId)
+            }}
+            onOpenSubmap={(targetMapId) => setActiveMapId(targetMapId)}
+          />
+        ) : (
         <svg width="100%" height="100%" style={{ userSelect: 'none' }}>
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
             {topo?.groups.map((g) => (
@@ -2021,6 +2091,7 @@ export default function App() {
             })}
           </g>
         </svg>
+        )}
 
         {ctxMenu && (
           <div

@@ -77,9 +77,11 @@ type MapNode struct {
 	MapID         int64   `json:"map_id"`
 	NodeKind      string  `json:"node_kind"`
 	DeviceID      *int64  `json:"device_id"`
-	TargetMapID   *int64  `json:"target_map_id"`
-	TargetMapName string  `json:"target_map_name,omitempty"`
-	GroupID       *int64  `json:"group_id"`
+	TargetMapID   *int64   `json:"target_map_id"`
+	TargetMapName string   `json:"target_map_name,omitempty"`
+	TargetMapLat  *float64 `json:"target_map_lat,omitempty"`
+	TargetMapLng  *float64 `json:"target_map_lng,omitempty"`
+	GroupID       *int64   `json:"group_id"`
 	LayerID       *int64  `json:"layer_id,omitempty"`
 	X             float64 `json:"x"`
 	Y             float64 `json:"y"`
