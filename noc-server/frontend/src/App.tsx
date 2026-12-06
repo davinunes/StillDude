@@ -486,6 +486,8 @@ export default function App() {
         setCtxMenu(null)
         setLinkCtx(null)
         setCanvasCtx(null)
+        scheduleSubmapPreview(null)
+        setHoverItem(null)
         return
       }
       const tag = (e.target as HTMLElement | null)?.tagName
@@ -1244,6 +1246,8 @@ export default function App() {
             setCtxMenu(null)
             setLinkCtx(null)
             setCanvasCtx(null)
+            scheduleSubmapPreview(null)
+            setHoverItem(null)
             if (e.target === e.currentTarget && (linkingFromNodeId != null || aggregatingFromLinkId != null)) {
               setLinkingFromNodeId(null)
               setAggregatingFromLinkId(null)
