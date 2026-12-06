@@ -35,6 +35,7 @@ interface CableItem {
   slave_name?: string
   slave_ip?: string
   src_if_index: number
+  dst_if_index?: number
   src_if_name: string
   dst_if_name: string
   link_type: string
@@ -203,15 +204,34 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
     })
   }
 
+  const isDuplicateCable = (c: CableItem) => {
+    if (link.cable_id && c.id === link.cable_id) return false
+    if (!masterDevId || c.master_device_id !== masterDevId) return false
+    const sameSrcIdx = ifIndex > 0 && c.src_if_index === ifIndex
+    const sameSrcName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
+    if (!sameSrcIdx && !sameSrcName) return false
+
+    // Cabos com apenas 1 ponta definida são diferentes de cabos com 2 pontas definidas
+    const formHasDst = slaveDevId > 0 && (dstIfIndex > 0 || dstIfName.trim() !== '')
+    const cableHasDst = (c.slave_device_id || 0) > 0 && ((c.dst_if_index || 0) > 0 || (c.dst_if_name || '').trim() !== '')
+    if (formHasDst !== cableHasDst) return false
+
+    if (formHasDst && cableHasDst) {
+      if (c.slave_device_id !== slaveDevId) return false
+      const sameDstIdx = dstIfIndex > 0 && c.dst_if_index === dstIfIndex
+      const sameDstName = dstIfName.trim() !== '' && (c.dst_if_name || '').trim().toLowerCase() === dstIfName.trim().toLowerCase()
+      return sameDstIdx || sameDstName
+    }
+
+    return true
+  }
+
   const mergeAndUseCable = async (keepCable: CableItem) => {
     const removeIds = cables
       .filter((c) => {
         if (c.id === keepCable.id) return false
         if (link.cable_id && c.id === link.cable_id) return true
-        if (!masterDevId || c.master_device_id !== masterDevId) return false
-        const sameIdx = ifIndex > 0 && c.src_if_index === ifIndex
-        const sameName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
-        return sameIdx || sameName
+        return isDuplicateCable(c)
       })
       .map((c) => c.id)
 
@@ -226,15 +246,9 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
   }
 
   const save = (force = false) => {
-    // Contingência: verifica se já existe outro cabo com mesmo Master + Interface
+    // Contingência: verifica se já existe outro cabo com exatamente as mesmas pontas definidas
     if (!force) {
-      const dup = cables.find((c) => {
-        if (link.cable_id && c.id === link.cable_id) return false
-        if (!masterDevId || c.master_device_id !== masterDevId) return false
-        const sameIdx = ifIndex > 0 && c.src_if_index === ifIndex
-        const sameName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
-        return sameIdx || sameName
-      })
+      const dup = cables.find(isDuplicateCable)
       if (dup) {
         setDuplicateCable(dup)
         return
