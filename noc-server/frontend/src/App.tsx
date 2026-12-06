@@ -211,6 +211,7 @@ export default function App() {
   const [hideIfCards, setHideIfCards] = useState(() => localStorage.getItem('noc_hide_if_cards') === '1')
   const [hideTrafficCards, setHideTrafficCards] = useState(() => localStorage.getItem('noc_hide_traffic_cards') === '1')
   const [showEyeMenu, setShowEyeMenu] = useState(false)
+  const [showSystemMenu, setShowSystemMenu] = useState(false)
   const [geoMode, setGeoMode] = useState(false)
   const [hoverSubmap, setHoverSubmap] = useState<{ mapId: number; title: string; x: number; y: number } | null>(null)
   const hoverSubmapTimer = useRef<number | null>(null)
@@ -709,13 +710,14 @@ export default function App() {
           <select
             value={activeMapId ?? ''}
             onChange={(e) => setActiveMapId(Number(e.target.value))}
+            title="Trocar mapa ativo"
             style={{
               background: t.inputBg,
               color: t.text,
               border: `1px solid ${t.border}`,
               borderRadius: 6,
               padding: '5px 10px',
-              maxWidth: 280
+              maxWidth: 260
             }}
           >
             {maps.map((m) => (
@@ -724,51 +726,6 @@ export default function App() {
               </option>
             ))}
           </select>
-          <span style={{ fontSize: 12, color: '#64748b' }}>
-            {topo ? `${topo.nodes.length} nós • ${topo.links.length} links` : ''}
-          </span>
-          <button
-            onClick={handleCreateMap}
-            style={{ background: '#0f172a', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
-          >
-            + Mapa
-          </button>
-          {topo?.map && (
-            <button
-              onClick={() => {
-                const m = topo.map
-                const cur = m.latitude != null && m.longitude != null ? `${m.latitude}, ${m.longitude}` : ''
-                const raw = window.prompt(`Coordenadas do mapa "${m.name}" (Latitude, Longitude):`, cur)
-                if (raw == null) return
-                const parts = raw.split(',').map((s) => Number(s.trim()))
-                if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return
-                fetch(`/api/maps/${m.id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ latitude: parts[0], longitude: parts[1] })
-                }).then(() => {
-                  loadMaps()
-                  reloadCurrentTopo()
-                })
-              }}
-              title={
-                topo.map.latitude != null && topo.map.longitude != null
-                  ? `Lat: ${topo.map.latitude}, Lng: ${topo.map.longitude}`
-                  : 'Definir Latitude e Longitude deste mapa'
-              }
-              style={{
-                background: t.inputBg,
-                color: topo.map.latitude != null ? '#38bdf8' : t.muted,
-                border: `1px solid ${t.border}`,
-                borderRadius: 6,
-                padding: '4px 8px',
-                fontSize: 11.5,
-                cursor: 'pointer'
-              }}
-            >
-              📍 {topo.map.latitude != null && topo.map.longitude != null ? `${topo.map.latitude.toFixed(3)}, ${topo.map.longitude.toFixed(3)}` : 'Lat/Lng'}
-            </button>
-          )}
           {activeMapId != null && (
             <button
               onClick={() => openAddDeviceModal()}
@@ -777,53 +734,12 @@ export default function App() {
               + Device
             </button>
           )}
-          <button
-            onClick={() => setShowAlerts(true)}
-            style={{ background: t.inputBg, color: theme === 'dark' ? '#fde68a' : '#b45309', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
-          >
-            Alertas
-          </button>
-          <button
-            onClick={() => setShowSettings(true)}
-            style={{ background: t.inputBg, color: theme === 'dark' ? '#38bdf8' : '#0284c7', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
-          >
-            ⚙ Config
-          </button>
-          <button
-            onClick={() => setShowAbout(true)}
-            style={{ background: t.inputBg, color: '#c4b5fd', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
-          >
-            ℹ️ Sobre
-          </button>
-          <button
-            onClick={toggleTheme}
-            title="Alternar tema claro/escuro"
-            style={{ background: t.inputBg, color: t.text, border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
-          >
-            {theme === 'dark' ? '☀️ Claro' : '🌙 Escuro'}
-          </button>
-          <button
-            onClick={() => {
-              const next = !soundMuted
-              setSoundMuted(next)
-              localStorage.setItem('noc_sound_muted', next ? '1' : '0')
-            }}
-            title={soundMuted ? 'Som mutado (clique para ativar)' : 'Alerta sonoro ativo (clique para mutar)'}
-            style={{
-              background: soundMuted ? '#3f151d' : t.inputBg,
-              color: soundMuted ? '#fca5a5' : '#34d399',
-              border: `1px solid ${soundMuted ? '#7f1d1d' : t.border}`,
-              borderRadius: 6,
-              padding: '4px 9px',
-              fontSize: 12,
-              cursor: 'pointer'
-            }}
-          >
-            {soundMuted ? '🔇 Mudo' : '🔔 Som'}
-          </button>
           <div style={{ position: 'relative' }}>
             <button
-              onClick={() => setShowEyeMenu((v) => !v)}
+              onClick={() => {
+                setShowEyeMenu((v) => !v)
+                setShowSystemMenu(false)
+              }}
               title="Visibilidade dos cards de links (interfaces, sinais e banda passante)"
               style={{
                 background: hideIfCards || hideTrafficCards ? '#422006' : t.inputBg,
@@ -969,81 +885,181 @@ export default function App() {
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {importMsg && <span style={{ fontSize: 12, color: '#34d399' }}>{importMsg}</span>}
-          {currentUser.is_superuser && (
-            <>
-              <button
-                onClick={() => setShowUsersModal(true)}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {importMsg && <span style={{ fontSize: 12, color: '#34d399', marginRight: 4 }}>{importMsg}</span>}
+          <button
+            onClick={() => {
+              const next = !soundMuted
+              setSoundMuted(next)
+              localStorage.setItem('noc_sound_muted', next ? '1' : '0')
+            }}
+            title={soundMuted ? 'Som mutado (clique para ativar)' : 'Alerta sonoro ativo (clique para mutar)'}
+            style={{
+              background: soundMuted ? '#3f151d' : t.inputBg,
+              color: soundMuted ? '#fca5a5' : '#34d399',
+              border: `1px solid ${soundMuted ? '#7f1d1d' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 8px',
+              fontSize: 13,
+              cursor: 'pointer'
+            }}
+          >
+            {soundMuted ? '🔇' : '🔔'}
+          </button>
+          <button
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
+            style={{
+              background: t.inputBg,
+              color: t.text,
+              border: `1px solid ${t.border}`,
+              borderRadius: 6,
+              padding: '4px 8px',
+              fontSize: 13,
+              cursor: 'pointer'
+            }}
+          >
+            {theme === 'dark' ? '☀️' : '🌙'}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".db"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) handleImportFile(f)
+              e.target.value = ''
+            }}
+          />
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => {
+                setShowSystemMenu((v) => !v)
+                setShowEyeMenu(false)
+              }}
+              style={{
+                background: t.inputBg,
+                color: t.text,
+                border: `1px solid ${t.border}`,
+                borderRadius: 6,
+                padding: '5px 10px',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              🛠️ Sistema ▾
+            </button>
+            {showSystemMenu && (
+              <div
                 style={{
-                  background: '#312e81',
-                  color: '#e0e7ff',
-                  border: '1px solid #4f46e5',
-                  borderRadius: 6,
-                  padding: '5px 10px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer'
+                  position: 'absolute',
+                  top: '115%',
+                  right: 0,
+                  zIndex: 95,
+                  minWidth: 205,
+                  background: t.panelBg,
+                  border: `1px solid ${t.border}`,
+                  borderRadius: 8,
+                  padding: 6,
+                  boxShadow: '0 12px 30px rgba(0,0,0,0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4
                 }}
               >
-                👥 Usuários
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".db"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) handleImportFile(f)
-                  e.target.value = ''
-                }}
-              />
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={importing}
-                style={{
-                  background: '#1d4ed8',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  padding: '6px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
-              >
-                {importing ? 'Importando...' : 'Importar dude.db'}
-              </button>
-              <button
-                onClick={() => {
-                  if (!window.confirm('Tem certeza? Isso apagará todos os mapas, dispositivos, links e métricas para uma nova importação.')) return
-                  fetch('/api/admin/reset-db', { method: 'POST' })
-                    .then((r) => {
-                      if (!r.ok) throw new Error('Falha ao limpar banco')
-                      setMaps([])
-                      setActiveMapId(null)
-                      setTopo(null)
-                      setImportMsg('Banco limpo. Pronto para importar.')
-                    })
-                    .catch(() => setImportMsg('Erro ao limpar o banco'))
-                }}
-                disabled={importing}
-                style={{
-                  background: '#3f151d',
-                  color: '#fca5a5',
-                  border: '1px solid #7f1d1d',
-                  borderRadius: 6,
-                  padding: '6px 10px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
-              >
-                Limpar DB
-              </button>
-            </>
-          )}
+                {currentUser.is_superuser && (
+                  <>
+                    <button
+                      onClick={() => {
+                        setShowSystemMenu(false)
+                        setShowUsersModal(true)
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        background: 'transparent',
+                        color: '#e0e7ff',
+                        border: 'none',
+                        borderRadius: 6,
+                        padding: '7px 10px',
+                        fontSize: 12,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      👥 Usuários & Permissões
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowSystemMenu(false)
+                        fileInputRef.current?.click()
+                      }}
+                      disabled={importing}
+                      style={{
+                        textAlign: 'left',
+                        background: 'transparent',
+                        color: '#93c5fd',
+                        border: 'none',
+                        borderRadius: 6,
+                        padding: '7px 10px',
+                        fontSize: 12,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {importing ? '⏳ Importando...' : '📥 Importar dude.db'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowSystemMenu(false)
+                        if (!window.confirm('Tem certeza? Isso apagará todos os mapas, dispositivos, links e métricas para uma nova importação.')) return
+                        fetch('/api/admin/reset-db', { method: 'POST' })
+                          .then((r) => {
+                            if (!r.ok) throw new Error('Falha ao limpar banco')
+                            setMaps([])
+                            setActiveMapId(null)
+                            setTopo(null)
+                            setImportMsg('Banco limpo. Pronto para importar.')
+                          })
+                          .catch(() => setImportMsg('Erro ao limpar o banco'))
+                      }}
+                      disabled={importing}
+                      style={{
+                        textAlign: 'left',
+                        background: 'transparent',
+                        color: '#fca5a5',
+                        border: 'none',
+                        borderRadius: 6,
+                        padding: '7px 10px',
+                        fontSize: 12,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      🗑️ Limpar Banco de Dados
+                    </button>
+                    <div style={{ borderTop: `1px solid ${t.border}`, margin: '2px 0' }} />
+                  </>
+                )}
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
+                    setShowAbout(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#c4b5fd',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  ℹ️ Sobre o StillDude
+                </button>
+              </div>
+            )}
+          </div>
           <span style={{ fontSize: 11.5, color: t.muted, padding: '0 4px' }}>
             👤 {currentUser.username}
           </span>

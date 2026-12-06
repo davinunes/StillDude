@@ -338,74 +338,86 @@ export function Sidebar({
         style={{
           padding: '8px 10px',
           borderTop: '1px solid var(--noc-border, #1e293b)',
-          display: 'flex',
-          flexDirection: 'column',
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
           gap: 6
         }}
       >
         <button
           onClick={onOpenAlerts}
+          title="Alertas e Canais"
           style={{
-            width: '100%',
             textAlign: 'left',
             background: 'var(--noc-input, #0f172a)',
             color: '#fde68a',
             border: '1px solid var(--noc-border, #334155)',
             borderRadius: 6,
-            padding: '6px 9px',
+            padding: '6px 8px',
             fontSize: 11.5,
-            cursor: 'pointer'
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
           }}
         >
-          🔔 Alertas e Canais
+          🔔 Alertas
         </button>
         <button
           onClick={onOpenDeviceTypes}
+          title="Tipos de Dispositivos & Ícones"
           style={{
-            width: '100%',
             textAlign: 'left',
             background: 'var(--noc-input, #0f172a)',
             color: '#d8b4fe',
             border: '1px solid var(--noc-border, #334155)',
             borderRadius: 6,
-            padding: '6px 9px',
+            padding: '6px 8px',
             fontSize: 11.5,
-            cursor: 'pointer'
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
           }}
         >
-          🧩 Tipos & Ícones
+          🧩 Tipos
         </button>
         <button
           onClick={onOpenTools}
+          title="Tools & Templates"
           style={{
-            width: '100%',
             textAlign: 'left',
             background: 'var(--noc-input, #0f172a)',
             color: '#86efac',
             border: '1px solid var(--noc-border, #334155)',
             borderRadius: 6,
-            padding: '6px 9px',
+            padding: '6px 8px',
             fontSize: 11.5,
-            cursor: 'pointer'
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
           }}
         >
-          🛠 Tools & Templates
+          🛠 Tools
         </button>
         <button
           onClick={onOpenSettings}
+          title="Configurações Globais"
           style={{
-            width: '100%',
             textAlign: 'left',
             background: 'var(--noc-input, #0f172a)',
             color: '#38bdf8',
             border: '1px solid var(--noc-border, #334155)',
             borderRadius: 6,
-            padding: '6px 9px',
+            padding: '6px 8px',
             fontSize: 11.5,
-            cursor: 'pointer'
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
           }}
         >
-          ⚙ Configurações Globais
+          ⚙ Config
         </button>
       </div>
     </aside>
