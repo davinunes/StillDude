@@ -2429,8 +2429,14 @@ export default function App() {
               }
 
               if (n.node_kind === 'static') {
-                const label = (n.custom_label || 'Static').split(/\r?\n/)[0].slice(0, 32)
-                const boxW = Math.max(76, label.length * 6.8 + 16)
+                const rawLines = (n.custom_label || 'Static').split(/\r?\n/)
+                const lines = rawLines.some((l) => l.trim() !== '') ? rawLines : ['Static']
+                const label = lines[0].slice(0, 32)
+                const maxLineLen = Math.max(...lines.map((l) => l.length), 6)
+                const boxW = Math.max(76, maxLineLen * 6.5 + 18)
+                const lineH = 14
+                const boxH = Math.max(26, lines.length * lineH + 12)
+                const startY = -((lines.length - 1) * lineH) / 2 + 3.5
                 const isSel = selectedNodeId === n.id || isMultiSel
                 const dt = n.device_type ? deviceTypes.find((d) => d.slug === n.device_type) : undefined
                 const shape = dt?.shape || ''
@@ -2499,9 +2505,9 @@ export default function App() {
                       <>
                         <rect
                           x={-boxW / 2}
-                          y={-13}
+                          y={-boxH / 2}
                           width={boxW}
-                          height={26}
+                          height={boxH}
                           rx={6}
                           fill={t.staticFill}
                           stroke={isSel ? t.text : t.linkIdle}
@@ -2509,15 +2515,19 @@ export default function App() {
                           strokeWidth={isSel ? 2.2 : 1.3}
                         />
                         {settings.show_badges === 'true' && n.badge && (
-                          <g transform="translate(0, -20)" style={{ pointerEvents: 'none' }}>
+                          <g transform={`translate(0, ${-boxH / 2 - 7})`} style={{ pointerEvents: 'none' }}>
                             <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
                             <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
                               {n.badge}
                             </text>
                           </g>
                         )}
-                        <text y={4} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={500}>
-                          {label}
+                        <text textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={500}>
+                          {lines.map((ln, idx) => (
+                            <tspan key={idx} x={0} y={startY + idx * lineH}>
+                              {ln || ' '}
+                            </tspan>
+                          ))}
                         </text>
                       </>
                     )}
