@@ -225,18 +225,20 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
     attachCable(keepCable.id)
   }
 
-  const save = () => {
-    // Contingência: bloqueia criação/edição duplicada se já existe outro cabo com mesmo Master + Interface
-    const dup = cables.find((c) => {
-      if (link.cable_id && c.id === link.cable_id) return false
-      if (!masterDevId || c.master_device_id !== masterDevId) return false
-      const sameIdx = ifIndex > 0 && c.src_if_index === ifIndex
-      const sameName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
-      return sameIdx || sameName
-    })
-    if (dup) {
-      setDuplicateCable(dup)
-      return
+  const save = (force = false) => {
+    // Contingência: verifica se já existe outro cabo com mesmo Master + Interface
+    if (!force) {
+      const dup = cables.find((c) => {
+        if (link.cable_id && c.id === link.cable_id) return false
+        if (!masterDevId || c.master_device_id !== masterDevId) return false
+        const sameIdx = ifIndex > 0 && c.src_if_index === ifIndex
+        const sameName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
+        return sameIdx || sameName
+      })
+      if (dup) {
+        setDuplicateCable(dup)
+        return
+      }
     }
     setDuplicateCable(null)
     fetch(`/api/links/${link.id}`, {
@@ -331,17 +333,26 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
 
       {duplicateCable && (
         <div style={{ marginBottom: 10, padding: 8, borderRadius: 6, background: 'rgba(234, 179, 8, 0.14)', border: '1px solid #eab308', fontSize: 11, color: '#fef08a' }}>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>⚠️ Cabo já cadastrado (#{duplicateCable.id})</div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>⚠️ Porta já usada no Cabo #{duplicateCable.id}</div>
           <div style={{ marginBottom: 6 }}>
-            Já existe um cabo monitorando <strong>{duplicateCable.master_name}</strong> ({duplicateCable.src_if_name}) → {duplicateCable.slave_name || '?'} ({duplicateCable.dst_if_name || '?'}). Não é permitido duplicar.
+            Já existe um cabo monitorando <strong>{duplicateCable.master_name}</strong> ({duplicateCable.src_if_name}) → {duplicateCable.slave_name || '?'} ({duplicateCable.dst_if_name || '?'}).
           </div>
-          <button
-            type="button"
-            onClick={() => mergeAndUseCable(duplicateCable)}
-            style={{ width: '100%', padding: '6px 8px', background: '#ca8a04', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
-          >
-            🔀 Mesclar Duplicados e Usar Cabo #{duplicateCable.id}
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <button
+              type="button"
+              onClick={() => mergeAndUseCable(duplicateCable)}
+              style={{ width: '100%', padding: '6px 8px', background: '#ca8a04', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            >
+              🔀 Mesclar Duplicados e Usar Cabo #{duplicateCable.id}
+            </button>
+            <button
+              type="button"
+              onClick={() => save(true)}
+              style={{ width: '100%', padding: '5px 8px', background: '#1e293b', color: '#fde047', border: '1px solid #ca8a04', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            >
+              💾 Salvar Novo Destino Assim Mesmo
+            </button>
+          </div>
         </div>
       )}
 
@@ -508,7 +519,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
       </label>
       <input type="range" min={-120} max={120} step={5} value={curve} onChange={(e) => setCurve(Number(e.target.value))} style={{ width: '100%' }} />
 
-      <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+      <button onClick={() => save(false)} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Aplicar no Link
       </button>
       <button
