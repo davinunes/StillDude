@@ -1581,6 +1581,14 @@ export default function App() {
               )
             })()}
             {topo?.links && settings.lag_display_mode === 'aura' && (() => {
+              const minOp = Math.max(0.02, Math.min(0.8, Number(settings.aura_min_opacity ?? 0.10) || 0.10))
+              const maxOp = Math.max(minOp + 0.05, Math.min(0.9, Number(settings.aura_max_opacity ?? 0.35) || 0.35))
+              const auraPad = Math.max(8, Math.min(60, Number(settings.aura_width ?? 24) || 24))
+              const blurPx = Math.max(4, Math.min(32, Number(settings.aura_blur_px ?? 15) || 15))
+              const pulseBase = Math.max(1.5, Math.min(10, Number(settings.aura_pulse_sec ?? 4) || 4))
+              const flowBase = Math.max(1.5, Math.min(10, Number(settings.aura_flow_sec ?? 3.5) || 3.5))
+              const ampRatio = Math.max(0, Math.min(0.5, (Number(settings.aura_amp_pct ?? 20) || 20) / 100))
+
               const byLag = new Map<number, Link[]>()
               for (const l of topo.links) {
                 if (!l.lag_id) continue
@@ -1588,93 +1596,181 @@ export default function App() {
                 arr.push(l)
                 byLag.set(l.lag_id, arr)
               }
-              return Array.from(byLag.entries()).map(([lagId, members]) => {
-                if (members.length === 0) return null
-                const rep = members[0]
-                const src = nodeById.get(rep.src_node_id)
-                const dst = nodeById.get(rep.dst_node_id)
-                if (!src || !dst) return null
-                const x1 = src.x * SPREAD
-                const y1 = src.y * SPREAD
-                const x2 = dst.x * SPREAD
-                const y2 = dst.y * SPREAD
-                const dx = x2 - x1
-                const dy = y2 - y1
-                const len = Math.hypot(dx, dy) || 1
-                const nx = -dy / len
-                const ny = dx / len
-                const mx = (x1 + x2) / 2
-                const my = (y1 + y2) / 2
 
-                const offs = members.map((m) => {
-                  const raw = effectiveCurveOffset.get(m.id) ?? m.curve_offset
-                  return m.src_node_id === rep.src_node_id ? raw : -raw
-                })
-                const minOff = Math.min(...offs) - 22
-                const maxOff = Math.max(...offs) + 22
-                const cx1 = mx + nx * maxOff
-                const cy1 = my + ny * maxOff
-                const cx2 = mx + nx * minOff
-                const cy2 = my + ny * minOff
-                const auraPath = `M ${x1} ${y1} Q ${cx1} ${cy1} ${x2} ${y2} Q ${cx2} ${cy2} ${x1} ${y1} Z`
-                const color = rep.lag_color || '#a855f7'
+              const getCableColor = (l: Link) => {
+                const hasTraffic = l.rx_bps > 0 || l.tx_bps > 0
+                const utilRatio = Math.max(l.rx_bps, l.tx_bps) / (Math.max(1, l.speed_mbps) * 1_000_000)
+                const heatCol = utilRatio >= 0.85 ? '#ef4444' : utilRatio >= 0.6 ? '#f59e0b' : utilRatio >= 0.25 ? '#22c55e' : '#38bdf8'
+                return l.oper_status === 'down'
+                  ? '#ef4444'
+                  : settings.link_appearance === 'animated_heat' && hasTraffic
+                    ? heatCol
+                    : hasTraffic
+                      ? '#0284c7'
+                      : (l.lag_color || '#a855f7')
+              }
 
-                return (
-                  <g
-                    key={`lag-aura-${lagId}`}
-                    style={{ cursor: 'pointer' }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setSelectedDevId(null)
-                      setSelectedLinkId(null)
-                      setSelectedNodeId(null)
-                      setSelectedLagId(lagId)
-                    }}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation()
-                      const lagObj = topo.lags?.find((lg) => lg.id === lagId)
-                      const children = members.map((lk) => ({ id: lk.id, label: lk.src_if_name || `Link #${lk.id}` }))
-                      setChartTarget({ type: 'lag', id: lagId, title: lagObj ? `${lagObj.name} (${lagObj.if_name || 'LAG'})` : `LAG #${lagId}`, childrenLinks: children })
-                    }}
-                    onMouseEnter={(e) => {
-                      const lagObj = topo.lags?.find((lg) => lg.id === lagId)
-                      const children = members.map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
-                      if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
-                        setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
-                      }
-                    }}
-                    onMouseLeave={() => setHoverItem(null)}
-                  >
-                    <path
-                      d={auraPath}
-                      fill={color}
-                      fillOpacity={selectedLagId === lagId ? 0.22 : 0.13}
-                      stroke={color}
-                      strokeOpacity={0.35}
-                      strokeWidth={selectedLagId === lagId ? 2.5 : 1.5}
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d={auraPath}
-                      fill="none"
-                      stroke={color}
-                      strokeOpacity={0.78}
-                      strokeWidth={2.2}
-                      strokeDasharray="18 14"
-                      style={{ animation: 'nocFlow 1.5s linear infinite' }}
-                    />
-                    <path
-                      d={auraPath}
-                      fill="none"
-                      stroke="#e9d5ff"
-                      strokeOpacity={0.45}
-                      strokeWidth={1.3}
-                      strokeDasharray="10 22"
-                      style={{ animation: 'nocFlow 2.3s linear infinite reverse' }}
-                    />
-                  </g>
-                )
-              })
+              return (
+                <>
+                  <defs>
+                    <filter id="nocAuraBlur" x="-45%" y="-45%" width="190%" height="190%">
+                      <feGaussianBlur stdDeviation={blurPx} />
+                    </filter>
+                    <filter id="nocAuraWindBlur" x="-45%" y="-45%" width="190%" height="190%">
+                      <feGaussianBlur stdDeviation={Math.max(4, Math.round(blurPx * 0.6))} />
+                    </filter>
+                  </defs>
+                  {Array.from(byLag.entries()).map(([lagId, members]) => {
+                    if (members.length === 0) return null
+                    const rep = members[0]
+                    const src = nodeById.get(rep.src_node_id)
+                    const dst = nodeById.get(rep.dst_node_id)
+                    if (!src || !dst) return null
+
+                    const x1 = src.x * SPREAD
+                    const y1 = src.y * SPREAD
+                    const x2 = dst.x * SPREAD
+                    const y2 = dst.y * SPREAD
+                    const dx = x2 - x1
+                    const dy = y2 - y1
+                    const len = Math.hypot(dx, dy) || 1
+                    const nx = -dy / len
+                    const ny = dx / len
+                    const mx = (x1 + x2) / 2
+                    const my = (y1 + y2) / 2
+
+                    const offs = members.map((m) => {
+                      const raw = effectiveCurveOffset.get(m.id) ?? m.curve_offset
+                      return m.src_node_id === rep.src_node_id ? raw : -raw
+                    })
+                    const rawMin = Math.min(...offs)
+                    const rawMax = Math.max(...offs)
+                    const avgOff = (rawMin + rawMax) / 2
+                    const minOff = rawMin - auraPad
+                    const maxOff = rawMax + auraPad
+                    const cx1 = mx + nx * maxOff
+                    const cy1 = my + ny * maxOff
+                    const cx2 = mx + nx * minOff
+                    const cy2 = my + ny * minOff
+                    const cxMid = mx + nx * avgOff
+                    const cyMid = my + ny * avgOff
+
+                    const auraRegionPath = `M ${x1} ${y1} Q ${cx1} ${cy1} ${x2} ${y2} Q ${cx2} ${cy2} ${x1} ${y1} Z`
+                    const spinePath = `M ${x1} ${y1} Q ${cxMid} ${cyMid} ${x2} ${y2}`
+
+                    const colors = Array.from(new Set(members.map(getCableColor)))
+                    const cStart = colors[0] || '#38bdf8'
+                    const cMid = colors[Math.floor(colors.length / 2)] || cStart
+                    const cEnd = colors[colors.length - 1] || cStart
+
+                    // Durações e fases dessincronizadas por LAG para movimento orgânico
+                    const pulseDur = Math.max(1.5, pulseBase + ((lagId % 5) - 2) * 0.35)
+                    const widthDur = pulseDur * 1.23
+                    const flowDur = Math.max(1.5, flowBase + ((lagId % 4) - 1.5) * 0.3)
+                    const phaseOffset = -((lagId * 0.91) % pulseDur)
+
+                    const baseW = Math.max(22, (rawMax - rawMin) * 0.65 + auraPad * 1.4)
+                    const peakW = baseW * (1 + ampRatio)
+                    const gradId = `noc-aura-grad-${lagId}`
+                    const windGradId = `noc-aura-wind-${lagId}`
+                    const maskId = `noc-aura-mask-${lagId}`
+
+                    return (
+                      <g
+                        key={`lag-aura-${lagId}`}
+                        style={{ cursor: 'pointer' }}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedDevId(null)
+                          setSelectedLinkId(null)
+                          setSelectedNodeId(null)
+                          setSelectedLagId(lagId)
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation()
+                          const lagObj = topo.lags?.find((lg) => lg.id === lagId)
+                          const children = members.map((lk) => ({ id: lk.id, label: lk.src_if_name || `Link #${lk.id}` }))
+                          setChartTarget({ type: 'lag', id: lagId, title: lagObj ? `${lagObj.name} (${lagObj.if_name || 'LAG'})` : `LAG #${lagId}`, childrenLinks: children })
+                        }}
+                        onMouseEnter={(e) => {
+                          const lagObj = topo.lags?.find((lg) => lg.id === lagId)
+                          const children = members.map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
+                          if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
+                            setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                          }
+                        }}
+                        onMouseLeave={() => setHoverItem(null)}
+                      >
+                        <defs>
+                          <linearGradient id={gradId} x1={x1} y1={y1} x2={x2} y2={y2} gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stopColor={cStart} stopOpacity="0" />
+                            <stop offset="18%" stopColor={cStart} stopOpacity="0.95" />
+                            <stop offset="50%" stopColor={cMid} stopOpacity="1" />
+                            <stop offset="82%" stopColor={cEnd} stopOpacity="0.95" />
+                            <stop offset="100%" stopColor={cEnd} stopOpacity="0" />
+                          </linearGradient>
+                          <linearGradient id={windGradId} x1={x1 - dx} y1={y1 - dy} x2={x2} y2={y2} gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stopColor={cStart} stopOpacity="0" />
+                            <stop offset="35%" stopColor={cMid} stopOpacity="0.15" />
+                            <stop offset="50%" stopColor="#ffffff" stopOpacity="0.85" />
+                            <stop offset="65%" stopColor={cEnd} stopOpacity="0.15" />
+                            <stop offset="100%" stopColor={cEnd} stopOpacity="0" />
+                            <animateTransform
+                              attributeName="gradientTransform"
+                              type="translate"
+                              from={`0 0`}
+                              to={`${dx} ${dy}`}
+                              dur={`${flowDur.toFixed(2)}s`}
+                              begin={`${phaseOffset.toFixed(2)}s`}
+                              repeatCount="indefinite"
+                            />
+                          </linearGradient>
+                          <mask id={maskId}>
+                            <path d={auraRegionPath} fill="#ffffff" filter="url(#nocAuraWindBlur)" />
+                          </mask>
+                        </defs>
+
+                        {/* Camada 1: Região envolvente difusa com pulsação suave de opacidade */}
+                        <path d={auraRegionPath} fill={`url(#${gradId})`} filter="url(#nocAuraBlur)">
+                          <animate
+                            attributeName="opacity"
+                            values={`${minOp};${maxOp};${(minOp + (maxOp - minOp) * 0.45).toFixed(2)};${maxOp};${minOp}`}
+                            dur={`${pulseDur.toFixed(2)}s`}
+                            begin={`${phaseOffset.toFixed(2)}s`}
+                            repeatCount="indefinite"
+                          />
+                        </path>
+
+                        {/* Camada 2: Espinha difusa com expansão e contração orgânica da largura */}
+                        <path
+                          d={spinePath}
+                          fill="none"
+                          stroke={`url(#${gradId})`}
+                          strokeLinecap="round"
+                          filter="url(#nocAuraBlur)"
+                          opacity={(minOp + maxOp) * 0.5}
+                        >
+                          <animate
+                            attributeName="stroke-width"
+                            values={`${baseW.toFixed(1)};${peakW.toFixed(1)};${(baseW * 1.06).toFixed(1)};${peakW.toFixed(1)};${baseW.toFixed(1)}`}
+                            dur={`${widthDur.toFixed(2)}s`}
+                            begin={`${phaseOffset.toFixed(2)}s`}
+                            repeatCount="indefinite"
+                          />
+                        </path>
+
+                        {/* Camada 3: Deslocamento luminoso tipo vento mascarado na área da aura */}
+                        <path
+                          d={auraRegionPath}
+                          fill={`url(#${windGradId})`}
+                          mask={`url(#${maskId})`}
+                          opacity={Math.min(0.65, maxOp * 1.35)}
+                        />
+                      </g>
+                    )
+                  })}
+                </>
+              )
             })()}
             {topo?.links && settings.lag_display_mode === 'individual' && (() => {
               const lagMids = new Map<number, { color: string; pts: { x: number; y: number }[] }>()

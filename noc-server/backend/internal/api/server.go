@@ -2707,6 +2707,13 @@ func defaultGlobalSettings() map[string]string {
 		"show_badges":          "false",
 		"sound_alerts":         "true",
 		"save_ddm_metrics":     "true",
+		"aura_min_opacity":     "0.10",
+		"aura_max_opacity":     "0.35",
+		"aura_width":           "24",
+		"aura_pulse_sec":       "4",
+		"aura_flow_sec":        "3.5",
+		"aura_blur_px":         "15",
+		"aura_amp_pct":         "20",
 	}
 }
 

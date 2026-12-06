@@ -9,6 +9,13 @@ export interface GlobalSettings {
   show_badges?: string
   sound_alerts?: string
   save_ddm_metrics?: string
+  aura_min_opacity?: string
+  aura_max_opacity?: string
+  aura_width?: string
+  aura_pulse_sec?: string
+  aura_flow_sec?: string
+  aura_blur_px?: string
+  aura_amp_pct?: string
 }
 
 interface Props {
@@ -107,6 +114,38 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               </div>
             </button>
           </div>
+          {form.lag_display_mode === 'aura' && (
+            <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'rgba(168, 85, 247, 0.08)', border: '1px solid rgba(168, 85, 247, 0.3)', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, fontSize: 11 }}>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Opac. Mín</div>
+                <input type="number" step="0.05" min="0.02" max="0.8" value={form.aura_min_opacity || '0.10'} onChange={(e) => setForm({ ...form, aura_min_opacity: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Opac. Máx</div>
+                <input type="number" step="0.05" min="0.05" max="0.9" value={form.aura_max_opacity || '0.35'} onChange={(e) => setForm({ ...form, aura_max_opacity: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Largura (px)</div>
+                <input type="number" min="8" max="60" value={form.aura_width || '24'} onChange={(e) => setForm({ ...form, aura_width: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Desfoque (px)</div>
+                <input type="number" min="4" max="32" value={form.aura_blur_px || '15'} onChange={(e) => setForm({ ...form, aura_blur_px: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Pulsação (s)</div>
+                <input type="number" step="0.5" min="1.5" max="10" value={form.aura_pulse_sec || '4'} onChange={(e) => setForm({ ...form, aura_pulse_sec: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Vento (s)</div>
+                <input type="number" step="0.5" min="1.5" max="10" value={form.aura_flow_sec || '3.5'} onChange={(e) => setForm({ ...form, aura_flow_sec: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+              <div>
+                <div style={{ color: '#cbd5e1', marginBottom: 2 }}>Oscilação (%)</div>
+                <input type="number" min="0" max="50" value={form.aura_amp_pct || '20'} onChange={(e) => setForm({ ...form, aura_amp_pct: e.target.value })} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11 }} />
+              </div>
+            </div>
+          )}
         </div>
 
         <div style={{ marginBottom: 14 }}>
