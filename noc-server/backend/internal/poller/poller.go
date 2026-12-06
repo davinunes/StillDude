@@ -310,7 +310,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		FROM cables c
 		JOIN devices d ON d.id = c.slave_device_id
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
-		WHERE c.dst_ddm_enabled = 1 AND c.slave_device_id IS NOT NULL AND c.dst_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
+		WHERE c.dst_ddm_enabled = 1 AND c.slave_device_id IS NOT NULL AND (c.dst_if_index > 0 OR TRIM(COALESCE(c.dst_if_name, '')) != '') AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
 		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 0, 'auto', 0,
 		       d.primary_ip, d.status,
@@ -408,7 +408,25 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 	var entMap map[string]int
 	entWalked := false
+	var ifNameMap map[string]int
+	ifWalked := false
 	ddmCache := make(map[string][2]*float64)
+
+	resolveIfIndex := func(name string) int {
+		if !ifWalked {
+			ifWalked = true
+			ifNameMap = walkIfNames(client)
+		}
+		k := strings.ToLower(strings.TrimSpace(name))
+		if idx, ok := ifNameMap[k]; ok && idx > 0 {
+			return idx
+		}
+		kNoSpace := strings.ReplaceAll(k, " ", "")
+		if idx, ok := ifNameMap[kNoSpace]; ok && idx > 0 {
+			return idx
+		}
+		return 0
+	}
 
 	readDDM := func(lt linkTarget) (*float64, *float64, bool) {
 		cacheKey := fmt.Sprintf("%d|%s", lt.ifIndex, lt.ddmVendor)
@@ -428,6 +446,14 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 
 	for _, lt := range list {
 		if lt.isDstDDMOnly {
+			if lt.ifIndex == 0 && lt.ifName != "" {
+				if idx := resolveIfIndex(lt.ifName); idx > 0 {
+					lt.ifIndex = idx
+					_, _ = m.store.Noc.Exec(`UPDATE cables SET dst_if_index = ? WHERE id = ?`, idx, lt.linkID)
+				} else {
+					continue
+				}
+			}
 			if rxDbm, txDbm, ok := readDDM(lt); ok {
 				_, _ = m.store.Noc.Exec(`UPDATE cables SET dst_rx_dbm = ?, dst_tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
 			}
@@ -559,6 +585,34 @@ func pduToUint64(v gosnmp.SnmpPDU) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func walkIfNames(client *gosnmp.GoSNMP) map[string]int {
+	res := make(map[string]int)
+	for _, baseOID := range []string{".1.3.6.1.2.1.31.1.1.1.1", ".1.3.6.1.2.1.2.2.1.2"} {
+		_ = client.BulkWalk(baseOID, func(pdu gosnmp.SnmpPDU) error {
+			b, ok := pdu.Value.([]byte)
+			if !ok {
+				return nil
+			}
+			name := strings.ToLower(strings.TrimSpace(string(b)))
+			if name == "" {
+				return nil
+			}
+			parts := strings.Split(pdu.Name, ".")
+			if idx, err := strconv.Atoi(parts[len(parts)-1]); err == nil && idx > 0 {
+				if _, exists := res[name]; !exists {
+					res[name] = idx
+				}
+				noSp := strings.ReplaceAll(name, " ", "")
+				if _, exists := res[noSp]; !exists {
+					res[noSp] = idx
+				}
+			}
+			return nil
+		})
+	}
+	return res
 }
 
 func walkEntityPhysicalNames(client *gosnmp.GoSNMP) map[string]int {

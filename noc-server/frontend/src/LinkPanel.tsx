@@ -162,8 +162,19 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
         return r.json()
       })
       .then((list: DiscoveredIf[]) => {
-        if (isSlave) setSlaveInterfaces(list)
-        else setInterfaces(list)
+        if (isSlave) {
+          setSlaveInterfaces(list)
+          if (dstIfIndex === 0 && dstIfName.trim() !== '') {
+            const m = list.find((it) => it.name.toLowerCase() === dstIfName.trim().toLowerCase())
+            if (m) setDstIfIndex(m.if_index)
+          }
+        } else {
+          setInterfaces(list)
+          if (ifIndex === 0 && ifName.trim() !== '') {
+            const m = list.find((it) => it.name.toLowerCase() === ifName.trim().toLowerCase())
+            if (m) setIfIndex(m.if_index)
+          }
+        }
         if (list.length === 0) setErrMsg('Nenhuma interface retornada via SNMP')
       })
       .catch((e: Error) => setErrMsg(e.message))
