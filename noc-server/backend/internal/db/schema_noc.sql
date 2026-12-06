@@ -187,10 +187,12 @@ CREATE TABLE IF NOT EXISTS links (
 
     -- Qual dispositivo e interface SNMP/SSH fornece as métricas deste cabo
     master_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
-    src_if_index    INTEGER DEFAULT 0,
-    src_if_name     TEXT DEFAULT '',
-    dst_if_index    INTEGER DEFAULT 0,
-    dst_if_name     TEXT DEFAULT '',
+    src_if_index     INTEGER DEFAULT 0,
+    src_if_name      TEXT DEFAULT '',
+    src_if_label     TEXT DEFAULT '',
+    dst_if_index     INTEGER DEFAULT 0,
+    dst_if_name      TEXT DEFAULT '',
+    dst_if_label     TEXT DEFAULT '',
 
     -- Geometria visual (sem gambiarras!)
     curve_offset    REAL NOT NULL DEFAULT 0, -- 0 = reto; +/- N = curvatura Bezier suave

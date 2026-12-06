@@ -131,11 +131,34 @@ export function UsersModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} style={{ zIndex: 1300 }}>
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(2, 6, 23, 0.78)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1300,
+      }}
+    >
       <div
-        className="modal-card"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: 720, maxWidth: '95vw', maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}
+        style={{
+          width: 740,
+          maxWidth: '95vw',
+          maxHeight: '88vh',
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'var(--noc-panel, #0b1220)',
+          border: '1px solid var(--noc-border, #334155)',
+          borderRadius: 10,
+          padding: 18,
+          color: 'var(--noc-text, #e2e8f0)',
+          boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+          '--border': 'var(--noc-border, #334155)',
+        } as React.CSSProperties}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <h3 style={{ margin: 0, fontSize: 16 }}>👥 Gestão de Usuários & Permissões (RBAC por Tenant)</h3>

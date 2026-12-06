@@ -10,7 +10,9 @@ interface LinkItem {
   src_if_index?: number
   dst_if_index?: number
   src_if_name: string
+  src_if_label?: string
   dst_if_name: string
+  dst_if_label?: string
   link_type?: string
   speed_mbps: number
   curve_offset: number
@@ -74,7 +76,9 @@ const inputStyle: React.CSSProperties = {
 
 export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }: Props) {
   const [ifName, setIfName] = useState(link.src_if_name)
+  const [srcIfLabel, setSrcIfLabel] = useState(link.src_if_label || '')
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
+  const [dstIfLabel, setDstIfLabel] = useState(link.dst_if_label || '')
   const [ifIndex, setIfIndex] = useState<number>(link.src_if_index || 0)
   const [dstIfIndex, setDstIfIndex] = useState<number>(link.dst_if_index || 0)
   const [masterDevId, setMasterDevId] = useState<number>(link.master_device_id || 0)
@@ -99,7 +103,9 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
 
   useEffect(() => {
     setIfName(link.src_if_name)
+    setSrcIfLabel(link.src_if_label || '')
     setDstIfName(link.dst_if_name || '')
+    setDstIfLabel(link.dst_if_label || '')
     setIfIndex(link.src_if_index || 0)
     setDstIfIndex(link.dst_if_index || 0)
     setMasterDevId(link.master_device_id || 0)
@@ -238,7 +244,9 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         src_if_name: ifName,
+        src_if_label: srcIfLabel,
         dst_if_name: dstIfName,
+        dst_if_label: dstIfLabel,
         src_if_index: ifIndex,
         dst_if_index: dstIfIndex,
         master_device_id: masterDevId || null,
@@ -292,7 +300,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
   }))
 
   return (
-    <aside style={{ width: 340, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
+    <aside style={{ width: '100%', boxSizing: 'border-box', userSelect: 'text', background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <strong style={{ fontSize: 14, color: '#38bdf8' }}>Propriedades do Link</strong>
         <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
@@ -432,6 +440,17 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
         <div>
           <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Destino</label>
           <input style={inputStyle} value={dstIfName} onChange={(e) => setDstIfName(e.target.value)} placeholder="ex: eth1" />
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
+        <div>
+          <label style={{ display: 'block', fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)', marginBottom: 3 }}>Apelido Origem (Mapa)</label>
+          <input style={inputStyle} value={srcIfLabel} onChange={(e) => setSrcIfLabel(e.target.value)} placeholder="ex: X0/0/6 (opcional)" />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)', marginBottom: 3 }}>Apelido Destino (Mapa)</label>
+          <input style={inputStyle} value={dstIfLabel} onChange={(e) => setDstIfLabel(e.target.value)} placeholder="ex: sfp2 (opcional)" />
         </div>
       </div>
 

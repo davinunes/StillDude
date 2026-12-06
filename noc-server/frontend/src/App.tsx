@@ -85,7 +85,9 @@ interface Link {
   src_if_index?: number
   dst_if_index?: number
   src_if_name: string
+  src_if_label?: string
   dst_if_name: string
+  dst_if_label?: string
   curve_offset: number
   link_type?: string
   speed_mbps: number
@@ -197,6 +199,10 @@ export default function App() {
   const [showUsersModal, setShowUsersModal] = useState(false)
   const [soundMuted, setSoundMuted] = useState(() => localStorage.getItem('noc_sound_muted') === '1')
   const [soundToast, setSoundToast] = useState<{ text: string; kind: 'down' | 'up' } | null>(null)
+  const [rightPanelW, setRightPanelW] = useState<number>(() => {
+    const v = Number(localStorage.getItem('noc_right_panel_w') || '350')
+    return Number.isFinite(v) && v >= 280 ? Math.min(720, v) : 350
+  })
   const prevDevStatusRef = useRef<{ mapId: number | null; map: Map<number, string> }>({ mapId: null, map: new Map() })
   const prevLinkStatusRef = useRef<{ mapId: number | null; map: Map<number, string> }>({ mapId: null, map: new Map() })
   const [addErr, setAddErr] = useState<string | null>(null)
@@ -601,7 +607,6 @@ export default function App() {
           height: '100vh',
           background: t.bg,
           color: t.text,
-          userSelect: 'none',
           '--noc-bg': t.bg,
           '--noc-header': t.headerBg,
           '--noc-panel': t.panelBg,
@@ -1208,7 +1213,7 @@ export default function App() {
             </button>
           )}
         </div>
-        <svg width="100%" height="100%">
+        <svg width="100%" height="100%" style={{ userSelect: 'none' }}>
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
             {topo?.groups.map((g) => (
               <g key={g.id}>
@@ -1498,12 +1503,14 @@ export default function App() {
               }
               const ddmCol = (rx?: number | null) =>
                 rx == null ? '#94a3b8' : rx >= -23 ? '#22c55e' : rx >= -27 ? '#f59e0b' : '#ef4444'
-              const srcHasDdm = Boolean(l.ddm_enabled) || l.rx_dbm != null || l.tx_dbm != null
-              const dstHasDdm = Boolean(l.dst_ddm_enabled) || l.dst_rx_dbm != null || l.dst_tx_dbm != null
+              const srcHasDdm = Boolean(l.ddm_enabled)
+              const dstHasDdm = Boolean(l.dst_ddm_enabled)
+              const srcLabel = (l.src_if_label || l.src_if_name || '').trim()
+              const dstLabel = (l.dst_if_label || l.dst_if_name || '').trim()
               const srcDdmText = srcHasDdm ? fmtDdm(l.rx_dbm, l.tx_dbm) : ''
               const dstDdmText = dstHasDdm ? fmtDdm(l.dst_rx_dbm, l.dst_tx_dbm) : ''
-              const srcBoxW = Math.max(l.src_if_name.length * 4.5, srcDdmText.length * 4.4) + 10
-              const dstBoxW = Math.max(l.dst_if_name.length * 4.5, dstDdmText.length * 4.4) + 10
+              const srcBoxW = Math.max(srcLabel.length * 4.5, srcDdmText.length * 4.4) + 10
+              const dstBoxW = Math.max(dstLabel.length * 4.5, dstDdmText.length * 4.4) + 10
               const srcBoxH = srcHasDdm ? 23 : 14
               const dstBoxH = dstHasDdm ? 23 : 14
               const boxW = Math.max(58, line1.length * 5.6 + 14)
@@ -1597,7 +1604,7 @@ export default function App() {
                   {settings.link_appearance === 'animated_heat' && hasTraffic && l.oper_status !== 'down' && (
                     <path d={path} fill="none" stroke="#ffffff" strokeOpacity={0.45} strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite', pointerEvents: 'none' }} />
                   )}
-                  {(l.src_if_name || srcHasDdm) && (
+                  {(srcLabel || srcHasDdm) && (
                     <g transform={`translate(${srcPt.x}, ${srcPt.y})`} style={{ pointerEvents: 'none' }}>
                       <rect
                         x={-srcBoxW / 2}
@@ -1610,19 +1617,19 @@ export default function App() {
                         stroke={t.border}
                         strokeWidth={0.7}
                       />
-                      {l.src_if_name && (
+                      {srcLabel && (
                         <text y={srcHasDdm ? -2 : 3} textAnchor="middle" fill={t.muted} fontSize={7.8}>
-                          {l.src_if_name}
+                          {srcLabel}
                         </text>
                       )}
                       {srcHasDdm && (
-                        <text y={l.src_if_name ? 8 : 3} textAnchor="middle" fill={ddmCol(l.rx_dbm)} fontSize={7.6} fontWeight={600}>
+                        <text y={srcLabel ? 8 : 3} textAnchor="middle" fill={ddmCol(l.rx_dbm)} fontSize={7.6} fontWeight={600}>
                           {srcDdmText}
                         </text>
                       )}
                     </g>
                   )}
-                  {(l.dst_if_name || dstHasDdm) && (
+                  {(dstLabel || dstHasDdm) && (
                     <g transform={`translate(${dstPt.x}, ${dstPt.y})`} style={{ pointerEvents: 'none' }}>
                       <rect
                         x={-dstBoxW / 2}
@@ -1635,13 +1642,13 @@ export default function App() {
                         stroke={t.border}
                         strokeWidth={0.7}
                       />
-                      {l.dst_if_name && (
+                      {dstLabel && (
                         <text y={dstHasDdm ? -2 : 3} textAnchor="middle" fill={t.muted} fontSize={7.8}>
-                          {l.dst_if_name}
+                          {dstLabel}
                         </text>
                       )}
                       {dstHasDdm && (
-                        <text y={l.dst_if_name ? 8 : 3} textAnchor="middle" fill={ddmCol(l.dst_rx_dbm)} fontSize={7.6} fontWeight={600}>
+                        <text y={dstLabel ? 8 : 3} textAnchor="middle" fill={ddmCol(l.dst_rx_dbm)} fontSize={7.6} fontWeight={600}>
                           {dstDdmText}
                         </text>
                       )}
@@ -2240,48 +2247,81 @@ export default function App() {
         <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} childrenLinks={hoverItem.childrenLinks} />
       )}
 
-      {selectedDevId != null && (
-        <DevicePanel
-          deviceId={selectedDevId}
-          canAccessVault={currentUser.is_superuser || currentUser.can_access_vault}
-          onClose={() => setSelectedDevId(null)}
-          onSaved={reloadCurrentTopo}
-          onOpenSSH={(id, name) => setSshTarget({ id, name })}
-          onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
-          onOpenBrowser={(id, name, ip) => setBrowserTarget({ id, name, ip })}
-        />
-      )}
-      {selectedLink != null && (
-        <LinkPanel
-          link={selectedLink}
-          srcDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.src_node_id)?.device_id ?? null}
-          dstDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.dst_node_id)?.device_id ?? null}
-          onClose={() => setSelectedLinkId(null)}
-          onChanged={reloadCurrentTopo}
-        />
-      )}
-      {selectedLag != null && (
-        <LagPanel
-          lag={selectedLag}
-          memberLinks={topo?.links.filter((lk) => lk.lag_id === selectedLag.id) || []}
-          onClose={() => setSelectedLagId(null)}
-          onChanged={reloadCurrentTopo}
-        />
-      )}
-      {selectedSpecialNode != null && (
-        <NodePanel
-          node={selectedSpecialNode}
-          maps={maps}
-          onClose={() => setSelectedNodeId(null)}
-          onChanged={() => {
-            reloadCurrentTopo()
-            loadMaps()
-          }}
-          onOpenMap={(mid) => {
-            setSelectedNodeId(null)
-            setActiveMapId(mid)
-          }}
-        />
+      {(selectedDevId != null || selectedLink != null || selectedLag != null || selectedSpecialNode != null) && (
+        <div style={{ width: rightPanelW, minWidth: 280, maxWidth: 720, display: 'flex', position: 'relative', flexShrink: 0, height: '100%' }}>
+          <div
+            title="Arraste para redimensionar o painel"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              const startX = e.clientX
+              const startW = rightPanelW
+              const onMove = (ev: MouseEvent) => {
+                const next = Math.max(280, Math.min(720, startW + (startX - ev.clientX)))
+                setRightPanelW(next)
+                localStorage.setItem('noc_right_panel_w', String(next))
+              }
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove)
+                window.removeEventListener('mouseup', onUp)
+              }
+              window.addEventListener('mousemove', onMove)
+              window.addEventListener('mouseup', onUp)
+            }}
+            style={{
+              width: 6,
+              cursor: 'ew-resize',
+              background: 'transparent',
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              bottom: 0,
+              zIndex: 20,
+            }}
+          />
+          {selectedDevId != null && (
+            <DevicePanel
+              deviceId={selectedDevId}
+              canAccessVault={currentUser.is_superuser || currentUser.can_access_vault}
+              onClose={() => setSelectedDevId(null)}
+              onSaved={reloadCurrentTopo}
+              onOpenSSH={(id, name) => setSshTarget({ id, name })}
+              onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
+              onOpenBrowser={(id, name, ip) => setBrowserTarget({ id, name, ip })}
+            />
+          )}
+          {selectedLink != null && (
+            <LinkPanel
+              link={selectedLink}
+              srcDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.src_node_id)?.device_id ?? null}
+              dstDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.dst_node_id)?.device_id ?? null}
+              onClose={() => setSelectedLinkId(null)}
+              onChanged={reloadCurrentTopo}
+            />
+          )}
+          {selectedLag != null && (
+            <LagPanel
+              lag={selectedLag}
+              memberLinks={topo?.links.filter((lk) => lk.lag_id === selectedLag.id) || []}
+              onClose={() => setSelectedLagId(null)}
+              onChanged={reloadCurrentTopo}
+            />
+          )}
+          {selectedSpecialNode != null && (
+            <NodePanel
+              node={selectedSpecialNode}
+              maps={maps}
+              onClose={() => setSelectedNodeId(null)}
+              onChanged={() => {
+                reloadCurrentTopo()
+                loadMaps()
+              }}
+              onOpenMap={(mid) => {
+                setSelectedNodeId(null)
+                setActiveMapId(mid)
+              }}
+            />
+          )}
+        </div>
       )}
       </div>
 

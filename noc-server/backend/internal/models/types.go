@@ -127,8 +127,10 @@ type Link struct {
 	SlaveDeviceID  *int64   `json:"slave_device_id"`
 	SrcIfIndex     int      `json:"src_if_index"`
 	SrcIfName      string   `json:"src_if_name"`
+	SrcIfLabel     string   `json:"src_if_label"`
 	DstIfIndex     int      `json:"dst_if_index"`
 	DstIfName      string   `json:"dst_if_name"`
+	DstIfLabel     string   `json:"dst_if_label"`
 	CurveOffset    float64  `json:"curve_offset"`
 	LinkType       string   `json:"link_type"`
 	SpeedMbps      int      `json:"speed_mbps"`

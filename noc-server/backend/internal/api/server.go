@@ -507,8 +507,10 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(c.slave_device_id, l.slave_device_id),
 		       COALESCE(c.src_if_index, l.src_if_index),
 		       COALESCE(c.src_if_name, l.src_if_name),
+		       COALESCE(l.src_if_label, ''),
 		       COALESCE(c.dst_if_index, l.dst_if_index),
 		       COALESCE(c.dst_if_name, l.dst_if_name),
+		       COALESCE(l.dst_if_label, ''),
 		       l.curve_offset,
 		       COALESCE(c.link_type, l.link_type),
 		       COALESCE(c.speed_mbps, l.speed_mbps),
@@ -535,7 +537,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var l models.Link
 			var ddmInt, dstDdmInt int
 			var lagID sql.NullInt64
-			if err := lRows.Scan(&l.ID, &l.MapID, &l.CableID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SlaveDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.DstIfIndex, &l.DstIfName,
+			if err := lRows.Scan(&l.ID, &l.MapID, &l.CableID, &l.SrcNodeID, &l.DstNodeID, &l.MasterDeviceID, &l.SlaveDeviceID, &l.SrcIfIndex, &l.SrcIfName, &l.SrcIfLabel, &l.DstIfIndex, &l.DstIfName, &l.DstIfLabel,
 				&l.CurveOffset, &l.LinkType, &l.SpeedMbps, &ddmInt, &l.DDMVendor, &dstDdmInt, &l.DstDDMVendor, &l.RxBps, &l.TxBps, &l.RxDbm, &l.TxDbm, &l.DstRxDbm, &l.DstTxDbm, &l.OperStatus,
 				&lagID, &l.LagName, &l.LagColor, &l.LayerID); err == nil {
 				l.DDMEnabled = ddmInt == 1
@@ -1488,7 +1490,9 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CableID        *int64  `json:"cable_id"`
 		SrcIfName      string  `json:"src_if_name"`
+		SrcIfLabel     string  `json:"src_if_label"`
 		DstIfName      string  `json:"dst_if_name"`
+		DstIfLabel     string  `json:"dst_if_label"`
 		SrcIfIndex     *int    `json:"src_if_index"`
 		DstIfIndex     *int    `json:"dst_if_index"`
 		MasterDeviceID *int64  `json:"master_device_id"`
@@ -1552,16 +1556,16 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 
 		if curCableID.Valid && curCableID.Int64 > 0 {
 			if _, err := s.store.Noc.Exec(
-				`UPDATE cables SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), dst_if_index = COALESCE(?, dst_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, ddm_enabled = ?, ddm_vendor = ?, dst_ddm_enabled = ?, dst_ddm_vendor = ? WHERE id = ?`,
-				req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.DstIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, ddmInt, req.DDMVendor, dstDdmInt, req.DstDDMVendor, curCableID.Int64,
+				`UPDATE cables SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), dst_if_index = COALESCE(?, dst_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, ddm_enabled = ?, ddm_vendor = ?, dst_ddm_enabled = ?, dst_ddm_vendor = ?, rx_dbm = CASE WHEN ?=0 THEN NULL ELSE rx_dbm END, tx_dbm = CASE WHEN ?=0 THEN NULL ELSE tx_dbm END, dst_rx_dbm = CASE WHEN ?=0 THEN NULL ELSE dst_rx_dbm END, dst_tx_dbm = CASE WHEN ?=0 THEN NULL ELSE dst_tx_dbm END WHERE id = ?`,
+				req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.DstIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, ddmInt, req.DDMVendor, dstDdmInt, req.DstDDMVendor, ddmInt, ddmInt, dstDdmInt, dstDdmInt, curCableID.Int64,
 			); err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 		}
 		if _, err := s.store.Noc.Exec(
-			`UPDATE links SET src_if_name = ?, dst_if_name = ?, src_if_index = COALESCE(?, src_if_index), dst_if_index = COALESCE(?, dst_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
-			req.SrcIfName, req.DstIfName, req.SrcIfIndex, req.DstIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
+			`UPDATE links SET src_if_name = ?, src_if_label = ?, dst_if_name = ?, dst_if_label = ?, src_if_index = COALESCE(?, src_if_index), dst_if_index = COALESCE(?, dst_if_index), master_device_id = COALESCE(?, master_device_id), slave_device_id = COALESCE(?, slave_device_id), link_type = ?, speed_mbps = ?, curve_offset = ?, ddm_enabled = ?, ddm_vendor = ? WHERE id = ?`,
+			req.SrcIfName, req.SrcIfLabel, req.DstIfName, req.DstIfLabel, req.SrcIfIndex, req.DstIfIndex, req.MasterDeviceID, req.SlaveDeviceID, req.LinkType, req.SpeedMbps, req.CurveOffset, ddmInt, req.DDMVendor, linkID,
 		); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return

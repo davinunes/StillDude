@@ -146,7 +146,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
 
   if (!dev) {
     return (
-      <aside style={{ width: 350, background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 16, color: 'var(--noc-muted, #94a3b8)', fontSize: 12 }}>
+      <aside style={{ width: '100%', boxSizing: 'border-box', userSelect: 'text', background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 16, color: 'var(--noc-muted, #94a3b8)', fontSize: 12 }}>
         Carregando dispositivo...
       </aside>
     )
@@ -211,7 +211,9 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
   return (
     <aside
       style={{
-        width: 360,
+        width: '100%',
+        boxSizing: 'border-box',
+        userSelect: 'text',
         background: 'var(--noc-panel, #0b1220)',
         borderLeft: '1px solid var(--noc-border, #1e293b)',
         padding: 14,
