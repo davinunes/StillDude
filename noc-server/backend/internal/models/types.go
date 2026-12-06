@@ -91,6 +91,10 @@ type MapNode struct {
 	CustomLabel   string   `json:"custom_label"`
 	Badge         string   `json:"badge"`
 	DeviceType    string   `json:"device_type,omitempty"`
+	Vendor        string   `json:"vendor,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	SerialNumber  string   `json:"serial_number,omitempty"`
+	Notes         string   `json:"notes,omitempty"`
 	Device        *Device  `json:"device,omitempty"`
 }
 

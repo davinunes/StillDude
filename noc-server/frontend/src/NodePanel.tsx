@@ -3,7 +3,7 @@ import { parseCoordPair, parseSingleCoord } from './coordParser'
 
 interface NodeItem {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub'
   target_map_id?: number | null
   target_map_name?: string
   x: number
@@ -11,6 +11,10 @@ interface NodeItem {
   custom_label: string
   badge: string
   device_type?: string
+  vendor?: string
+  model?: string
+  serial_number?: string
+  notes?: string
 }
 
 interface MapOpt {
@@ -23,6 +27,7 @@ interface MapOpt {
 interface Props {
   node: NodeItem
   maps: MapOpt[]
+  connectedLinksCount?: number
   onClose: () => void
   onChanged: () => void
   onOpenMap: (mapId: number) => void
@@ -39,11 +44,15 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
-export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) {
+export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChanged, onOpenMap }: Props) {
   const [label, setLabel] = useState(node.custom_label || '')
   const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
   const [badge, setBadge] = useState(node.badge || '')
   const [deviceType, setDeviceType] = useState(node.device_type || '')
+  const [vendor, setVendor] = useState(node.vendor || '')
+  const [model, setModel] = useState(node.model || '')
+  const [serialNumber, setSerialNumber] = useState(node.serial_number || '')
+  const [notes, setNotes] = useState(node.notes || '')
   const [deviceTypes, setDeviceTypes] = useState<{ slug: string; label: string }[]>([])
   const [mapLat, setMapLat] = useState<string>('')
   const [mapLng, setMapLng] = useState<string>('')
@@ -63,11 +72,15 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
     setTargetMapId(node.target_map_id ?? '')
     setBadge(node.badge || '')
     setDeviceType(node.device_type || '')
+    setVendor(node.vendor || '')
+    setModel(node.model || '')
+    setSerialNumber(node.serial_number || '')
+    setNotes(node.notes || '')
     setSavedMsg(null)
     const tm = maps.find((m) => m.id === node.target_map_id)
     setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
     setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
-  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, maps])
+  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, node.vendor, node.model, node.serial_number, node.notes, maps])
 
   const save = () => {
     setSavedMsg(null)
@@ -79,7 +92,11 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
           custom_label: label,
           target_map_id: node.node_kind === 'submap' && targetMapId ? Number(targetMapId) : null,
           badge,
-          device_type: node.node_kind === 'static' ? deviceType : ''
+          device_type: node.node_kind === 'static' || node.node_kind === 'hub' ? deviceType : '',
+          vendor: node.node_kind === 'hub' ? vendor : '',
+          model: node.node_kind === 'hub' ? model : '',
+          serial_number: node.node_kind === 'hub' ? serialNumber : '',
+          notes: node.node_kind === 'hub' ? notes : ''
         })
       })
     ]
@@ -103,7 +120,15 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
   }
 
   const remove = () => {
-    if (!window.confirm('Remover este elemento do mapa?')) return
+    let confirmMsg = 'Remover este elemento do mapa?'
+    if (node.node_kind === 'hub') {
+      if (connectedLinksCount === 2) {
+        confirmMsg = 'Este Hub conecta 2 cabos (Ponto-a-Ponto). Ao removê-lo, os 2 trechos serão fundidos em um único cabo contínuo. Continuar?'
+      } else if (connectedLinksCount > 0) {
+        confirmMsg = `Este Hub possui ${connectedLinksCount} cabo(s) conectado(s) (PTMP/ponta solta). Ao removê-lo, todos os cabos ligados a ele serão removidos. Continuar?`
+      }
+    }
+    if (!window.confirm(confirmMsg)) return
     fetch(`/api/nodes/${node.id}`, { method: 'DELETE' }).then(() => {
       onClose()
       onChanged()
@@ -115,6 +140,8 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
       ? 'Atalho de Submapa (Nuvem)'
       : node.node_kind === 'network'
       ? 'Network / Subnet'
+      : node.node_kind === 'hub'
+      ? 'Hub / Bridge Burro (Sem IP)'
       : 'Elemento Estático'
 
   return (
@@ -248,11 +275,11 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
       <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Badge (opcional)</label>
       <input style={inputStyle} value={badge} onChange={(e) => setBadge(e.target.value)} placeholder="ex: NET, CORE, VIP" />
 
-      {node.node_kind === 'static' && (
+      {(node.node_kind === 'static' || node.node_kind === 'hub') && (
         <>
           <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Tipo / Formato Visual (opcional)</label>
           <select style={inputStyle} value={deviceType} onChange={(e) => setDeviceType(e.target.value)}>
-            <option value="">Padrão (Caixa de Texto)</option>
+            <option value="">{node.node_kind === 'hub' ? 'Padrão (Ícone Hub / Bridge)' : 'Padrão (Caixa de Texto)'}</option>
             {deviceTypes.map((dt) => (
               <option key={dt.slug} value={dt.slug}>
                 {dt.label}
@@ -260,6 +287,30 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
             ))}
           </select>
         </>
+      )}
+
+      {node.node_kind === 'hub' && (
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+          <strong style={{ fontSize: 11.5, color: '#38bdf8' }}>Inventário & Anotações (Passivo)</strong>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Marca / Fabricante</label>
+              <input style={inputStyle} value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="ex: TP-Link, Furukawa" />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Modelo</label>
+              <input style={inputStyle} value={model} onChange={(e) => setModel(e.target.value)} placeholder="ex: Splitter 1x8, Switch" />
+            </div>
+          </div>
+          <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginTop: 8, marginBottom: 3 }}>Nº de Série (SN)</label>
+          <input style={inputStyle} value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} placeholder="Opcional..." />
+          <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginTop: 8, marginBottom: 3 }}>Anotações</label>
+          <textarea rows={3} style={inputStyle} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Observações de campo, caixa, poste, porta..." />
+          <div style={{ marginTop: 6, fontSize: 10.5, color: '#94a3b8' }}>
+            Cabos conectados: <strong style={{ color: '#e2e8f0' }}>{connectedLinksCount}</strong>{' '}
+            {connectedLinksCount === 2 ? '(P2P — funde ao remover)' : connectedLinksCount > 2 ? '(PTMP — remove cabos ao excluir)' : ''}
+          </div>
+        </div>
       )}
 
       {savedMsg && <div style={{ marginTop: 8, fontSize: 11, color: '#34d399', fontWeight: 600 }}>{savedMsg}</div>}

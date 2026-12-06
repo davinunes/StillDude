@@ -61,7 +61,7 @@ interface Device {
 
 interface MapNode {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub'
   device_id: number | null
   target_map_id?: number | null
   target_map_name?: string
@@ -72,6 +72,10 @@ interface MapNode {
   custom_label: string
   badge: string
   device_type?: string
+  vendor?: string
+  model?: string
+  serial_number?: string
+  notes?: string
   device?: Device
   layer_id?: number | null
 }
@@ -2562,6 +2566,81 @@ export default function App() {
                 )
               }
 
+              if (n.node_kind === 'hub') {
+                const label = (n.custom_label || 'Hub / Bridge').split(/\r?\n/)[0].slice(0, 32)
+                const subInfo = [n.vendor, n.model].filter(Boolean).join(' • ')
+                const isSel = selectedNodeId === n.id || isMultiSel
+                const dt = n.device_type ? deviceTypes.find((d) => d.slug === n.device_type) : undefined
+                const shape = dt?.shape || 'rounded'
+                const strokeCol = isSel ? t.text : (dt?.color || '#64748b')
+                const strokeW = isSel ? 2.8 : 2
+                return (
+                  <g
+                    key={n.id}
+                    transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
+                    style={{ cursor: linkingFromNodeId ? 'crosshair' : 'move' }}
+                    onMouseDown={handleDown}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                      if (justDraggedMultiRef.current) return
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
+                      if (!linkingFromNodeId) {
+                        if (!isMultiSel) setSelectedNodeIds([])
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(n.id)
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setCanvasCtx(null)
+                      setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
+                    }}
+                  >
+                    {dt ? (
+                      shape === 'circle' ? (
+                        <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                      ) : shape === 'hexagon' ? (
+                        <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                      ) : shape === 'hexagon_h' ? (
+                        <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                      ) : shape === 'diamond' ? (
+                        <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                      ) : (
+                        <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                      )
+                    ) : (
+                      <rect x={-20} y={-15} width={40} height={30} rx={7} fill="#1e293b" stroke={strokeCol} strokeWidth={strokeW} strokeDasharray="3 2" />
+                    )}
+                    {dt?.icon_image ? (
+                      <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
+                    ) : (
+                      <text y={5} textAnchor="middle" fill="#94a3b8" fontSize={14} fontWeight={700} style={{ pointerEvents: 'none' }}>
+                        ⇄
+                      </text>
+                    )}
+                    {settings.show_badges === 'true' && n.badge && (
+                      <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
+                        <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                        <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                          {n.badge}
+                        </text>
+                      </g>
+                    )}
+                    <text y={dt ? 32 : 29} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={600}>
+                      {label}
+                    </text>
+                    {subInfo && (
+                      <text y={dt ? 43 : 40} textAnchor="middle" fill={t.muted} fontSize={8.5}>
+                        {subInfo.slice(0, 28)}
+                      </text>
+                    )}
+                  </g>
+                )
+              }
+
               if (n.node_kind === 'static') {
                 const rawLines = (n.custom_label || 'Static').split(/\r?\n/)
                 const lines = rawLines.some((l) => l.trim() !== '') ? rawLines : ['Static']
@@ -2909,9 +2988,17 @@ export default function App() {
             <div
               style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fca5a5' }}
               onClick={() => {
-                const nid = ctxMenu.node.id
+                const nd = ctxMenu.node
                 setCtxMenu(null)
-                fetch(`/api/nodes/${nid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+                if (nd.node_kind === 'hub' && topo) {
+                  const cnt = topo.links.filter((lk) => lk.src_node_id === nd.id || lk.dst_node_id === nd.id).length
+                  if (cnt === 2) {
+                    if (!window.confirm('Este Hub conecta 2 cabos (P2P). Ao removê-lo, os 2 trechos serão fundidos em um único cabo contínuo. Continuar?')) return
+                  } else if (cnt > 0) {
+                    if (!window.confirm(`Este Hub possui ${cnt} cabo(s) conectado(s). Ao removê-lo, todos os cabos ligados a ele serão removidos. Continuar?`)) return
+                  }
+                }
+                fetch(`/api/nodes/${nd.id}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
               }}
             >
               Remover deste Mapa
@@ -3099,6 +3186,31 @@ export default function App() {
             + Adicionar Nota Estática
           </div>
           <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#a5f3fc' }}
+            onClick={() => {
+              const { mapX, mapY } = canvasCtx
+              setCanvasCtx(null)
+              const lbl = window.prompt('Nome do Hub / Bridge Burro:', 'Hub / Bridge')
+              if (lbl == null) return
+              fetch(`/api/maps/${activeMapId}/nodes`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ node_kind: 'hub', custom_label: lbl.trim() || 'Hub / Bridge', layer_id: activeLayerId, x: mapX, y: mapY })
+              })
+                .then((r) => r.json())
+                .then((created) => {
+                  reloadCurrentTopo()
+                  if (created?.id) {
+                    setSelectedDevId(null)
+                    setSelectedLinkId(null)
+                    setSelectedNodeId(created.id)
+                  }
+                })
+            }}
+          >
+            + Adicionar Hub / Bridge Burro
+          </div>
+          <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#94a3b8', borderTop: '1px solid #1e293b', marginTop: 2 }}
             onClick={() => {
               setCanvasCtx(null)
@@ -3227,8 +3339,36 @@ export default function App() {
           {selectedLink != null && (
             <LinkPanel
               link={selectedLink}
-              srcDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.src_node_id)?.device_id ?? null}
-              dstDeviceId={topo?.nodes.find((nd) => nd.id === selectedLink.dst_node_id)?.device_id ?? null}
+              srcDeviceId={(() => {
+                const sn = topo?.nodes.find((nd) => nd.id === selectedLink.src_node_id)
+                if (sn?.device_id != null) return sn.device_id
+                if (sn?.node_kind === 'hub' && topo) {
+                  for (const lk of topo.links) {
+                    if (lk.id === selectedLink.id) continue
+                    const peerId = lk.src_node_id === sn.id ? lk.dst_node_id : lk.dst_node_id === sn.id ? lk.src_node_id : 0
+                    if (peerId && peerId !== selectedLink.dst_node_id) {
+                      const pn = topo.nodes.find((nd) => nd.id === peerId)
+                      if (pn?.device_id != null) return pn.device_id
+                    }
+                  }
+                }
+                return null
+              })()}
+              dstDeviceId={(() => {
+                const dn = topo?.nodes.find((nd) => nd.id === selectedLink.dst_node_id)
+                if (dn?.device_id != null) return dn.device_id
+                if (dn?.node_kind === 'hub' && topo) {
+                  for (const lk of topo.links) {
+                    if (lk.id === selectedLink.id) continue
+                    const peerId = lk.src_node_id === dn.id ? lk.dst_node_id : lk.dst_node_id === dn.id ? lk.src_node_id : 0
+                    if (peerId && peerId !== selectedLink.src_node_id) {
+                      const pn = topo.nodes.find((nd) => nd.id === peerId)
+                      if (pn?.device_id != null) return pn.device_id
+                    }
+                  }
+                }
+                return null
+              })()}
               onClose={() => setSelectedLinkId(null)}
               onChanged={reloadCurrentTopo}
             />
@@ -3245,6 +3385,7 @@ export default function App() {
             <NodePanel
               node={selectedSpecialNode}
               maps={maps}
+              connectedLinksCount={topo ? topo.links.filter((lk) => lk.src_node_id === selectedSpecialNode.id || lk.dst_node_id === selectedSpecialNode.id).length : 0}
               onClose={() => setSelectedNodeId(null)}
               onChanged={() => {
                 reloadCurrentTopo()

@@ -469,6 +469,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	nRows, err := s.store.Noc.Query(`
 		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''), tm.latitude, tm.longitude,
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
+		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''),
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
@@ -485,6 +486,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var sshPort, winboxPort, webPort sql.NullInt64
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
 				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge, &n.DeviceType,
+				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
 				if devID.Valid {
 					var latPtr, lngPtr *float64
@@ -695,9 +697,13 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		LayerID     *int64  `json:"layer_id"`
 		X           float64 `json:"x"`
 		Y           float64 `json:"y"`
-		CustomLabel string  `json:"custom_label"`
-		Badge       string  `json:"badge"`
-		DeviceType  string  `json:"device_type"`
+		CustomLabel  string  `json:"custom_label"`
+		Badge        string  `json:"badge"`
+		DeviceType   string  `json:"device_type"`
+		Vendor       string  `json:"vendor"`
+		Model        string  `json:"model"`
+		SerialNumber string  `json:"serial_number"`
+		Notes        string  `json:"notes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -720,18 +726,21 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 		return
 	}
-	if req.NodeKind == "static" || req.NodeKind == "network" {
+	if req.NodeKind == "static" || req.NodeKind == "network" || req.NodeKind == "hub" {
 		lbl := strings.TrimSpace(req.CustomLabel)
 		if lbl == "" {
 			if req.NodeKind == "network" {
 				lbl = "Network"
+			} else if req.NodeKind == "hub" {
+				lbl = "Hub / Bridge"
 			} else {
 				lbl = "Nota"
 			}
 		}
 		res, err := s.store.Noc.Exec(
-			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, badge, device_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, badge, device_type, vendor, model, serial_number, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			mapID, req.NodeKind, req.LayerID, req.X, req.Y, lbl, strings.TrimSpace(req.Badge), strings.TrimSpace(req.DeviceType),
+			strings.TrimSpace(req.Vendor), strings.TrimSpace(req.Model), strings.TrimSpace(req.SerialNumber), strings.TrimSpace(req.Notes),
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1323,11 +1332,70 @@ func (s *Server) handleDeleteMapNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "nodeID inválido")
 		return
 	}
+
+	var mapID int64
+	var nodeKind string
+	_ = s.store.Noc.QueryRow(`SELECT map_id, node_kind FROM map_nodes WHERE id = ?`, nodeID).Scan(&mapID, &nodeKind)
+
+	mergedP2P := false
+	removedLinks := 0
+	if nodeKind == "hub" {
+		type hubLink struct {
+			id      int64
+			srcID   int64
+			dstID   int64
+			cableID sql.NullInt64
+		}
+		var conn []hubLink
+		if rows, lerr := s.store.Noc.Query(`SELECT id, src_node_id, dst_node_id, cable_id FROM links WHERE map_id = ? AND (src_node_id = ? OR dst_node_id = ?) ORDER BY id ASC`, mapID, nodeID, nodeID); lerr == nil {
+			for rows.Next() {
+				var hl hubLink
+				if rows.Scan(&hl.id, &hl.srcID, &hl.dstID, &hl.cableID) == nil {
+					conn = append(conn, hl)
+				}
+			}
+			rows.Close()
+		}
+		if len(conn) == 2 {
+			otherA := conn[0].srcID
+			if otherA == nodeID {
+				otherA = conn[0].dstID
+			}
+			otherB := conn[1].srcID
+			if otherB == nodeID {
+				otherB = conn[1].dstID
+			}
+			if otherA != otherB && otherA > 0 && otherB > 0 {
+				var keepCable any
+				if conn[0].cableID.Valid && conn[0].cableID.Int64 > 0 {
+					keepCable = conn[0].cableID.Int64
+				} else if conn[1].cableID.Valid && conn[1].cableID.Int64 > 0 {
+					keepCable = conn[1].cableID.Int64
+				}
+				_, _ = s.store.Noc.Exec(`UPDATE links SET src_node_id = ?, dst_node_id = ?, cable_id = COALESCE(?, cable_id) WHERE id = ?`, otherA, otherB, keepCable, conn[0].id)
+				_, _ = s.store.Noc.Exec(`DELETE FROM links WHERE id = ?`, conn[1].id)
+				mergedP2P = true
+			}
+		}
+		if !mergedP2P && len(conn) > 0 {
+			res, _ := s.store.Noc.Exec(`DELETE FROM links WHERE map_id = ? AND (src_node_id = ? OR dst_node_id = ?)`, mapID, nodeID, nodeID)
+			if res != nil {
+				if n, _ := res.RowsAffected(); n > 0 {
+					removedLinks = int(n)
+				}
+			}
+		}
+	}
+
 	if _, err := s.store.Noc.Exec(`DELETE FROM map_nodes WHERE id = ?`, nodeID); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":        "ok",
+		"merged_p2p":    mergedP2P,
+		"removed_links": removedLinks,
+	})
 }
 
 func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
@@ -2095,18 +2163,22 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		CustomLabel string `json:"custom_label"`
-		TargetMapID *int64 `json:"target_map_id"`
-		Badge       string `json:"badge"`
-		DeviceType  string `json:"device_type"`
+		CustomLabel  string `json:"custom_label"`
+		TargetMapID  *int64 `json:"target_map_id"`
+		Badge        string `json:"badge"`
+		DeviceType   string `json:"device_type"`
+		Vendor       string `json:"vendor"`
+		Model        string `json:"model"`
+		SerialNumber string `json:"serial_number"`
+		Notes        string `json:"notes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
 	if _, err := s.store.Noc.Exec(
-		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ? WHERE id = ?`,
-		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, nodeID,
+		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, notes = ? WHERE id = ?`,
+		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Notes, nodeID,
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
