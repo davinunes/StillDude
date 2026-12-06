@@ -9,6 +9,7 @@ interface NodeItem {
   y: number
   custom_label: string
   badge: string
+  device_type?: string
 }
 
 interface MapOpt {
@@ -41,19 +42,31 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
   const [label, setLabel] = useState(node.custom_label || '')
   const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
   const [badge, setBadge] = useState(node.badge || '')
+  const [deviceType, setDeviceType] = useState(node.device_type || '')
+  const [deviceTypes, setDeviceTypes] = useState<{ slug: string; label: string }[]>([])
   const [mapLat, setMapLat] = useState<string>('')
   const [mapLng, setMapLng] = useState<string>('')
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
 
   useEffect(() => {
+    fetch('/api/device-types')
+      .then((r) => r.json())
+      .then((list) => {
+        if (Array.isArray(list)) setDeviceTypes(list)
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
     setLabel(node.custom_label || '')
     setTargetMapId(node.target_map_id ?? '')
     setBadge(node.badge || '')
+    setDeviceType(node.device_type || '')
     setSavedMsg(null)
     const tm = maps.find((m) => m.id === node.target_map_id)
     setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
     setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
-  }, [node.id, node.custom_label, node.target_map_id, node.badge, maps])
+  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, maps])
 
   const save = () => {
     setSavedMsg(null)
@@ -64,7 +77,8 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
         body: JSON.stringify({
           custom_label: label,
           target_map_id: node.node_kind === 'submap' && targetMapId ? Number(targetMapId) : null,
-          badge
+          badge,
+          device_type: node.node_kind === 'static' ? deviceType : ''
         })
       })
     ]
@@ -162,6 +176,20 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
 
       <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Badge (opcional)</label>
       <input style={inputStyle} value={badge} onChange={(e) => setBadge(e.target.value)} placeholder="ex: NET, CORE, VIP" />
+
+      {node.node_kind === 'static' && (
+        <>
+          <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Tipo / Formato Visual (opcional)</label>
+          <select style={inputStyle} value={deviceType} onChange={(e) => setDeviceType(e.target.value)}>
+            <option value="">Padrão (Caixa de Texto)</option>
+            {deviceTypes.map((dt) => (
+              <option key={dt.slug} value={dt.slug}>
+                {dt.label}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
 
       {savedMsg && <div style={{ marginTop: 8, fontSize: 11, color: '#34d399', fontWeight: 600 }}>{savedMsg}</div>}
       <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>

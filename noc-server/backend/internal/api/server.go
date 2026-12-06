@@ -463,7 +463,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	// Nós com dados dos Devices globais, atalhos de submapa (nuvens) ou estáticos
 	nRows, err := s.store.Noc.Query(`
 		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''), tm.latitude, tm.longitude,
-		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge,
+		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
@@ -479,7 +479,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var devLatMs, devLat, devLng sql.NullFloat64
 			var sshPort, winboxPort, webPort sql.NullInt64
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
-				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge,
+				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge, &n.DeviceType,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
 				if devID.Valid {
 					var latPtr, lngPtr *float64
@@ -2068,14 +2068,15 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		CustomLabel string `json:"custom_label"`
 		TargetMapID *int64 `json:"target_map_id"`
 		Badge       string `json:"badge"`
+		DeviceType  string `json:"device_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
 	if _, err := s.store.Noc.Exec(
-		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ? WHERE id = ?`,
-		req.CustomLabel, req.TargetMapID, req.Badge, nodeID,
+		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ? WHERE id = ?`,
+		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, nodeID,
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

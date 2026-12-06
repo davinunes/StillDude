@@ -85,9 +85,10 @@ type MapNode struct {
 	LayerID       *int64  `json:"layer_id,omitempty"`
 	X             float64 `json:"x"`
 	Y             float64 `json:"y"`
-	CustomLabel   string  `json:"custom_label"`
-	Badge         string  `json:"badge"`
-	Device        *Device `json:"device,omitempty"`
+	CustomLabel   string   `json:"custom_label"`
+	Badge         string   `json:"badge"`
+	DeviceType    string   `json:"device_type,omitempty"`
+	Device        *Device  `json:"device,omitempty"`
 }
 
 // Cable representa o cabo físico/lógico global (SNMP/DDM/métricas) reutilizável entre múltiplos mapas.

@@ -68,6 +68,7 @@ interface MapNode {
   y: number
   custom_label: string
   badge: string
+  device_type?: string
   device?: Device
   layer_id?: number | null
 }
@@ -2235,6 +2236,10 @@ export default function App() {
                 const label = (n.custom_label || 'Static').split(/\r?\n/)[0].slice(0, 32)
                 const boxW = Math.max(76, label.length * 6.8 + 16)
                 const isSel = selectedNodeId === n.id
+                const dt = n.device_type ? deviceTypes.find((d) => d.slug === n.device_type) : undefined
+                const shape = dt?.shape || ''
+                const strokeCol = isSel ? t.text : (dt?.color || t.linkIdle)
+                const strokeW = isSel ? 2.5 : 1.8
                 return (
                   <g
                     key={n.id}
@@ -2263,20 +2268,60 @@ export default function App() {
                       setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                     }}
                   >
-                    <rect
-                      x={-boxW / 2}
-                      y={-13}
-                      width={boxW}
-                      height={26}
-                      rx={6}
-                      fill={t.staticFill}
-                      stroke={isSel ? t.text : t.linkIdle}
-                      strokeDasharray="4 3"
-                      strokeWidth={isSel ? 2.2 : 1.3}
-                    />
-                    <text y={4} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={500}>
-                      {label}
-                    </text>
+                    {dt ? (
+                      <>
+                        {shape === 'rounded' ? (
+                          <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : shape === 'hexagon' ? (
+                          <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : shape === 'hexagon_h' ? (
+                          <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : shape === 'diamond' ? (
+                          <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : (
+                          <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        )}
+                        {dt.icon_image && (
+                          <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
+                        )}
+                        {settings.show_badges === 'true' && n.badge && (
+                          <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>
+                            <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                            <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                              {n.badge}
+                            </text>
+                          </g>
+                        )}
+                        <text y={33} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={600}>
+                          {label}
+                        </text>
+                      </>
+                    ) : (
+                      <>
+                        <rect
+                          x={-boxW / 2}
+                          y={-13}
+                          width={boxW}
+                          height={26}
+                          rx={6}
+                          fill={t.staticFill}
+                          stroke={isSel ? t.text : t.linkIdle}
+                          strokeDasharray="4 3"
+                          strokeWidth={isSel ? 2.2 : 1.3}
+                        />
+                        {settings.show_badges === 'true' && n.badge && (
+                          <g transform="translate(0, -20)" style={{ pointerEvents: 'none' }}>
+                            <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                            <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                              {n.badge}
+                            </text>
+                          </g>
+                        )}
+                        <text y={4} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={500}>
+                          {label}
+                        </text>
+                      </>
+                    )}
                   </g>
                 )
               }

@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS map_nodes (
     x               REAL NOT NULL DEFAULT 0,
     y               REAL NOT NULL DEFAULT 0,
     custom_label    TEXT DEFAULT '',
-    badge           TEXT DEFAULT '' -- ex: NEW, CORE, BORDA
+    badge           TEXT DEFAULT '', -- ex: NEW, CORE, BORDA
+    device_type     TEXT DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_map_nodes_map ON map_nodes(map_id);
