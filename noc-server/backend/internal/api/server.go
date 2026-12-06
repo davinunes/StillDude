@@ -1816,7 +1816,14 @@ func (s *Server) handleMetricSeries(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if kind == "link" {
-		writeJSON(w, http.StatusOK, map[string]any{"rx": queryPts("link_rx"), "tx": queryPts("link_tx")})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"rx":         queryPts("link_rx"),
+			"tx":         queryPts("link_tx"),
+			"rx_dbm":     queryPts("link_rx_dbm"),
+			"tx_dbm":     queryPts("link_tx_dbm"),
+			"dst_rx_dbm": queryPts("link_dst_rx_dbm"),
+			"dst_tx_dbm": queryPts("link_dst_tx_dbm"),
+		})
 		return
 	}
 	if kind == "lag" {
@@ -2614,6 +2621,7 @@ func defaultGlobalSettings() map[string]string {
 		"probe_fail_threshold": "3",
 		"show_badges":          "false",
 		"sound_alerts":         "true",
+		"save_ddm_metrics":     "true",
 	}
 }
 

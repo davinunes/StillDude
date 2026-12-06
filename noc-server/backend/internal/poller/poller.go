@@ -371,6 +371,12 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		workers = len(targets)
 	}
 
+	saveDDMMetrics := true
+	var ddmSetting string
+	if m.store.Noc.QueryRow(`SELECT value FROM global_settings WHERE key = 'save_ddm_metrics'`).Scan(&ddmSetting) == nil {
+		saveDDMMetrics = ddmSetting != "false"
+	}
+
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -380,14 +386,14 @@ func (m *Manager) pollLinks(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				m.pollDeviceLinksSNMP(t, linksByDev[t.deviceID])
+				m.pollDeviceLinksSNMP(t, linksByDev[t.deviceID], saveDDMMetrics)
 			}
 		}()
 	}
 	wg.Wait()
 }
 
-func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
+func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMetrics bool) {
 	ver := gosnmp.Version2c
 	if strings.EqualFold(t.version, "v1") {
 		ver = gosnmp.Version1
@@ -456,6 +462,15 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 			}
 			if rxDbm, txDbm, ok := readDDM(lt); ok {
 				_, _ = m.store.Noc.Exec(`UPDATE cables SET dst_rx_dbm = ?, dst_tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
+				if saveDDMMetrics {
+					nowTs := time.Now().Unix()
+					if rxDbm != nil {
+						_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_dst_rx_dbm', ?, ?, ?)`, lt.linkID, nowTs, *rxDbm)
+					}
+					if txDbm != nil {
+						_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_dst_tx_dbm', ?, ?, ?)`, lt.linkID, nowTs, *txDbm)
+					}
+				}
 			}
 			continue
 		}
@@ -537,6 +552,14 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget) {
 			if lt.ddmEnabled {
 				if rxDbm, txDbm, ok := readDDM(lt); ok {
 					_, _ = m.store.Noc.Exec(`UPDATE cables SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
+					if saveDDMMetrics {
+						if rxDbm != nil {
+							_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx_dbm', ?, ?, ?)`, lt.linkID, ts, *rxDbm)
+						}
+						if txDbm != nil {
+							_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_tx_dbm', ?, ?, ?)`, lt.linkID, ts, *txDbm)
+						}
+					}
 				}
 			}
 		} else {

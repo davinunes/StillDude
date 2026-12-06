@@ -199,6 +199,9 @@ export default function App() {
   const [showUsersModal, setShowUsersModal] = useState(false)
   const [soundMuted, setSoundMuted] = useState(() => localStorage.getItem('noc_sound_muted') === '1')
   const [soundToast, setSoundToast] = useState<{ text: string; kind: 'down' | 'up' } | null>(null)
+  const [hideIfCards, setHideIfCards] = useState(() => localStorage.getItem('noc_hide_if_cards') === '1')
+  const [hideTrafficCards, setHideTrafficCards] = useState(() => localStorage.getItem('noc_hide_traffic_cards') === '1')
+  const [showEyeMenu, setShowEyeMenu] = useState(false)
   const [rightPanelW, setRightPanelW] = useState<number>(() => {
     const v = Number(localStorage.getItem('noc_right_panel_w') || '350')
     return Number.isFinite(v) && v >= 280 ? Math.min(720, v) : 350
@@ -748,6 +751,96 @@ export default function App() {
           >
             {soundMuted ? '🔇 Mudo' : '🔔 Som'}
           </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setShowEyeMenu((v) => !v)}
+              title="Visibilidade dos cards de links (interfaces, sinais e banda passante)"
+              style={{
+                background: hideIfCards || hideTrafficCards ? '#422006' : t.inputBg,
+                color: hideIfCards || hideTrafficCards ? '#fde047' : t.text,
+                border: `1px solid ${hideIfCards || hideTrafficCards ? '#ca8a04' : t.border}`,
+                borderRadius: 6,
+                padding: '4px 9px',
+                fontSize: 12,
+                cursor: 'pointer'
+              }}
+            >
+              {hideIfCards && hideTrafficCards ? '👁️ Limpo' : '👁️ Cards'}
+            </button>
+            {showEyeMenu && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '115%',
+                  left: 0,
+                  zIndex: 90,
+                  minWidth: 235,
+                  background: t.panelBg,
+                  border: `1px solid ${t.border}`,
+                  borderRadius: 8,
+                  padding: 10,
+                  boxShadow: '0 12px 30px rgba(0,0,0,0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  fontSize: 12
+                }}
+              >
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={hideIfCards}
+                    onChange={(e) => {
+                      const v = e.target.checked
+                      setHideIfCards(v)
+                      localStorage.setItem('noc_hide_if_cards', v ? '1' : '0')
+                    }}
+                  />
+                  Ocultar Interfaces & Sinais
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={hideTrafficCards}
+                    onChange={(e) => {
+                      const v = e.target.checked
+                      setHideTrafficCards(v)
+                      localStorage.setItem('noc_hide_traffic_cards', v ? '1' : '0')
+                    }}
+                  />
+                  Ocultar Cards de Banda Passante
+                </label>
+                <div style={{ display: 'flex', gap: 6, paddingTop: 4, borderTop: `1px solid ${t.border}` }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHideIfCards(true)
+                      setHideTrafficCards(true)
+                      localStorage.setItem('noc_hide_if_cards', '1')
+                      localStorage.setItem('noc_hide_traffic_cards', '1')
+                      setShowEyeMenu(false)
+                    }}
+                    style={{ flex: 1, background: '#1e293b', color: '#fde047', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11, cursor: 'pointer' }}
+                  >
+                    Ocultar Tudo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHideIfCards(false)
+                      setHideTrafficCards(false)
+                      localStorage.setItem('noc_hide_if_cards', '0')
+                      localStorage.setItem('noc_hide_traffic_cards', '0')
+                      setShowEyeMenu(false)
+                    }}
+                    style={{ flex: 1, background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11, cursor: 'pointer' }}
+                  >
+                    Mostrar Tudo
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           {!canEditActiveMap && (
             <span style={{ fontSize: 11, background: 'rgba(234, 179, 8, 0.16)', color: '#fde047', border: '1px solid #ca8a04', borderRadius: 5, padding: '3px 8px', fontWeight: 600 }}>
               👁️ Somente Leitura
@@ -1453,17 +1546,19 @@ export default function App() {
                       </g>
                     )
                   })}
-                  <g transform={`translate(${midX}, ${midY})`}>
-                    <rect x={-72} y={-boxH / 2} width={144} height={boxH} rx={4} fill={t.linkBoxFill} stroke={lagObj.color || '#a855f7'} strokeWidth={1.2} />
-                    <text x={0} y={hasTraffic ? -3 : 3} textAnchor="middle" fontSize={9.5} fill="#c084fc" fontWeight={600}>
-                      {topLabel.slice(0, 24)}
-                    </text>
-                    {hasTraffic && (
-                      <text x={0} y={9} textAnchor="middle" fontSize={9.5} fill={t.text} fontWeight={600}>
-                        {trafficStr}
+                  {!hideTrafficCards && (
+                    <g transform={`translate(${midX}, ${midY})`}>
+                      <rect x={-72} y={-boxH / 2} width={144} height={boxH} rx={4} fill={t.linkBoxFill} stroke={lagObj.color || '#a855f7'} strokeWidth={1.2} />
+                      <text x={0} y={hasTraffic ? -3 : 3} textAnchor="middle" fontSize={9.5} fill="#c084fc" fontWeight={600}>
+                        {topLabel.slice(0, 24)}
                       </text>
-                    )}
-                  </g>
+                      {hasTraffic && (
+                        <text x={0} y={9} textAnchor="middle" fontSize={9.5} fill={t.text} fontWeight={600}>
+                          {trafficStr}
+                        </text>
+                      )}
+                    </g>
+                  )}
                 </g>
               )
             })}
@@ -1604,7 +1699,7 @@ export default function App() {
                   {settings.link_appearance === 'animated_heat' && hasTraffic && l.oper_status !== 'down' && (
                     <path d={path} fill="none" stroke="#ffffff" strokeOpacity={0.45} strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite', pointerEvents: 'none' }} />
                   )}
-                  {(srcLabel || srcHasDdm) && (
+                  {!hideIfCards && (srcLabel || srcHasDdm) && (
                     <g transform={`translate(${srcPt.x}, ${srcPt.y})`} style={{ pointerEvents: 'none' }}>
                       <rect
                         x={-srcBoxW / 2}
@@ -1629,7 +1724,7 @@ export default function App() {
                       )}
                     </g>
                   )}
-                  {(dstLabel || dstHasDdm) && (
+                  {!hideIfCards && (dstLabel || dstHasDdm) && (
                     <g transform={`translate(${dstPt.x}, ${dstPt.y})`} style={{ pointerEvents: 'none' }}>
                       <rect
                         x={-dstBoxW / 2}
@@ -1654,19 +1749,23 @@ export default function App() {
                       )}
                     </g>
                   )}
-                  <rect
-                    x={midX - boxW / 2}
-                    y={midY - boxH / 2}
-                    width={boxW}
-                    height={boxH}
-                    rx={4}
-                    fill={t.linkBoxFill}
-                    stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
-                    strokeWidth={l.lag_id ? 1.5 : 1}
-                  />
-                  <text x={midX} y={midY + 3.5} textAnchor="middle" fill={hasTraffic ? '#38bdf8' : t.text} fontSize={9.2} fontWeight={600}>
-                    {line1}
-                  </text>
+                  {!hideTrafficCards && (
+                    <>
+                      <rect
+                        x={midX - boxW / 2}
+                        y={midY - boxH / 2}
+                        width={boxW}
+                        height={boxH}
+                        rx={4}
+                        fill={t.linkBoxFill}
+                        stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
+                        strokeWidth={l.lag_id ? 1.5 : 1}
+                      />
+                      <text x={midX} y={midY + 3.5} textAnchor="middle" fill={hasTraffic ? '#38bdf8' : t.text} fontSize={9.2} fontWeight={600}>
+                        {line1}
+                      </text>
+                    </>
+                  )}
                 </g>
               )
             })}

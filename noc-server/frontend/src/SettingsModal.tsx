@@ -8,6 +8,7 @@ export interface GlobalSettings {
   probe_fail_threshold: string
   show_badges?: string
   sound_alerts?: string
+  save_ddm_metrics?: string
 }
 
 interface Props {
@@ -197,6 +198,14 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               🔊 Testar Som
             </button>
           </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={form.save_ddm_metrics !== 'false'}
+              onChange={(e) => setForm({ ...form, save_ddm_metrics: e.target.checked ? 'true' : 'false' })}
+            />
+            Salvar séries temporais de Sinal Óptico (DDM) no histórico (metrics.db)
+          </label>
         </div>
 
         <div style={{ marginBottom: 16, padding: '10px 12px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8 }}>
