@@ -20,6 +20,8 @@ import { ToolsModal } from './ToolsModal'
 import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
 import { LoginModal, AuthUser } from './LoginModal'
 import { UsersModal } from './UsersModal'
+import { DevicesModal } from './DevicesModal'
+import { OutagesModal } from './OutagesModal'
 import { playAlertSound } from './soundAlert'
 import { SearchSelect } from './SearchSelect'
 import { StillDudeLogo } from './StillDudeLogo'
@@ -199,6 +201,8 @@ export default function App() {
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[] } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
+  const [showDevicesModal, setShowDevicesModal] = useState(false)
+  const [showOutagesModal, setShowOutagesModal] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showDeviceTypes, setShowDeviceTypes] = useState(false)
   const [showTenants, setShowTenants] = useState(false)
@@ -1181,6 +1185,8 @@ export default function App() {
             }).then(() => loadMaps())
           }}
           onOpenAlerts={() => setShowAlerts(true)}
+          onOpenDevices={() => setShowDevicesModal(true)}
+          onOpenOutages={() => setShowOutagesModal(true)}
           onOpenDeviceTypes={() => setShowDeviceTypes(true)}
           onOpenTools={() => setShowTools(true)}
           onOpenSettings={() => setShowSettings(true)}
@@ -3271,6 +3277,45 @@ export default function App() {
         </div>
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
+      {showDevicesModal && (
+        <DevicesModal
+          canWrite={canEditActiveMap}
+          canAccessVault={currentUser.is_superuser || currentUser.can_access_vault}
+          onClose={() => setShowDevicesModal(false)}
+          onEditDevice={(devId) => {
+            setSelectedLinkId(null)
+            setSelectedNodeId(null)
+            setSelectedLagId(null)
+            setSelectedDevId(devId)
+          }}
+          onOpenMerge={() => {
+            fetch('/api/devices')
+              .then((r) => r.json())
+              .then((list: Device[]) => {
+                setAllDevices(list)
+                if (list.length > 0) {
+                  setMergeDeviceTarget({ id: list[0].id, name: list[0].name, primary_ip: list[0].primary_ip })
+                }
+              })
+              .catch(() => {})
+          }}
+          onOpenSSH={(id, name) => setSshTarget({ id, name })}
+          onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
+          onOpenBrowser={(id, name, ip) => setBrowserTarget({ id, name, ip })}
+          onChanged={reloadCurrentTopo}
+        />
+      )}
+      {showOutagesModal && (
+        <OutagesModal
+          onClose={() => setShowOutagesModal(false)}
+          onSelectDevice={(devId) => {
+            setSelectedLinkId(null)
+            setSelectedNodeId(null)
+            setSelectedLagId(null)
+            setSelectedDevId(devId)
+          }}
+        />
+      )}
       {showDeviceTypes && <DeviceTypesModal types={deviceTypes} onChanged={loadDeviceTypes} onClose={() => setShowDeviceTypes(false)} />}
       {showTools && <ToolsModal deviceTypes={deviceTypes} onClose={() => setShowTools(false)} />}
       {showTenants && (

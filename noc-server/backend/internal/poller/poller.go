@@ -137,15 +137,16 @@ type devJob struct {
 	ip          string
 	prevStatus  string
 	failStreak  int
-	alertedDown bool
-	intervalS   int
-	sshPort     int
-	webPort     int
+	alertedDown   bool
+	intervalS     int
+	failThreshold int
+	sshPort       int
+	webPort       int
 }
 
 func (m *Manager) pollDevices(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT id, primary_ip, status, fail_streak, alerted_down, poll_interval_s, ssh_port, web_port
+		SELECT id, primary_ip, status, fail_streak, alerted_down, poll_interval_s, fail_threshold, ssh_port, web_port
 		FROM devices
 		WHERE enabled = 1 AND primary_ip != '' AND primary_ip != '0.0.0.0'`)
 	if err != nil {
@@ -159,12 +160,15 @@ func (m *Manager) pollDevices(ctx context.Context) {
 	for rows.Next() {
 		var j devJob
 		var alertedInt int
-		if err := rows.Scan(&j.id, &j.ip, &j.prevStatus, &j.failStreak, &alertedInt, &j.intervalS, &j.sshPort, &j.webPort); err != nil {
+		if err := rows.Scan(&j.id, &j.ip, &j.prevStatus, &j.failStreak, &alertedInt, &j.intervalS, &j.failThreshold, &j.sshPort, &j.webPort); err != nil {
 			continue
 		}
 		j.alertedDown = alertedInt == 1
 		if j.intervalS <= 0 {
 			j.intervalS = 10
+		}
+		if j.failThreshold <= 0 {
+			j.failThreshold = 3
 		}
 		if last, ok := m.lastDevPoll[j.id]; ok && now.Sub(last) < time.Duration(j.intervalS)*time.Second {
 			continue
@@ -210,11 +214,11 @@ func (m *Manager) pollDevices(ctx context.Context) {
 						`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('device_rtt', ?, ?, ?)`,
 						j.id, ts, rttMs,
 					)
-					m.trackOutage(j.id, j.prevStatus, "up", 0, j.alertedDown, ts)
+					m.trackOutage(j.id, j.prevStatus, "up", 0, j.failThreshold, j.alertedDown, ts)
 				} else {
 					newStreak := j.failStreak + 1
 					newAlerted := j.alertedDown
-					if newStreak >= 3 {
+					if newStreak >= j.failThreshold {
 						newAlerted = true
 					}
 					alertInt := 0
@@ -225,7 +229,7 @@ func (m *Manager) pollDevices(ctx context.Context) {
 						`UPDATE devices SET status = 'down', packet_loss = 100, fail_streak = ?, alerted_down = ? WHERE id = ?`,
 						newStreak, alertInt, j.id,
 					)
-					m.trackOutage(j.id, j.prevStatus, "down", newStreak, j.alertedDown, ts)
+					m.trackOutage(j.id, j.prevStatus, "down", newStreak, j.failThreshold, j.alertedDown, ts)
 				}
 			}
 		}()
@@ -233,7 +237,10 @@ func (m *Manager) pollDevices(ctx context.Context) {
 	wg.Wait()
 }
 
-func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, failStreak int, wasAlerted bool, ts int64) {
+func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, failStreak, failThreshold int, wasAlerted bool, ts int64) {
+	if failThreshold <= 0 {
+		failThreshold = 3
+	}
 	if newStatus == "down" {
 		if prevStatus != "down" {
 			_, _ = m.store.Metrics.Exec(
@@ -241,9 +248,9 @@ func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, fail
 				deviceID, ts,
 			)
 		}
-		// Anti-flapping: só dispara alerta após 3 falhas consecutivas
-		if failStreak == 3 && !wasAlerted {
-			m.notifyAlert(deviceID, "ICMP Ping", "down", "", "ALERTA: Equipamento inacessível após 3 testes consecutivos (DOWN)")
+		// Anti-flapping: só dispara alerta após N falhas consecutivas configuradas no device
+		if failStreak == failThreshold && !wasAlerted {
+			m.notifyAlert(deviceID, "ICMP Ping", "down", "", fmt.Sprintf("ALERTA: Equipamento inacessível após %d testes consecutivos (DOWN)", failThreshold))
 		}
 	} else if newStatus == "up" {
 		if prevStatus == "down" {

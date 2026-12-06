@@ -77,6 +77,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/settings", s.handleGetSettings)
 			r.Get("/device-types", s.handleListDeviceTypes)
 			r.Get("/tools", s.handleListTools)
+			r.Get("/outages", s.handleListOutages)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 			r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
 			r.With(s.requireVaultAccess).Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
@@ -94,8 +95,11 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 
 				r.Post("/devices", s.handleCreateDevice)
 				r.Put("/devices/{deviceID}", s.handleUpdateDevice)
+				r.Patch("/devices/{deviceID}/toggle", s.handleToggleDevice)
+				r.Delete("/devices/{deviceID}", s.handleDeleteDevice)
 				r.Post("/snmp-profiles", s.handleCreateSNMPProfile)
 				r.Post("/devices/{deviceID}/probes", s.handleAddDeviceProbe)
+				r.Patch("/device-probes/{dpID}", s.handleUpdateDeviceProbe)
 				r.Delete("/device-probes/{dpID}", s.handleDeleteDeviceProbe)
 
 				r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
@@ -584,9 +588,12 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.Noc.Query(`
-		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.location, d.poll_interval_s,
-		       d.ssh_port, d.winbox_port, d.web_port, d.status, d.latency_ms,
-		       EXISTS(SELECT 1 FROM device_credentials dc WHERE dc.device_id = d.id) AS has_creds
+		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.serial_number, d.location,
+		       d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled,
+		       d.ssh_port, d.winbox_port, d.web_port, d.web_https, d.status, d.last_seen_at, d.latency_ms, d.packet_loss,
+		       EXISTS(SELECT 1 FROM device_credentials dc WHERE dc.device_id = d.id) AS has_creds,
+		       (SELECT COUNT(*) FROM device_probes dp WHERE dp.device_id = d.id AND dp.enabled = 1) AS probe_count,
+		       COALESCE((SELECT GROUP_CONCAT(DISTINCT m.name) FROM map_nodes mn JOIN maps m ON m.id = mn.map_id WHERE mn.device_id = d.id), '') AS map_names
 		FROM devices d ORDER BY d.name ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -597,13 +604,21 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	list := make([]models.Device, 0)
 	for rows.Next() {
 		var d models.Device
-		var hasCreds int
-		if err := rows.Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.Location, &d.PollIntervalS,
-			&d.SSHPort, &d.WinboxPort, &d.WebPort, &d.Status, &d.LatencyMs, &hasCreds); err != nil {
+		var enabledInt, webHTTPSInt, hasCreds int
+		var mapNamesStr string
+		if err := rows.Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location,
+			&d.PollIntervalS, &d.FailThreshold, &enabledInt,
+			&d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt, &d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss,
+			&hasCreds, &d.ProbeCount, &mapNamesStr); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		d.Enabled = enabledInt == 1
+		d.WebHTTPS = webHTTPSInt == 1
 		d.HasCreds = hasCreds == 1
+		if mapNamesStr != "" {
+			d.MapNames = strings.Split(mapNamesStr, ",")
+		}
 		list = append(list, d)
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -1090,11 +1105,11 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	var enabledInt, webHTTPSInt int
 	err = s.store.Noc.QueryRow(`
 		SELECT id, name, primary_ip, device_type, vendor, model, serial_number, location, notes,
-		       snmp_profile_id, tenant_id, latitude, longitude, poll_interval_s, enabled, ssh_port, winbox_port, web_port, web_https,
+		       snmp_profile_id, tenant_id, latitude, longitude, poll_interval_s, COALESCE(NULLIF(fail_threshold, 0), 3), enabled, ssh_port, winbox_port, web_port, web_https,
 		       status, last_seen_at, latency_ms, packet_loss
 		FROM devices WHERE id = ?`, devID,
 	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location, &d.Notes,
-		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
+		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
 		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
@@ -1172,6 +1187,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		Location      string `json:"location"`
 		Notes         string `json:"notes"`
 		PollIntervalS int    `json:"poll_interval_s"`
+		FailThreshold int    `json:"fail_threshold"`
 		SNMPProfileID *int64   `json:"snmp_profile_id"`
 		TenantID      *int64   `json:"tenant_id"`
 		Latitude      *float64 `json:"latitude"`
@@ -1192,6 +1208,9 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PollIntervalS <= 0 {
 		req.PollIntervalS = 10
+	}
+	if req.FailThreshold <= 0 {
+		req.FailThreshold = 3
 	}
 	if req.SSHPort <= 0 {
 		req.SSHPort = 22
@@ -1215,10 +1234,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	_, err = s.store.Noc.Exec(`
 		UPDATE devices
 		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
-		    poll_interval_s = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
+		    poll_interval_s = ?, fail_threshold = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
 		WHERE id = ?`,
 		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
-		req.PollIntervalS, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
+		req.PollIntervalS, req.FailThreshold, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -2193,7 +2212,8 @@ func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rows, err := s.store.Noc.Query(`
-		SELECT dp.id, dp.probe_id, p.name, p.probe_type, dp.status, dp.last_value, dp.last_error, dp.fail_streak, dp.last_check_at
+		SELECT dp.id, dp.probe_id, p.name, p.probe_type, dp.enabled, dp.interval_s, p.interval_s,
+		       COALESCE(NULLIF(dp.fail_threshold, 0), 3), dp.status, dp.last_value, dp.last_error, dp.fail_streak, dp.last_check_at
 		FROM device_probes dp
 		JOIN probes p ON p.id = dp.probe_id
 		WHERE dp.device_id = ?
@@ -2206,18 +2226,170 @@ func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) 
 	out := make([]map[string]any, 0)
 	for rows.Next() {
 		var id, probeID, failStreak, lastCheck int64
+		var enabledInt, intervalS, probeIntervalS, failThreshold int
 		var name, pType, status, lastVal, lastErr string
-		if rows.Scan(&id, &probeID, &name, &pType, &status, &lastVal, &lastErr, &failStreak, &lastCheck) == nil {
+		if rows.Scan(&id, &probeID, &name, &pType, &enabledInt, &intervalS, &probeIntervalS, &failThreshold, &status, &lastVal, &lastErr, &failStreak, &lastCheck) == nil {
 			out = append(out, map[string]any{
-				"id":            id,
-				"probe_id":      probeID,
-				"name":          name,
-				"probe_type":    pType,
-				"status":        status,
-				"last_value":    lastVal,
-				"last_error":    lastErr,
-				"fail_streak":   failStreak,
-				"last_check_at": lastCheck,
+				"id":                id,
+				"probe_id":          probeID,
+				"name":              name,
+				"probe_type":        pType,
+				"enabled":           enabledInt == 1,
+				"interval_s":        intervalS,
+				"probe_interval_s":  probeIntervalS,
+				"fail_threshold":    failThreshold,
+				"status":            status,
+				"last_value":        lastVal,
+				"last_error":        lastErr,
+				"fail_streak":       failStreak,
+				"last_check_at":     lastCheck,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleUpdateDeviceProbe(w http.ResponseWriter, r *http.Request) {
+	dpID, err := strconv.ParseInt(chi.URLParam(r, "dpID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "dpID inválido")
+		return
+	}
+	var req struct {
+		Enabled       *bool `json:"enabled"`
+		IntervalS     *int  `json:"interval_s"`
+		FailThreshold *int  `json:"fail_threshold"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.Enabled != nil {
+		en := 0
+		if *req.Enabled {
+			en = 1
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE device_probes SET enabled = ? WHERE id = ?`, en, dpID)
+	}
+	if req.IntervalS != nil {
+		iv := *req.IntervalS
+		if iv < 0 {
+			iv = 0
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE device_probes SET interval_s = ? WHERE id = ?`, iv, dpID)
+	}
+	if req.FailThreshold != nil {
+		ft := *req.FailThreshold
+		if ft <= 0 {
+			ft = 3
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE device_probes SET fail_threshold = ? WHERE id = ?`, ft, dpID)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleToggleDevice(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	en := 0
+	if req.Enabled {
+		en = 1
+	}
+	_, _ = s.store.Noc.Exec(`UPDATE devices SET enabled = ?, updated_at = ? WHERE id = ?`, en, time.Now().Unix(), devID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM devices WHERE id = ?`, devID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleListOutages(w http.ResponseWriter, r *http.Request) {
+	statusFilter := r.URL.Query().Get("status")
+	limit := 250
+	if lStr := r.URL.Query().Get("limit"); lStr != "" {
+		if lv, err := strconv.Atoi(lStr); err == nil && lv > 0 && lv <= 1000 {
+			limit = lv
+		}
+	}
+
+	where := ""
+	switch statusFilter {
+	case "active":
+		where = "WHERE ended_at = 0"
+	case "resolved":
+		where = "WHERE ended_at > 0"
+	}
+
+	rows, err := s.store.Metrics.Query(
+		`SELECT id, device_id, started_at, ended_at, duration_s, COALESCE(reason, '') FROM outages `+where+` ORDER BY started_at DESC LIMIT ?`,
+		limit,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+
+	// Mapa de dispositivos em memória para enriquecer os eventos sem cruzar DBs em N+1 queries
+	devInfo := map[int64]struct {
+		name string
+		ip   string
+		kind string
+	}{}
+	if dRows, derr := s.store.Noc.Query(`SELECT id, name, primary_ip, device_type FROM devices`); derr == nil {
+		defer dRows.Close()
+		for dRows.Next() {
+			var id int64
+			var nm, ip, kd string
+			if dRows.Scan(&id, &nm, &ip, &kd) == nil {
+				devInfo[id] = struct {
+					name string
+					ip   string
+					kind string
+				}{name: nm, ip: ip, kind: kd}
+			}
+		}
+	}
+
+	now := time.Now().Unix()
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, devID, startedAt, endedAt, durS int64
+		var reason string
+		if rows.Scan(&id, &devID, &startedAt, &endedAt, &durS, &reason) == nil {
+			if endedAt == 0 && startedAt > 0 {
+				durS = now - startedAt
+			}
+			di := devInfo[devID]
+			if di.name == "" {
+				di.name = fmt.Sprintf("Device #%d", devID)
+			}
+			out = append(out, map[string]any{
+				"id":          id,
+				"device_id":   devID,
+				"device_name": di.name,
+				"device_ip":   di.ip,
+				"device_type": di.kind,
+				"started_at":  startedAt,
+				"ended_at":    endedAt,
+				"duration_s":  durS,
+				"reason":      reason,
 			})
 		}
 	}

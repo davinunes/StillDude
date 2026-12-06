@@ -14,20 +14,24 @@ import (
 const probeMinFailStreak = 3
 
 type probeJob struct {
-	dpID       int64
-	deviceID   int64
-	ip         string
-	probeName  string
-	probeType  string
-	cfgJSON    string
-	intervalS  int
-	failStreak int
-	lastCheck  int64
+	dpID          int64
+	deviceID      int64
+	ip            string
+	probeName     string
+	probeType     string
+	cfgJSON       string
+	intervalS     int
+	failThreshold int
+	failStreak    int
+	lastCheck     int64
 }
 
 func (m *Manager) pollProbes(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT dp.id, dp.device_id, d.primary_ip, p.name, p.probe_type, p.config_json, p.interval_s, dp.fail_streak, dp.last_check_at
+		SELECT dp.id, dp.device_id, d.primary_ip, p.name, p.probe_type, p.config_json,
+		       COALESCE(NULLIF(dp.interval_s, 0), p.interval_s, 15),
+		       COALESCE(NULLIF(dp.fail_threshold, 0), 3),
+		       dp.fail_streak, dp.last_check_at
 		FROM device_probes dp
 		JOIN devices d ON d.id = dp.device_id
 		JOIN probes p ON p.id = dp.probe_id
@@ -41,11 +45,14 @@ func (m *Manager) pollProbes(ctx context.Context) {
 	var jobs []probeJob
 	for rows.Next() {
 		var j probeJob
-		if rows.Scan(&j.dpID, &j.deviceID, &j.ip, &j.probeName, &j.probeType, &j.cfgJSON, &j.intervalS, &j.failStreak, &j.lastCheck) != nil {
+		if rows.Scan(&j.dpID, &j.deviceID, &j.ip, &j.probeName, &j.probeType, &j.cfgJSON, &j.intervalS, &j.failThreshold, &j.failStreak, &j.lastCheck) != nil {
 			continue
 		}
 		if j.intervalS <= 0 {
 			j.intervalS = 15
+		}
+		if j.failThreshold <= 0 {
+			j.failThreshold = probeMinFailStreak
 		}
 		if now-j.lastCheck < int64(j.intervalS) {
 			continue
@@ -80,7 +87,7 @@ func (m *Manager) pollProbes(ctx context.Context) {
 				ok, val, errMsg := runSingleProbe(ctx, j.ip, j.probeType, j.cfgJSON)
 				ts := time.Now().Unix()
 				if ok {
-					wasAlerted := j.failStreak >= probeMinFailStreak
+					wasAlerted := j.failStreak >= j.failThreshold
 					_, _ = m.store.Noc.Exec(
 						`UPDATE device_probes SET status = 'up', last_value = ?, last_error = '', fail_streak = 0, last_check_at = ? WHERE id = ?`,
 						val, ts, j.dpID,
@@ -94,8 +101,8 @@ func (m *Manager) pollProbes(ctx context.Context) {
 						`UPDATE device_probes SET status = 'down', last_value = '', last_error = ?, fail_streak = ?, last_check_at = ? WHERE id = ?`,
 						errMsg, newStreak, ts, j.dpID,
 					)
-					if newStreak == probeMinFailStreak {
-						m.notifyAlert(j.deviceID, j.probeName, "down", "", fmt.Sprintf("Serviço %s falhou 3x seguidas: %s", j.probeName, errMsg))
+					if newStreak == j.failThreshold {
+						m.notifyAlert(j.deviceID, j.probeName, "down", "", fmt.Sprintf("Serviço %s falhou %dx seguidas: %s", j.probeName, j.failThreshold, errMsg))
 					}
 				}
 			}

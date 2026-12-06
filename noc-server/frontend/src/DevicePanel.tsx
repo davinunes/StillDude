@@ -17,6 +17,7 @@ interface DeviceDetail {
   latitude?: number | null
   longitude?: number | null
   poll_interval_s: number
+  fail_threshold?: number
   enabled: boolean
   ssh_port: number
   winbox_port: number
@@ -50,6 +51,10 @@ interface DeviceProbe {
   probe_id: number
   name: string
   probe_type: string
+  enabled?: boolean
+  interval_s?: number
+  probe_interval_s?: number
+  fail_threshold?: number
   status: string
   last_value: string
   last_error: string
@@ -438,8 +443,9 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         </label>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6 }}>
-        <div><label style={labelStyle}>Poll (s)</label><input type="number" style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} /></div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: 6 }}>
+        <div><label style={labelStyle}>Poll (s)</label><input type="number" min={1} style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} /></div>
+        <div><label style={labelStyle}>Falhas DOWN</label><input type="number" min={1} style={inputStyle} value={dev.fail_threshold ?? 3} onChange={(e) => setDev({ ...dev, fail_threshold: Number(e.target.value) })} /></div>
         <div><label style={labelStyle}>SSH</label><input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} /></div>
         <div><label style={labelStyle}>Winbox</label><input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} /></div>
         <div><label style={labelStyle}>Web</label><input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} /></div>
@@ -502,7 +508,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
       <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
 
       <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-        <strong style={{ fontSize: 12, color: '#38bdf8' }}>Serviços / Probes (Alerta após 3 falhas)</strong>
+        <strong style={{ fontSize: 12, color: '#38bdf8' }}>Serviços / Probes (por Dispositivo)</strong>
         <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
           <select style={{ ...inputStyle, flex: 1 }} value={selectedProbeId} onChange={(e) => setSelectedProbeId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">Adicionar serviço...</option>
@@ -525,18 +531,83 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
             +
           </button>
         </div>
-        {devProbes.map((dp) => (
-          <div key={dp.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, padding: '5px 8px', background: 'var(--noc-input, #0f172a)', borderRadius: 6, border: '1px solid var(--noc-border, #1e293b)' }}>
-            <div>
-              <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', marginRight: 6, background: dp.status === 'up' ? '#22c55e' : dp.status === 'down' ? '#ef4444' : '#38bdf8' }} />
-              <strong>{dp.name}</strong>
-              <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>
-                {dp.status === 'up' ? dp.last_value : dp.status === 'down' ? `${dp.last_error} (${dp.fail_streak}/3)` : 'Aguardando...'}
+        {devProbes.map((dp) => {
+          const isEnabled = dp.enabled !== false
+          const threshold = dp.fail_threshold || 3
+          const patchProbe = (patch: { enabled?: boolean; interval_s?: number; fail_threshold?: number }) => {
+            fetch(`/api/device-probes/${dp.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(patch)
+            }).then(loadDevProbes)
+          }
+          return (
+            <div
+              key={dp.id}
+              style={{
+                marginTop: 6,
+                padding: '6px 8px',
+                background: 'var(--noc-input, #0f172a)',
+                borderRadius: 6,
+                border: '1px solid var(--noc-border, #1e293b)',
+                opacity: isEnabled ? 1 : 0.55
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', minWidth: 0, flex: 1 }}>
+                  <input
+                    type="checkbox"
+                    checked={isEnabled}
+                    onChange={(e) => patchProbe({ enabled: e.target.checked })}
+                    title={isEnabled ? 'Desativar probe neste dispositivo' : 'Ativar probe neste dispositivo'}
+                  />
+                  <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', flexShrink: 0, background: !isEnabled ? '#64748b' : dp.status === 'up' ? '#22c55e' : dp.status === 'down' ? '#ef4444' : '#38bdf8' }} />
+                  <strong style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dp.name}</strong>
+                </label>
+                <button
+                  onClick={() => fetch(`/api/device-probes/${dp.id}`, { method: 'DELETE' }).then(loadDevProbes)}
+                  title="Remover serviço do dispositivo"
+                  style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 13, flexShrink: 0 }}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)', marginTop: 2, paddingLeft: 20 }}>
+                {!isEnabled ? 'Desativado neste dispositivo' : dp.status === 'up' ? (dp.last_value || 'OK') : dp.status === 'down' ? `${dp.last_error} (${dp.fail_streak}/${threshold})` : 'Aguardando...'}
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 5, paddingLeft: 20, fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  Intervalo(s):
+                  <input
+                    type="number"
+                    min={0}
+                    defaultValue={dp.interval_s ?? 0}
+                    title={`0 = usa padrão global da probe (${dp.probe_interval_s || 15}s)`}
+                    onBlur={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0)
+                      if (val !== (dp.interval_s ?? 0)) patchProbe({ interval_s: val })
+                    }}
+                    style={{ ...inputStyle, width: 52, padding: '2px 5px', fontSize: 10.5 }}
+                  />
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  Falhas DOWN:
+                  <input
+                    type="number"
+                    min={1}
+                    defaultValue={threshold}
+                    title="Quantidade de falhas consecutivas antes de alertar"
+                    onBlur={(e) => {
+                      const val = Math.max(1, Number(e.target.value) || 3)
+                      if (val !== threshold) patchProbe({ fail_threshold: val })
+                    }}
+                    style={{ ...inputStyle, width: 46, padding: '2px 5px', fontSize: 10.5 }}
+                  />
+                </label>
               </div>
             </div>
-            <button onClick={() => fetch(`/api/device-probes/${dp.id}`, { method: 'DELETE' }).then(loadDevProbes)} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 13 }}>✕</button>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {canAccessVault ? (

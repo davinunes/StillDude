@@ -31,6 +31,8 @@ interface Props {
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onEditMapCoords: (map: MapRef) => void
   onOpenAlerts: () => void
+  onOpenDevices: () => void
+  onOpenOutages: () => void
   onOpenDeviceTypes: () => void
   onOpenTools: () => void
   onOpenSettings: () => void
@@ -54,6 +56,8 @@ export function Sidebar({
   onAssignMapTenant,
   onEditMapCoords,
   onOpenAlerts,
+  onOpenDevices,
+  onOpenOutages,
   onOpenDeviceTypes,
   onOpenTools,
   onOpenSettings,
@@ -100,6 +104,20 @@ export function Sidebar({
           }}
         >
           ▶
+        </button>
+        <button
+          onClick={onOpenDevices}
+          title="Inventário de Dispositivos"
+          style={{ background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', fontSize: 16 }}
+        >
+          🖥
+        </button>
+        <button
+          onClick={onOpenOutages}
+          title="Histórico de Quedas (Outages)"
+          style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 16 }}
+        >
+          📉
         </button>
         <button
           onClick={onOpenAlerts}
@@ -357,6 +375,50 @@ export function Sidebar({
           gap: 6
         }}
       >
+        <button
+          onClick={() => {
+            onOpenDevices()
+            if (isMobile) onCloseMobile?.()
+          }}
+          title="Inventário de Dispositivos"
+          style={{
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#93c5fd',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 8px',
+            fontSize: 11.5,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          🖥 Devices
+        </button>
+        <button
+          onClick={() => {
+            onOpenOutages()
+            if (isMobile) onCloseMobile?.()
+          }}
+          title="Histórico de Quedas (Outages)"
+          style={{
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#fca5a5',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 8px',
+            fontSize: 11.5,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          📉 Quedas
+        </button>
         <button
           onClick={() => {
             onOpenAlerts()

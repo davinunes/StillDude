@@ -16,16 +16,19 @@ type Device struct {
 	Latitude      *float64 `json:"latitude"`
 	Longitude     *float64 `json:"longitude"`
 	PollIntervalS int      `json:"poll_interval_s"`
-	Enabled       bool    `json:"enabled"`
-	SSHPort       int     `json:"ssh_port"`
-	WinboxPort    int     `json:"winbox_port"`
-	WebPort       int     `json:"web_port"`
-	WebHTTPS      bool    `json:"web_https"`
-	Status        string  `json:"status"`
-	LastSeenAt    int64   `json:"last_seen_at"`
-	LatencyMs     float64 `json:"latency_ms"`
-	PacketLoss    float64 `json:"packet_loss"`
-	HasCreds      bool    `json:"has_creds"`
+	FailThreshold int      `json:"fail_threshold"`
+	Enabled       bool     `json:"enabled"`
+	SSHPort       int      `json:"ssh_port"`
+	WinboxPort    int      `json:"winbox_port"`
+	WebPort       int      `json:"web_port"`
+	WebHTTPS      bool     `json:"web_https"`
+	Status        string   `json:"status"`
+	LastSeenAt    int64    `json:"last_seen_at"`
+	LatencyMs     float64  `json:"latency_ms"`
+	PacketLoss    float64  `json:"packet_loss"`
+	HasCreds      bool     `json:"has_creds"`
+	MapNames      []string `json:"map_names,omitempty"`
+	ProbeCount    int      `json:"probe_count,omitempty"`
 }
 
 // Tenant representa um agrupador lógico (cliente / unidade) de mapas.
