@@ -115,6 +115,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
 				r.Delete("/links/{linkID}", s.handleDeleteLink)
 				r.Post("/maps/{mapID}/lags", s.handleCreateLag)
+				r.Post("/maps/{mapID}/lags/attach", s.handleAttachLagToMap)
+				r.Get("/lags", s.handleListLags)
 				r.Get("/lags/match", s.handleMatchLags)
 				r.Get("/lags/{lagID}/members", s.handleListLagMembers)
 				r.Patch("/lags/{lagID}", s.handleUpdateLag)
@@ -2514,6 +2516,205 @@ func (s *Server) handleDeleteDeviceProbe(w http.ResponseWriter, r *http.Request)
 	}
 	_, _ = s.store.Noc.Exec(`DELETE FROM device_probes WHERE id = ?`, dpID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleListLags(w http.ResponseWriter, r *http.Request) {
+	dev1, _ := strconv.ParseInt(r.URL.Query().Get("dev1"), 10, 64)
+	dev2, _ := strconv.ParseInt(r.URL.Query().Get("dev2"), 10, 64)
+
+	rows, err := s.store.Noc.Query(`
+		SELECT lg.id, lg.name, lg.color, lg.map_id, COALESCE(m.name, ''), lg.master_device_id,
+		       COALESCE(md.name, ''), lg.if_index, COALESCE(lg.if_name, '')
+		FROM lags lg
+		LEFT JOIN maps m ON m.id = lg.map_id
+		LEFT JOIN devices md ON md.id = lg.master_device_id
+		ORDER BY lg.id DESC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+
+	type lagSummary struct {
+		id         int64
+		name       string
+		color      string
+		mapID      int64
+		mapName    string
+		masterID   *int64
+		masterName string
+		ifIndex    int
+		ifName     string
+	}
+	var lags []lagSummary
+	for rows.Next() {
+		var item lagSummary
+		var mID sql.NullInt64
+		if rows.Scan(&item.id, &item.name, &item.color, &item.mapID, &item.mapName, &mID, &item.masterName, &item.ifIndex, &item.ifName) == nil {
+			if mID.Valid {
+				v := mID.Int64
+				item.masterID = &v
+			}
+			lags = append(lags, item)
+		}
+	}
+
+	out := make([]map[string]any, 0, len(lags))
+	for _, lg := range lags {
+		cRows, cerr := s.store.Noc.Query(`
+			SELECT COALESCE(c.id, 0),
+			       COALESCE(NULLIF(c.src_if_name, ''), l.src_if_name, ''),
+			       COALESCE(NULLIF(c.dst_if_name, ''), l.dst_if_name, ''),
+			       COALESCE(NULLIF(c.speed_mbps, 0), l.speed_mbps, 1000),
+			       COALESCE(c.master_device_id, 0),
+			       COALESCE(c.slave_device_id, 0)
+			FROM links l
+			LEFT JOIN cables c ON c.id = l.cable_id
+			WHERE l.lag_id = ?
+			GROUP BY COALESCE(NULLIF(c.id, 0), -l.id)
+			ORDER BY MIN(l.id) ASC`, lg.id)
+		cables := make([]map[string]any, 0)
+		score := 0
+		if lg.masterID != nil && (dev1 > 0 && *lg.masterID == dev1 || dev2 > 0 && *lg.masterID == dev2) {
+			score += 2
+		}
+		if cerr == nil {
+			for cRows.Next() {
+				var cid, mDev, sDev int64
+				var sIf, dIf string
+				var spd int
+				if cRows.Scan(&cid, &sIf, &dIf, &spd, &mDev, &sDev) == nil {
+					if dev1 > 0 && dev2 > 0 && ((mDev == dev1 && sDev == dev2) || (mDev == dev2 && sDev == dev1)) {
+						score += 10
+					} else if dev1 > 0 && (mDev == dev1 || sDev == dev1) {
+						score += 3
+					} else if dev2 > 0 && (mDev == dev2 || sDev == dev2) {
+						score += 3
+					}
+					cables = append(cables, map[string]any{
+						"cable_id":    cid,
+						"src_if_name": sIf,
+						"dst_if_name": dIf,
+						"speed_mbps":  spd,
+					})
+				}
+			}
+			cRows.Close()
+		}
+		if len(cables) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id":               lg.id,
+			"name":             lg.name,
+			"color":            lg.color,
+			"map_id":           lg.mapID,
+			"map_name":         lg.mapName,
+			"master_device_id": lg.masterID,
+			"master_name":      lg.masterName,
+			"if_index":         lg.ifIndex,
+			"if_name":          lg.ifName,
+			"cables":           cables,
+			"score":            score,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleAttachLagToMap(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	var req struct {
+		LagID     int64  `json:"lag_id"`
+		SrcNodeID int64  `json:"src_node_id"`
+		DstNodeID int64  `json:"dst_node_id"`
+		LayerID   *int64 `json:"layer_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.LagID <= 0 || req.SrcNodeID <= 0 || req.DstNodeID <= 0 || req.SrcNodeID == req.DstNodeID {
+		writeErr(w, http.StatusBadRequest, "lag_id, src_node_id e dst_node_id válidos são obrigatórios")
+		return
+	}
+
+	rows, err := s.store.Noc.Query(`
+		SELECT COALESCE(c.id, 0),
+		       COALESCE(c.master_device_id, l.master_device_id, 0),
+		       COALESCE(c.slave_device_id, l.slave_device_id, 0),
+		       COALESCE(c.src_if_index, l.src_if_index, 0),
+		       COALESCE(NULLIF(c.src_if_name, ''), l.src_if_name, ''),
+		       COALESCE(c.dst_if_index, l.dst_if_index, 0),
+		       COALESCE(NULLIF(c.dst_if_name, ''), l.dst_if_name, ''),
+		       COALESCE(NULLIF(c.link_type, ''), l.link_type, 'fiber'),
+		       COALESCE(NULLIF(c.speed_mbps, 0), l.speed_mbps, 1000)
+		FROM links l
+		LEFT JOIN cables c ON c.id = l.cable_id
+		WHERE l.lag_id = ?
+		GROUP BY COALESCE(NULLIF(c.id, 0), -l.id)
+		ORDER BY MIN(l.id) ASC`, req.LagID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	type memberSpec struct {
+		cableID   int64
+		masterID  int64
+		slaveID   int64
+		srcIfIdx  int
+		srcIfName string
+		dstIfIdx  int
+		dstIfName string
+		linkType  string
+		speedMbps int
+	}
+	var members []memberSpec
+	for rows.Next() {
+		var m memberSpec
+		if rows.Scan(&m.cableID, &m.masterID, &m.slaveID, &m.srcIfIdx, &m.srcIfName, &m.dstIfIdx, &m.dstIfName, &m.linkType, &m.speedMbps) == nil {
+			members = append(members, m)
+		}
+	}
+	rows.Close()
+
+	if len(members) == 0 {
+		writeErr(w, http.StatusBadRequest, "Este LAG não possui cabos membros para inserir")
+		return
+	}
+
+	// Gera offsets suaves para que os cabos paralelos do LAG não fiquem sobrepostos
+	n := len(members)
+	now := time.Now().Unix()
+	createdIDs := make([]int64, 0, n)
+	for i, m := range members {
+		offset := (float64(i) - float64(n-1)/2.0) * 20.0
+		var cableArg, masterArg, slaveArg any
+		if m.cableID > 0 {
+			cableArg = m.cableID
+		}
+		if m.masterID > 0 {
+			masterArg = m.masterID
+		}
+		if m.slaveID > 0 {
+			slaveArg = m.slaveID
+		}
+		res, ierr := s.store.Noc.Exec(`
+			INSERT INTO links (map_id, src_node_id, dst_node_id, cable_id, lag_id, layer_id, master_device_id, slave_device_id, src_if_index, src_if_name, dst_if_index, dst_if_name, link_type, speed_mbps, curve_offset, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			mapID, req.SrcNodeID, req.DstNodeID, cableArg, req.LagID, req.LayerID, masterArg, slaveArg, m.srcIfIdx, m.srcIfName, m.dstIfIdx, m.dstIfName, m.linkType, m.speedMbps, offset, now,
+		)
+		if ierr == nil {
+			if id, _ := res.LastInsertId(); id > 0 {
+				createdIDs = append(createdIDs, id)
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"lag_id":      req.LagID,
+		"created_ids": createdIDs,
+		"count":       len(createdIDs),
+	})
 }
 
 func (s *Server) handleMatchLags(w http.ResponseWriter, r *http.Request) {

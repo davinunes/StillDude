@@ -214,6 +214,19 @@ export default function App() {
   const marqueeRef = useRef<{ startX: number; startY: number; curX: number; curY: number; additive: boolean; rectLeft: number; rectTop: number } | null>(null)
   const justDraggedMultiRef = useRef(false)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
+  const [connectingLagFromNodeId, setConnectingLagFromNodeId] = useState<number | null>(null)
+  const [attachLagTarget, setAttachLagTarget] = useState<{ srcNodeId: number; dstNodeId: number } | null>(null)
+  const [availableLags, setAvailableLags] = useState<{
+    id: number
+    name: string
+    color: string
+    map_name: string
+    master_name: string
+    if_name: string
+    score: number
+    cables: { cable_id: number; src_if_name: string; dst_if_name: string; speed_mbps: number }[]
+  }[]>([])
+  const [lagSearch, setLagSearch] = useState('')
   const [aggregatingFromLinkId, setAggregatingFromLinkId] = useState<number | null>(null)
   const [mouseSvgPos, setMouseSvgPos] = useState<{ x: number; y: number } | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
@@ -505,6 +518,8 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setLinkingFromNodeId(null)
+        setConnectingLagFromNodeId(null)
+        setAttachLagTarget(null)
         setAggregatingFromLinkId(null)
         setSelectedNodeIds([])
         setCtxMenu(null)
@@ -786,6 +801,25 @@ export default function App() {
     setTimeout(() => setImportMsg(null), 4000)
   }
 
+  const openAttachLagModal = (srcNodeId: number, dstNodeId: number) => {
+    setConnectingLagFromNodeId(null)
+    setLagSearch('')
+    setAttachLagTarget({ srcNodeId, dstNodeId })
+    const sDev = topo?.nodes.find((nd) => nd.id === srcNodeId)?.device_id || 0
+    const dDev = topo?.nodes.find((nd) => nd.id === dstNodeId)?.device_id || 0
+    fetch(`/api/lags?dev1=${sDev}&dev2=${dDev}`)
+      .then((r) => r.json())
+      .then((list) => {
+        if (Array.isArray(list)) {
+          list.sort((a, b) => (b.score || 0) - (a.score || 0))
+          setAvailableLags(list)
+        } else {
+          setAvailableLags([])
+        }
+      })
+      .catch(() => setAvailableLags([]))
+  }
+
   const activeMapObj = maps.find((m) => m.id === activeMapId)
   const canEditActiveMap = Boolean(
     currentUser &&
@@ -1041,6 +1075,14 @@ export default function App() {
             <span style={{ fontSize: 12, color: '#fbbf24', background: '#451a03', padding: '3px 8px', borderRadius: 5 }}>
               Clique no nó de destino para conectar cabo{' '}
               <button onClick={() => setLinkingFromNodeId(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', marginLeft: 4 }}>
+                Cancelar
+              </button>
+            </span>
+          )}
+          {connectingLagFromNodeId != null && (
+            <span style={{ fontSize: 12, color: '#e9d5ff', background: '#581c87', padding: '3px 8px', borderRadius: 5 }}>
+              Clique no nó de destino para inserir um LAG existente{' '}
+              <button onClick={() => setConnectingLagFromNodeId(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', marginLeft: 4 }}>
                 Cancelar
               </button>
             </span>
@@ -1384,8 +1426,9 @@ export default function App() {
             setCanvasCtx(null)
             scheduleSubmapPreview(null)
             setHoverItem(null)
-            if (e.target === e.currentTarget && (linkingFromNodeId != null || aggregatingFromLinkId != null)) {
+            if (e.target === e.currentTarget && (linkingFromNodeId != null || connectingLagFromNodeId != null || aggregatingFromLinkId != null)) {
               setLinkingFromNodeId(null)
+              setConnectingLagFromNodeId(null)
               setAggregatingFromLinkId(null)
               return
             }
@@ -1444,7 +1487,7 @@ export default function App() {
             })
             return
           }
-          if (linkingFromNodeId != null || aggregatingFromLinkId != null) {
+          if (linkingFromNodeId != null || connectingLagFromNodeId != null || aggregatingFromLinkId != null) {
             const rect = e.currentTarget.getBoundingClientRect()
             setMouseSvgPos({
               x: (e.clientX - rect.left - pan.x) / zoom,
@@ -1853,8 +1896,8 @@ export default function App() {
               </g>
             ))}
 
-            {linkingFromNodeId != null && mouseSvgPos && (() => {
-              const src = nodeById.get(linkingFromNodeId)
+            {(linkingFromNodeId != null || connectingLagFromNodeId != null) && mouseSvgPos && (() => {
+              const src = nodeById.get((linkingFromNodeId ?? connectingLagFromNodeId)!)
               if (!src) return null
               return (
                 <line
@@ -1862,8 +1905,8 @@ export default function App() {
                   y1={src.y * SPREAD}
                   x2={mouseSvgPos.x}
                   y2={mouseSvgPos.y}
-                  stroke="#38bdf8"
-                  strokeWidth={2}
+                  stroke={connectingLagFromNodeId != null ? '#a855f7' : '#38bdf8'}
+                  strokeWidth={connectingLagFromNodeId != null ? 3 : 2}
                   strokeDasharray="6 4"
                   style={{ pointerEvents: 'none' }}
                 />
@@ -2410,6 +2453,11 @@ export default function App() {
               const handleDown = (e: React.MouseEvent) => {
                 e.stopPropagation()
                 setCtxMenu(null)
+                if (connectingLagFromNodeId != null && connectingLagFromNodeId !== n.id && activeMapId != null) {
+                  justCreatedLinkRef.current = true
+                  openAttachLagModal(connectingLagFromNodeId, n.id)
+                  return
+                }
                 if (linkingFromNodeId != null && linkingFromNodeId !== n.id && activeMapId != null) {
                   justCreatedLinkRef.current = true
                   fetch(`/api/maps/${activeMapId}/links`, {
@@ -2885,6 +2933,15 @@ export default function App() {
                 >
                   Conectar Cabo →
                 </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#d8b4fe' }}
+                  onClick={() => {
+                    setConnectingLagFromNodeId(ctxMenu.node.id)
+                    setCtxMenu(null)
+                  }}
+                >
+                  🔗 Conectar LAG →
+                </div>
               </>
             )}
             {ctxMenu.node.device && (
@@ -2921,6 +2978,15 @@ export default function App() {
                   }}
                 >
                   Conectar Cabo →
+                </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#d8b4fe' }}
+                  onClick={() => {
+                    setConnectingLagFromNodeId(ctxMenu.node.id)
+                    setCtxMenu(null)
+                  }}
+                >
+                  🔗 Conectar LAG →
                 </div>
                 {(currentUser.is_superuser || currentUser.can_access_vault) && (
                   <>
@@ -3575,6 +3641,127 @@ export default function App() {
         </div>
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
+      {attachLagTarget && activeMapId != null && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 6, 23, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 130
+          }}
+          onClick={() => setAttachLagTarget(null)}
+        >
+          <div
+            style={{
+              background: t.panelBg,
+              border: `1px solid ${t.border}`,
+              borderRadius: 12,
+              padding: 18,
+              width: 540,
+              maxWidth: '95vw',
+              maxHeight: '85vh',
+              display: 'flex',
+              flexDirection: 'column',
+              color: t.text,
+              fontSize: 12
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <strong style={{ fontSize: 14, color: '#c084fc' }}>🔗 Conectar LAG Existente</strong>
+              <button onClick={() => setAttachLagTarget(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
+            </div>
+            <div style={{ fontSize: 11, color: t.muted, marginBottom: 8 }}>
+              Selecione o LAG para inserir automaticamente todos os cabos do conjunto entre as duas pontas selecionadas.
+            </div>
+            <input
+              value={lagSearch}
+              onChange={(e) => setLagSearch(e.target.value)}
+              placeholder="Filtrar LAG por nome, interface, dispositivo ou mapa..."
+              style={{
+                background: t.inputBg,
+                color: t.text,
+                border: `1px solid ${t.border}`,
+                borderRadius: 6,
+                padding: '6px 10px',
+                fontSize: 12,
+                marginBottom: 10
+              }}
+            />
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {availableLags
+                .filter((lg) => {
+                  const q = lagSearch.trim().toLowerCase()
+                  if (!q) return true
+                  return `${lg.name} ${lg.if_name} ${lg.master_name} ${lg.map_name} ${lg.cables.map((c) => `${c.src_if_name} ${c.dst_if_name}`).join(' ')}`
+                    .toLowerCase()
+                    .includes(q)
+                })
+                .map((lg) => (
+                  <button
+                    key={lg.id}
+                    onClick={() => {
+                      fetch(`/api/maps/${activeMapId}/lags/attach`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          lag_id: lg.id,
+                          src_node_id: attachLagTarget.srcNodeId,
+                          dst_node_id: attachLagTarget.dstNodeId,
+                          layer_id: activeLayerId
+                        })
+                      })
+                        .then((r) => r.json())
+                        .then((res) => {
+                          setAttachLagTarget(null)
+                          setSelectedLinkId(null)
+                          setSelectedDevId(null)
+                          setSelectedNodeId(null)
+                          setSelectedLagId(lg.id)
+                          reloadCurrentTopo()
+                          if (res?.count) {
+                            setImportMsg(`🔗 LAG "${lg.name}" inserido com ${res.count} cabo(s)!`)
+                            setTimeout(() => setImportMsg(null), 3500)
+                          }
+                        })
+                    }}
+                    style={{
+                      textAlign: 'left',
+                      background: t.inputBg,
+                      color: t.text,
+                      border: `1px solid ${lg.score >= 10 ? '#a855f7' : t.border}`,
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong style={{ color: '#e9d5ff' }}>
+                        <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: lg.color || '#a855f7', marginRight: 6 }} />
+                        {lg.name} {lg.if_name ? `(${lg.if_name})` : ''}
+                      </strong>
+                      <span style={{ fontSize: 10.5, color: lg.score >= 10 ? '#fde047' : '#93c5fd', fontWeight: 600 }}>
+                        {lg.score >= 10 ? '⭐ Sugerido · ' : ''}{lg.cables.length} cabo(s)
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: t.muted, marginTop: 3 }}>
+                      {lg.master_name ? `Master: ${lg.master_name} • ` : ''}Origem: {lg.map_name || '—'}
+                    </div>
+                    <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>
+                      {lg.cables.map((c) => `${c.src_if_name || `#${c.cable_id}`}${c.dst_if_name ? ` → ${c.dst_if_name}` : ''}`).join('  |  ')}
+                    </div>
+                  </button>
+                ))}
+              {availableLags.length === 0 && (
+                <div style={{ padding: 16, textAlign: 'center', color: t.muted }}>Nenhum LAG cadastrado ainda no sistema.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {showDevicesModal && (
         <DevicesModal
           canWrite={canEditActiveMap}
