@@ -1,6 +1,8 @@
 import json
 import os
 import subprocess
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 WINBOX_BIN = "/opt/winbox/WinBox"
@@ -67,6 +69,18 @@ class Handler(BaseHTTPRequestHandler):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+
+        def ensure_maximized():
+            for delay in (0.8, 1.5, 2.5):
+                time.sleep(delay)
+                subprocess.run(
+                    ["wmctrl", "-r", ":ACTIVE:", "-b", "add,maximized_vert,maximized_horz"],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+        threading.Thread(target=ensure_maximized, daemon=True).start()
         self._send(200, {"ok": True, "pid": CURRENT_PROC.pid})
 
     def log_message(self, format, *args):

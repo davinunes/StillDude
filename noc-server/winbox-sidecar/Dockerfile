@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl unzip python3 \
-    xvfb openbox x11vnc novnc websockify \
+    xvfb openbox wmctrl x11vnc novnc websockify \
     fonts-dejavu-core \
     libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 \
     libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \

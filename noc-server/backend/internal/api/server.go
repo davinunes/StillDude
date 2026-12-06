@@ -242,7 +242,7 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=remote&reconnect=1&path=winbox-web/websockify",
+		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=winbox-web/websockify",
 	})
 }
 

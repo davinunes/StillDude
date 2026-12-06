@@ -25,7 +25,7 @@ export function WinboxModal({
         return d
       })
       .then((d) => {
-        setVncUrl(d.vnc_url || '/winbox-web/vnc.html?autoconnect=1&resize=remote&reconnect=1&path=winbox-web/websockify')
+        setVncUrl(d.vnc_url || '/winbox-web/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=winbox-web/websockify')
       })
       .catch((e: unknown) => {
         setErr(e instanceof Error ? e.message : 'Falha ao iniciar WinBox v4 Web')
