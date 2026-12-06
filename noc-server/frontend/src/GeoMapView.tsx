@@ -134,7 +134,7 @@ export function GeoMapView({
   lags: GeoLag[]
   deviceTypes: DeviceTypeCfg[]
   linkAppearance: 'standard' | 'animated_heat'
-  lagDisplayMode: 'individual' | 'unified'
+  lagDisplayMode: 'individual' | 'unified' | 'aura'
   onSelectDevice: (devId: number) => void
   onSelectNode: (nodeId: number) => void
   onSelectLink: (linkId: number) => void

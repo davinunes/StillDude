@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { playAlertSound } from './soundAlert'
 
 export interface GlobalSettings {
-  lag_display_mode: 'individual' | 'unified'
+  lag_display_mode: 'individual' | 'unified' | 'aura'
   link_appearance: 'standard' | 'animated_heat'
   map_refresh_sec: string
   probe_fail_threshold: string
@@ -98,6 +98,12 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               <div style={{ fontWeight: 600, marginBottom: 3 }}>Linha Múltipla Unificada</div>
               <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)' }}>
                 Oculta os cabos filhos e desenha uma única linha dupla/tripla/quádrupla representando o LAG.
+              </div>
+            </button>
+            <button type="button" style={cardOptStyle(form.lag_display_mode === 'aura')} onClick={() => setForm({ ...form, lag_display_mode: 'aura' })}>
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>Aura Envolvente (Vento)</div>
+              <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)' }}>
+                Mantém os cabos individuais e envolve todo o feixe com uma aura luminosa animada.
               </div>
             </button>
           </div>

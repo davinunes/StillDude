@@ -1580,6 +1580,102 @@ export default function App() {
                 />
               )
             })()}
+            {topo?.links && settings.lag_display_mode === 'aura' && (() => {
+              const byLag = new Map<number, Link[]>()
+              for (const l of topo.links) {
+                if (!l.lag_id) continue
+                const arr = byLag.get(l.lag_id) || []
+                arr.push(l)
+                byLag.set(l.lag_id, arr)
+              }
+              return Array.from(byLag.entries()).map(([lagId, members]) => {
+                if (members.length === 0) return null
+                const rep = members[0]
+                const src = nodeById.get(rep.src_node_id)
+                const dst = nodeById.get(rep.dst_node_id)
+                if (!src || !dst) return null
+                const x1 = src.x * SPREAD
+                const y1 = src.y * SPREAD
+                const x2 = dst.x * SPREAD
+                const y2 = dst.y * SPREAD
+                const dx = x2 - x1
+                const dy = y2 - y1
+                const len = Math.hypot(dx, dy) || 1
+                const nx = -dy / len
+                const ny = dx / len
+                const mx = (x1 + x2) / 2
+                const my = (y1 + y2) / 2
+
+                const offs = members.map((m) => {
+                  const raw = effectiveCurveOffset.get(m.id) ?? m.curve_offset
+                  return m.src_node_id === rep.src_node_id ? raw : -raw
+                })
+                const minOff = Math.min(...offs) - 22
+                const maxOff = Math.max(...offs) + 22
+                const cx1 = mx + nx * maxOff
+                const cy1 = my + ny * maxOff
+                const cx2 = mx + nx * minOff
+                const cy2 = my + ny * minOff
+                const auraPath = `M ${x1} ${y1} Q ${cx1} ${cy1} ${x2} ${y2} Q ${cx2} ${cy2} ${x1} ${y1} Z`
+                const color = rep.lag_color || '#a855f7'
+
+                return (
+                  <g
+                    key={`lag-aura-${lagId}`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(null)
+                      setSelectedLagId(lagId)
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      const lagObj = topo.lags?.find((lg) => lg.id === lagId)
+                      const children = members.map((lk) => ({ id: lk.id, label: lk.src_if_name || `Link #${lk.id}` }))
+                      setChartTarget({ type: 'lag', id: lagId, title: lagObj ? `${lagObj.name} (${lagObj.if_name || 'LAG'})` : `LAG #${lagId}`, childrenLinks: children })
+                    }}
+                    onMouseEnter={(e) => {
+                      const lagObj = topo.lags?.find((lg) => lg.id === lagId)
+                      const children = members.map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
+                      if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
+                        setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                      }
+                    }}
+                    onMouseLeave={() => setHoverItem(null)}
+                  >
+                    <path
+                      d={auraPath}
+                      fill={color}
+                      fillOpacity={selectedLagId === lagId ? 0.22 : 0.13}
+                      stroke={color}
+                      strokeOpacity={0.35}
+                      strokeWidth={selectedLagId === lagId ? 2.5 : 1.5}
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d={auraPath}
+                      fill="none"
+                      stroke={color}
+                      strokeOpacity={0.78}
+                      strokeWidth={2.2}
+                      strokeDasharray="18 14"
+                      style={{ animation: 'nocFlow 1.5s linear infinite' }}
+                    />
+                    <path
+                      d={auraPath}
+                      fill="none"
+                      stroke="#e9d5ff"
+                      strokeOpacity={0.45}
+                      strokeWidth={1.3}
+                      strokeDasharray="10 22"
+                      style={{ animation: 'nocFlow 2.3s linear infinite reverse' }}
+                    />
+                  </g>
+                )
+              })
+            })()}
             {topo?.links && settings.lag_display_mode === 'individual' && (() => {
               const lagMids = new Map<number, { color: string; pts: { x: number; y: number }[] }>()
               for (const l of topo.links) {
