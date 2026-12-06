@@ -191,6 +191,19 @@ export default function App() {
   const [selectedLagId, setSelectedLagId] = useState<number | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
   const [selectedNodeIds, setSelectedNodeIds] = useState<number[]>([])
+  const [clipboardNodes, setClipboardNodes] = useState<{
+    sourceMapId: number
+    items: {
+      node_kind: string
+      device_id?: number | null
+      target_map_id?: number | null
+      x: number
+      y: number
+      custom_label: string
+      badge?: string
+      device_type?: string
+    }[]
+  } | null>(null)
   const [marqueeBox, setMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const marqueeRef = useRef<{ startX: number; startY: number; curX: number; curY: number; additive: boolean; rectLeft: number; rectTop: number } | null>(null)
   const justDraggedMultiRef = useRef(false)
@@ -498,6 +511,21 @@ export default function App() {
       const tag = (e.target as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (topo && activeMapId != null) {
+          const copied = copySelectedNodes()
+          if (copied > 0) e.preventDefault()
+        }
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (clipboardNodes && clipboardNodes.items.length > 0 && activeMapId != null) {
+          e.preventDefault()
+          void pasteClipboardNodes()
+        }
+        return
+      }
+
       if (e.key === 'Enter' && aggregatingFromLinkId != null && activeMapId != null && topo) {
         e.preventDefault()
         const l0 = topo.links.find((lk) => lk.id === aggregatingFromLinkId)
@@ -658,6 +686,98 @@ export default function App() {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
     localStorage.setItem('noc_theme', next)
+  }
+
+  const copySelectedNodes = (explicitNode?: MapNode): number => {
+    if (!topo || activeMapId == null) return 0
+    let targets: MapNode[] = []
+    if (selectedNodeIds.length > 0 && (!explicitNode || selectedNodeIds.includes(explicitNode.id))) {
+      const selSet = new Set(selectedNodeIds)
+      targets = topo.nodes.filter((n) => selSet.has(n.id))
+    } else if (explicitNode) {
+      targets = [explicitNode]
+    } else if (selectedNodeId != null) {
+      targets = topo.nodes.filter((n) => n.id === selectedNodeId)
+    } else if (selectedDevId != null) {
+      targets = topo.nodes.filter((n) => n.device_id === selectedDevId)
+    }
+    if (targets.length === 0) return 0
+    setClipboardNodes({
+      sourceMapId: activeMapId,
+      items: targets.map((n) => ({
+        node_kind: n.node_kind,
+        device_id: n.device_id ?? null,
+        target_map_id: n.target_map_id ?? null,
+        x: n.x,
+        y: n.y,
+        custom_label: n.custom_label || '',
+        badge: n.badge || '',
+        device_type: n.device_type || ''
+      }))
+    })
+    setImportMsg(`📋 ${targets.length} referência(s) copiada(s). Abra outro mapa e cole (Ctrl+V).`)
+    setTimeout(() => setImportMsg(null), 3500)
+    return targets.length
+  }
+
+  const pasteClipboardNodes = async (targetX?: number, targetY?: number) => {
+    if (!clipboardNodes || clipboardNodes.items.length === 0 || activeMapId == null || !topo) return
+    if (activeMapId === clipboardNodes.sourceMapId) {
+      window.alert('Não é permitido colar no mesmo mapa de origem. Abra outro mapa para colar as referências.')
+      return
+    }
+    const existingDevIds = new Set(topo.nodes.filter((n) => n.device_id != null).map((n) => n.device_id!))
+    const avgX = clipboardNodes.items.reduce((s, it) => s + it.x, 0) / clipboardNodes.items.length
+    const avgY = clipboardNodes.items.reduce((s, it) => s + it.y, 0) / clipboardNodes.items.length
+    const dx = targetX != null ? targetX - avgX : 0
+    const dy = targetY != null ? targetY - avgY : 0
+
+    const createdIds: number[] = []
+    let skipped = 0
+    for (const it of clipboardNodes.items) {
+      if (it.node_kind === 'device' && it.device_id && existingDevIds.has(it.device_id)) {
+        skipped++
+        continue
+      }
+      if (it.node_kind === 'submap' && it.target_map_id === activeMapId) {
+        skipped++
+        continue
+      }
+      try {
+        const res = await fetch(`/api/maps/${activeMapId}/nodes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            node_kind: it.node_kind,
+            device_id: it.device_id || 0,
+            target_map_id: it.target_map_id || null,
+            layer_id: activeLayerId,
+            x: Math.round(it.x + dx),
+            y: Math.round(it.y + dy),
+            custom_label: it.custom_label,
+            badge: it.badge || '',
+            device_type: it.device_type || ''
+          })
+        })
+        if (res.ok) {
+          const data = await res.json().catch(() => null)
+          if (data?.id) createdIds.push(data.id)
+        } else {
+          skipped++
+        }
+      } catch {
+        skipped++
+      }
+    }
+    reloadCurrentTopo()
+    if (createdIds.length > 0) {
+      setSelectedNodeIds(createdIds)
+    }
+    const msg = skipped > 0
+      ? `📋 ${createdIds.length} referência(s) colada(s) (${skipped} já existia(m) no mapa).`
+      : `📋 ${createdIds.length} referência(s) colada(s) no mapa!`
+    setImportMsg(msg)
+    setTimeout(() => setImportMsg(null), 4000)
   }
 
   const activeMapObj = maps.find((m) => m.id === activeMapId)
@@ -2777,7 +2897,17 @@ export default function App() {
               </>
             )}
             <div
-              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fca5a5', borderTop: '1px solid #1e293b', marginTop: 2 }}
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd', borderTop: '1px solid #1e293b', marginTop: 2 }}
+              onClick={() => {
+                const targetNode = ctxMenu.node
+                setCtxMenu(null)
+                copySelectedNodes(targetNode)
+              }}
+            >
+              📋 Copiar referência{selectedNodeIds.length > 1 && selectedNodeIds.includes(ctxMenu.node.id) ? `s (${selectedNodeIds.length})` : ''}
+            </div>
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fca5a5' }}
               onClick={() => {
                 const nid = ctxMenu.node.id
                 setCtxMenu(null)
@@ -2902,6 +3032,18 @@ export default function App() {
           }}
           onMouseDown={(e) => e.stopPropagation()}
         >
+          {clipboardNodes && clipboardNodes.items.length > 0 && clipboardNodes.sourceMapId !== activeMapId && (
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#38bdf8', fontWeight: 600 }}
+              onClick={() => {
+                const { mapX, mapY } = canvasCtx
+                setCanvasCtx(null)
+                void pasteClipboardNodes(mapX, mapY)
+              }}
+            >
+              📋 Colar {clipboardNodes.items.length} referência(s) aqui
+            </div>
+          )}
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#86efac' }}
             onClick={() => {
@@ -2994,6 +3136,12 @@ export default function App() {
           }}
         >
           <span>☑ <strong>{selectedNodeIds.length}</strong> selecionado(s) · Arraste para mover juntos</span>
+          <button
+            onClick={() => copySelectedNodes()}
+            style={{ background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 12, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
+          >
+            📋 Copiar (Ctrl+C)
+          </button>
           <button
             onClick={() => setSelectedNodeIds([])}
             style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 12, padding: '2px 8px', fontSize: 11, cursor: 'pointer' }}

@@ -1,7 +1,7 @@
 // Utilitário para converter pares de coordenadas (Decimal, DMS, DDM ou URL do Google Maps) para decimal.
 
-function round6(v: number): number {
-  return Math.round(v * 1e6) / 1e6
+function round8(v: number): number {
+  return Math.round(v * 1e8) / 1e8
 }
 
 /**
@@ -25,7 +25,7 @@ export function parseSingleCoord(raw: string): number | null {
     if (hemi === 'S' || hemi === 'W' || hemi === 'O' || signPrefix < 0) {
       val = -val
     }
-    return round6(val)
+    return round8(val)
   }
 
   // Decimal simples com possível sufixo cardinal (ex: "15.7938 S" ou "-15,7938")
@@ -38,7 +38,7 @@ export function parseSingleCoord(raw: string): number | null {
     if (hemi === 'S' || hemi === 'W' || hemi === 'O') {
       val = -Math.abs(val)
     }
-    return round6(val)
+    return round8(val)
   }
 
   return null
@@ -56,7 +56,7 @@ export function parseCoordPair(raw: string): { lat: number; lng: number } | null
   if (urlMatch) {
     const lat = Number(urlMatch[1])
     const lng = Number(urlMatch[2])
-    if (isValidLatLng(lat, lng)) return { lat: round6(lat), lng: round6(lng) }
+    if (isValidLatLng(lat, lng)) return { lat: round8(lat), lng: round8(lng) }
   }
 
   // 1) Tenta capturar dois blocos DMS/DDM completos lado a lado

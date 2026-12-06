@@ -696,6 +696,8 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		X           float64 `json:"x"`
 		Y           float64 `json:"y"`
 		CustomLabel string  `json:"custom_label"`
+		Badge       string  `json:"badge"`
+		DeviceType  string  `json:"device_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -707,8 +709,8 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, err := s.store.Noc.Exec(
-			`INSERT INTO map_nodes (map_id, node_kind, target_map_id, layer_id, x, y, custom_label) VALUES (?, 'submap', ?, ?, ?, ?, ?)`,
-			mapID, *req.TargetMapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel),
+			`INSERT INTO map_nodes (map_id, node_kind, target_map_id, layer_id, x, y, custom_label, badge, device_type) VALUES (?, 'submap', ?, ?, ?, ?, ?, ?, ?)`,
+			mapID, *req.TargetMapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel), strings.TrimSpace(req.Badge), strings.TrimSpace(req.DeviceType),
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -718,14 +720,18 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 		return
 	}
-	if req.NodeKind == "static" {
+	if req.NodeKind == "static" || req.NodeKind == "network" {
 		lbl := strings.TrimSpace(req.CustomLabel)
 		if lbl == "" {
-			lbl = "Nota"
+			if req.NodeKind == "network" {
+				lbl = "Network"
+			} else {
+				lbl = "Nota"
+			}
 		}
 		res, err := s.store.Noc.Exec(
-			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label) VALUES (?, 'static', ?, ?, ?, ?)`,
-			mapID, req.LayerID, req.X, req.Y, lbl,
+			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, badge, device_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			mapID, req.NodeKind, req.LayerID, req.X, req.Y, lbl, strings.TrimSpace(req.Badge), strings.TrimSpace(req.DeviceType),
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -740,8 +746,8 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.store.Noc.Exec(
-		`INSERT INTO map_nodes (map_id, node_kind, device_id, layer_id, x, y, custom_label) VALUES (?, 'device', ?, ?, ?, ?, ?)`,
-		mapID, req.DeviceID, req.LayerID, req.X, req.Y, req.CustomLabel,
+		`INSERT INTO map_nodes (map_id, node_kind, device_id, layer_id, x, y, custom_label, badge) VALUES (?, 'device', ?, ?, ?, ?, ?, ?)`,
+		mapID, req.DeviceID, req.LayerID, req.X, req.Y, req.CustomLabel, strings.TrimSpace(req.Badge),
 	)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
