@@ -1560,6 +1560,14 @@ export default function App() {
                       stroke={isSel ? t.text : '#818cf8'}
                       strokeWidth={isSel ? 2.8 : 2}
                     />
+                    {settings.show_badges === 'true' && n.badge && (
+                      <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
+                        <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                        <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                          {n.badge}
+                        </text>
+                      </g>
+                    )}
                     <text y={24} textAnchor="middle" fill={t.submapText} fontSize={11} fontWeight={600}>
                       {label}
                     </text>
@@ -2079,7 +2087,10 @@ export default function App() {
           node={selectedSpecialNode}
           maps={maps}
           onClose={() => setSelectedNodeId(null)}
-          onChanged={reloadCurrentTopo}
+          onChanged={() => {
+            reloadCurrentTopo()
+            loadMaps()
+          }}
           onOpenMap={(mid) => {
             setSelectedNodeId(null)
             setActiveMapId(mid)

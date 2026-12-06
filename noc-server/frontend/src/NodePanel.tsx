@@ -43,17 +43,20 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
   const [badge, setBadge] = useState(node.badge || '')
   const [mapLat, setMapLat] = useState<string>('')
   const [mapLng, setMapLng] = useState<string>('')
+  const [savedMsg, setSavedMsg] = useState<string | null>(null)
 
   useEffect(() => {
     setLabel(node.custom_label || '')
     setTargetMapId(node.target_map_id ?? '')
     setBadge(node.badge || '')
+    setSavedMsg(null)
     const tm = maps.find((m) => m.id === node.target_map_id)
     setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
     setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
-  }, [node.id, node.custom_label, node.target_map_id, node.badge])
+  }, [node.id, node.custom_label, node.target_map_id, node.badge, maps])
 
   const save = () => {
+    setSavedMsg(null)
     const reqs: Promise<unknown>[] = [
       fetch(`/api/nodes/${node.id}`, {
         method: 'PATCH',
@@ -66,8 +69,8 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
       })
     ]
     if (node.node_kind === 'submap' && targetMapId && mapLat.trim() !== '' && mapLng.trim() !== '') {
-      const latN = Number(mapLat)
-      const lngN = Number(mapLng)
+      const latN = Number(mapLat.trim().replace(',', '.'))
+      const lngN = Number(mapLng.trim().replace(',', '.'))
       if (!Number.isNaN(latN) && !Number.isNaN(lngN)) {
         reqs.push(
           fetch(`/api/maps/${targetMapId}`, {
@@ -78,7 +81,10 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
         )
       }
     }
-    Promise.all(reqs).then(() => onChanged())
+    Promise.all(reqs).then(() => {
+      setSavedMsg('✓ Salvo!')
+      onChanged()
+    })
   }
 
   const remove = () => {
@@ -113,7 +119,13 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
           <select
             style={{ ...inputStyle, marginBottom: 10 }}
             value={targetMapId}
-            onChange={(e) => setTargetMapId(e.target.value ? Number(e.target.value) : '')}
+            onChange={(e) => {
+              const mid = e.target.value ? Number(e.target.value) : ''
+              setTargetMapId(mid)
+              const tm = mid ? maps.find((m) => m.id === mid) : undefined
+              setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
+              setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
+            }}
           >
             <option value="">Selecione...</option>
             {maps.map((m) => (
@@ -151,6 +163,7 @@ export function NodePanel({ node, maps, onClose, onChanged, onOpenMap }: Props) 
       <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Badge (opcional)</label>
       <input style={inputStyle} value={badge} onChange={(e) => setBadge(e.target.value)} placeholder="ex: NET, CORE, VIP" />
 
+      {savedMsg && <div style={{ marginTop: 8, fontSize: 11, color: '#34d399', fontWeight: 600 }}>{savedMsg}</div>}
       <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Salvar Alterações
       </button>
