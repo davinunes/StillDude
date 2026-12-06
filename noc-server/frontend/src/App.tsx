@@ -7,6 +7,7 @@ import { SparklineTooltip } from './SparklineTooltip'
 import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
 import { WinboxModal } from './WinboxModal'
+import { BrowserModal } from './BrowserModal'
 import { ChartModal } from './ChartModal'
 import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
@@ -190,6 +191,7 @@ export default function App() {
   const [showTools, setShowTools] = useState(false)
   const [mergeDeviceTarget, setMergeDeviceTarget] = useState<MergeDeviceItem | null>(null)
   const [winboxTarget, setWinboxTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [browserTarget, setBrowserTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [authChecked, setAuthChecked] = useState(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [showUsersModal, setShowUsersModal] = useState(false)
@@ -1995,24 +1997,38 @@ export default function App() {
                 >
                   Conectar Cabo →
                 </div>
+                {(currentUser.is_superuser || currentUser.can_access_vault) && (
+                  <>
+                    <div
+                      style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#86efac', fontWeight: 600 }}
+                      onClick={() => {
+                        setSshTarget({ id: ctxMenu.node.device!.id, name: ctxMenu.node.device!.name })
+                        setCtxMenu(null)
+                      }}
+                    >
+                      Terminal SSH Web
+                    </div>
+                    <div
+                      style={{ padding: '6px 10px', cursor: 'pointer', color: '#93c5fd', fontWeight: 600 }}
+                      onClick={() => {
+                        const d = ctxMenu.node.device!
+                        setWinboxTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                        setCtxMenu(null)
+                      }}
+                    >
+                      🖥️ Winbox v4 Web
+                    </div>
+                  </>
+                )}
                 <div
-                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#86efac', fontWeight: 600 }}
-                  onClick={() => {
-                    setSshTarget({ id: ctxMenu.node.device!.id, name: ctxMenu.node.device!.name })
-                    setCtxMenu(null)
-                  }}
-                >
-                  Terminal SSH Web
-                </div>
-                <div
-                  style={{ padding: '6px 10px', cursor: 'pointer', color: '#93c5fd', fontWeight: 600 }}
+                  style={{ padding: '6px 10px', cursor: 'pointer', color: '#67e8f9', fontWeight: 600 }}
                   onClick={() => {
                     const d = ctxMenu.node.device!
-                    setWinboxTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                    setBrowserTarget({ id: d.id, name: d.name, ip: d.primary_ip })
                     setCtxMenu(null)
                   }}
                 >
-                  🖥️ Winbox v4 Web
+                  🌐 Web (Navegador Remoto)
                 </div>
                 <a
                   href={`winbox://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.winbox_port || 8291}`}
@@ -2227,10 +2243,12 @@ export default function App() {
       {selectedDevId != null && (
         <DevicePanel
           deviceId={selectedDevId}
+          canAccessVault={currentUser.is_superuser || currentUser.can_access_vault}
           onClose={() => setSelectedDevId(null)}
           onSaved={reloadCurrentTopo}
           onOpenSSH={(id, name) => setSshTarget({ id, name })}
           onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
+          onOpenBrowser={(id, name, ip) => setBrowserTarget({ id, name, ip })}
         />
       )}
       {selectedLink != null && (
@@ -2471,6 +2489,14 @@ export default function App() {
           deviceName={winboxTarget.name}
           deviceIp={winboxTarget.ip}
           onClose={() => setWinboxTarget(null)}
+        />
+      )}
+      {browserTarget && (
+        <BrowserModal
+          deviceId={browserTarget.id}
+          deviceName={browserTarget.name}
+          deviceIp={browserTarget.ip}
+          onClose={() => setBrowserTarget(null)}
         />
       )}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}

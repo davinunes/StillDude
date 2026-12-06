@@ -6,6 +6,7 @@ export interface AuthUser {
   username: string
   display_name: string
   is_superuser: boolean
+  can_access_vault: boolean
   active: boolean
   permissions: Record<number, 'read' | 'write'>
 }

@@ -64,7 +64,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/devices/{deviceID}", s.handleGetDevice)
 			r.Get("/devices/{deviceID}/interfaces", s.handleDiscoverInterfaces)
 			r.Get("/devices/{deviceID}/snmp-info", s.handleGetDeviceSNMPInfo)
-			r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
+			r.With(s.requireVaultAccess).Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
 			r.Get("/devices/{deviceID}/probes", s.handleListDeviceProbes)
 			r.Get("/snmp-profiles", s.handleListSNMPProfiles)
 			r.Get("/cables", s.handleListCables)
@@ -79,7 +79,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/tools", s.handleListTools)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 			r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
-			r.Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
+			r.With(s.requireVaultAccess).Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
+			r.Post("/devices/{deviceID}/browser-launch", s.handleBrowserLaunch)
 
 			// Escrita operacional (Superuser ou usuário com permissão 'write' em tenant)
 			r.Group(func(r chi.Router) {
@@ -173,6 +174,22 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		})
 	}
 
+	// Proxy reverso para o Sidecar Chrome Web (noVNC HTTP + WebSocket)
+	browserURL := strings.TrimRight(os.Getenv("NOC_BROWSER_URL"), "/")
+	if browserURL == "" {
+		browserURL = "http://browser-web:6080"
+	}
+	if bu, berr := url.Parse(browserURL); berr == nil {
+		bproxy := httputil.NewSingleHostReverseProxy(bu)
+		r.With(s.requireAuth).HandleFunc("/browser-web/*", func(w http.ResponseWriter, req *http.Request) {
+			req.URL.Path = strings.TrimPrefix(req.URL.Path, "/browser-web")
+			if req.URL.Path == "" {
+				req.URL.Path = "/"
+			}
+			bproxy.ServeHTTP(w, req)
+		})
+	}
+
 	// Frontend embutido (SPA fallback)
 	if staticFS != nil {
 		r.Handle("/*", staticFS)
@@ -257,6 +274,57 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=winbox-web/websockify",
+	})
+}
+
+func (s *Server) handleBrowserLaunch(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil || devID <= 0 {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var ip string
+	var webPort, webHTTPS int
+	if err := s.store.Noc.QueryRow(
+		`SELECT primary_ip, COALESCE(web_port, 80), COALESCE(web_https, 0) FROM devices WHERE id = ?`, devID,
+	).Scan(&ip, &webPort, &webHTTPS); err != nil {
+		writeErr(w, http.StatusNotFound, "device não encontrado")
+		return
+	}
+	if webPort <= 0 {
+		if webHTTPS == 1 {
+			webPort = 443
+		} else {
+			webPort = 80
+		}
+	}
+	scheme := "http"
+	if webHTTPS == 1 {
+		scheme = "https"
+	}
+	targetURL := fmt.Sprintf("%s://%s:%d", scheme, ip, webPort)
+
+	launcherURL := strings.TrimRight(os.Getenv("NOC_BROWSER_LAUNCHER_URL"), "/")
+	if launcherURL == "" {
+		launcherURL = "http://browser-web:6081"
+	}
+	payload, _ := json.Marshal(map[string]string{"url": targetURL})
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, perr := client.Post(launcherURL+"/launch", "application/json", bytes.NewReader(payload))
+	if perr != nil {
+		writeErr(w, http.StatusBadGateway, "Sidecar Chrome Web indisponível: "+perr.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		writeErr(w, http.StatusBadGateway, "Falha no launcher Chrome: "+string(body))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"target_url": targetURL,
+		"vnc_url":    "/browser-web/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=browser-web/websockify",
 	})
 }
 
@@ -1054,13 +1122,22 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	vaultAllowed := s.canUseVault(r.Context())
+	if !vaultAllowed {
+		username = ""
+		hasPass = false
+		hasKey = false
+		keyIDVal = nil
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"device":       d,
-		"username":     username,
-		"has_password": hasPass,
-		"has_ssh_key":  hasKey,
-		"ssh_key_id":   keyIDVal,
-		"maps":         mapNames,
+		"device":           d,
+		"username":         username,
+		"has_password":     hasPass,
+		"has_ssh_key":      hasKey,
+		"ssh_key_id":       keyIDVal,
+		"vault_restricted": !vaultAllowed,
+		"maps":             mapNames,
 	})
 }
 
@@ -1133,7 +1210,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Username != "" || req.Password != "" || req.SSHKey != "" || req.SSHKeyID != nil {
+	if s.canUseVault(r.Context()) && (req.Username != "" || req.Password != "" || req.SSHKey != "" || req.SSHKeyID != nil) {
 		var curUser string
 		var pEnc, kEnc []byte
 		var curKeyID sql.NullInt64
@@ -2939,6 +3016,10 @@ func (s *Server) handleRunDeviceTool(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "output", "ok": err == nil, "output": string(out)})
 	case "ssh_cmd":
+		if !s.canUseVault(r.Context()) {
+			writeErr(w, http.StatusForbidden, "usuário sem permissão para executar comandos SSH (Cofre Técnico)")
+			return
+		}
 		out, err := s.runDeviceSSHCommand(devID, cmdRendered)
 		msg := out
 		if err != nil {

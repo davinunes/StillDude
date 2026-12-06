@@ -58,10 +58,12 @@ interface DeviceProbe {
 
 interface Props {
   deviceId: number
+  canAccessVault?: boolean
   onClose: () => void
   onSaved: () => void
   onOpenSSH: (devId: number, devName: string) => void
   onOpenWinbox?: (devId: number, devName: string, ip: string) => void
+  onOpenBrowser?: (devId: number, devName: string, ip: string) => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -83,7 +85,7 @@ const labelStyle: React.CSSProperties = {
   marginTop: 8
 }
 
-export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH, onOpenWinbox }: Props) {
+export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
@@ -256,12 +258,19 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH, onOpenWinbo
         >
           🔍 Info SNMP
         </button>
-        <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
-          SSH Web
-        </button>
-        {onOpenWinbox && (
+        {canAccessVault && (
+          <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+            SSH Web
+          </button>
+        )}
+        {canAccessVault && onOpenWinbox && (
           <button onClick={() => onOpenWinbox(dev.id, dev.name, dev.primary_ip)} style={{ background: '#1e3a8a', color: '#93c5fd', border: '1px solid #1d4ed8', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
             Winbox Web
+          </button>
+        )}
+        {onOpenBrowser && (
+          <button onClick={() => onOpenBrowser(dev.id, dev.name, dev.primary_ip)} style={{ background: '#164e63', color: '#67e8f9', border: '1px solid #0891b2', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+            🌐 Web (Sidecar)
           </button>
         )}
         <a href={`winbox://${dev.primary_ip}:${dev.winbox_port || 8291}`} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
@@ -528,30 +537,36 @@ export function DevicePanel({ deviceId, onClose, onSaved, onOpenSSH, onOpenWinbo
         ))}
       </div>
 
-      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-        <strong style={{ fontSize: 12, color: '#93c5fd' }}>Cofre Técnico (AES-256-GCM)</strong>
-        <label style={labelStyle}>Usuário</label>
-        <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" />
+      {canAccessVault ? (
+        <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+          <strong style={{ fontSize: 12, color: '#93c5fd' }}>Cofre Técnico (AES-256-GCM)</strong>
+          <label style={labelStyle}>Usuário</label>
+          <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" />
 
-        <label style={labelStyle}>Senha {hasPass ? '(cadastrada)' : ''}</label>
-        <input type="password" style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={hasPass ? '•••••••• (manter atual)' : 'Nova senha'} />
+          <label style={labelStyle}>Senha {hasPass ? '(cadastrada)' : ''}</label>
+          <input type="password" style={inputStyle} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={hasPass ? '•••••••• (manter atual)' : 'Nova senha'} />
 
-        <label style={labelStyle}>Chave SSH Salva (Global)</label>
-        <select style={inputStyle} value={sshKeyId} onChange={(e) => setSshKeyId(Number(e.target.value))}>
-          <option value={0}>(Usar chave individual abaixo ou nenhuma)</option>
-          {globalKeys.map((k) => (
-            <option key={k.id} value={k.id}>🔑 {k.name}</option>
-          ))}
-        </select>
+          <label style={labelStyle}>Chave SSH Salva (Global)</label>
+          <select style={inputStyle} value={sshKeyId} onChange={(e) => setSshKeyId(Number(e.target.value))}>
+            <option value={0}>(Usar chave individual abaixo ou nenhuma)</option>
+            {globalKeys.map((k) => (
+              <option key={k.id} value={k.id}>🔑 {k.name}</option>
+            ))}
+          </select>
 
-        <label style={labelStyle}>Ou Chave SSH Individual {hasKey ? '(cadastrada)' : ''}</label>
-        <textarea rows={2} style={inputStyle} value={sshKey} onChange={(e) => setSshKey(e.target.value)} placeholder={hasKey ? '(manter chave atual)' : '-----BEGIN RSA PRIVATE KEY-----'} />
-        {sshKey.trim().length > 20 && (
-          <button onClick={saveGlobalKey} style={{ marginTop: 6, background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
-            + Salvar esta chave no Cofre Global para reutilizar
-          </button>
-        )}
-      </div>
+          <label style={labelStyle}>Ou Chave SSH Individual {hasKey ? '(cadastrada)' : ''}</label>
+          <textarea rows={2} style={inputStyle} value={sshKey} onChange={(e) => setSshKey(e.target.value)} placeholder={hasKey ? '(manter chave atual)' : '-----BEGIN RSA PRIVATE KEY-----'} />
+          {sshKey.trim().length > 20 && (
+            <button onClick={saveGlobalKey} style={{ marginTop: 6, background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
+              + Salvar esta chave no Cofre Global para reutilizar
+            </button>
+          )}
+        </div>
+      ) : (
+        <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 6, background: 'rgba(148, 163, 184, 0.08)', border: '1px solid var(--noc-border, #1e293b)', fontSize: 11, color: '#94a3b8' }}>
+          🔒 Acesso ao Cofre Técnico, SSH Web e WinBox Web restrito ao perfil.
+        </div>
+      )}
 
       {msg && <div style={{ marginTop: 8, fontSize: 11, color: msg.includes('Erro') ? '#f87171' : '#34d399' }}>{msg}</div>}
 

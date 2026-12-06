@@ -329,13 +329,14 @@ CREATE TABLE IF NOT EXISTS device_tools (
 -- 13. USUÁRIOS E CONTROLE DE ACESSO POR TENANT (RBAC)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS users (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    username      TEXT NOT NULL UNIQUE,
-    display_name  TEXT NOT NULL DEFAULT '',
-    password_hash TEXT NOT NULL,
-    is_superuser  INTEGER NOT NULL DEFAULT 0,
-    active        INTEGER NOT NULL DEFAULT 1,
-    created_at    INTEGER NOT NULL
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    username         TEXT NOT NULL UNIQUE,
+    display_name     TEXT NOT NULL DEFAULT '',
+    password_hash    TEXT NOT NULL,
+    is_superuser     INTEGER NOT NULL DEFAULT 0,
+    can_access_vault INTEGER NOT NULL DEFAULT 0,
+    active           INTEGER NOT NULL DEFAULT 1,
+    created_at       INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS user_tenant_permissions (

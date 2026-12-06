@@ -23,6 +23,7 @@ export function UsersModal({
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [isSuperuser, setIsSuperuser] = useState(false)
+  const [canAccessVault, setCanAccessVault] = useState(false)
   const [active, setActive] = useState(true)
   const [perms, setPerms] = useState<Record<number, '' | 'read' | 'write'>>({})
   const [msg, setMsg] = useState<string | null>(null)
@@ -51,6 +52,7 @@ export function UsersModal({
     setDisplayName(u.display_name || '')
     setPassword('')
     setIsSuperuser(u.is_superuser)
+    setCanAccessVault(Boolean(u.is_superuser || u.can_access_vault))
     setActive(u.active)
     const p: Record<number, '' | 'read' | 'write'> = {}
     tenants.forEach((t) => {
@@ -67,6 +69,7 @@ export function UsersModal({
     setDisplayName('')
     setPassword('')
     setIsSuperuser(false)
+    setCanAccessVault(false)
     setActive(true)
     setPerms({})
     setMsg(null)
@@ -88,6 +91,7 @@ export function UsersModal({
         display_name: displayName.trim(),
         password,
         is_superuser: isSuperuser,
+        can_access_vault: isSuperuser || canAccessVault,
         active,
         permissions,
       }),
@@ -189,14 +193,26 @@ export function UsersModal({
               <input type="password" style={inputSt} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
             </div>
 
-            <div style={{ display: 'flex', gap: 18, marginBottom: 12 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                <input type="checkbox" checked={isSuperuser} onChange={(e) => setIsSuperuser(e.target.checked)} style={{ width: 'auto' }} />
-                <span><strong>Superuser</strong> (acesso total a todos os tenants e configurações)</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} style={{ width: 'auto' }} />
-                <span>Ativo</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+              <div style={{ display: 'flex', gap: 18 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={isSuperuser} onChange={(e) => setIsSuperuser(e.target.checked)} style={{ width: 'auto' }} />
+                  <span><strong>Superuser</strong> (acesso total a todos os tenants e configurações)</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} style={{ width: 'auto' }} />
+                  <span>Ativo</span>
+                </label>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: isSuperuser ? 'not-allowed' : 'pointer', opacity: isSuperuser ? 0.7 : 1 }}>
+                <input
+                  type="checkbox"
+                  checked={isSuperuser || canAccessVault}
+                  disabled={isSuperuser}
+                  onChange={(e) => setCanAccessVault(e.target.checked)}
+                  style={{ width: 'auto' }}
+                />
+                <span>🔐 Acesso ao Cofre Técnico, Terminal SSH Web e WinBox v4 Web</span>
               </label>
             </div>
 

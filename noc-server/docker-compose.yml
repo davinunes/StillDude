@@ -16,6 +16,8 @@ services:
       - NOC_MASTER_KEY=troque-esta-chave-mestre-em-producao
       - NOC_WINBOX_URL=http://winbox-web:6080
       - NOC_WINBOX_LAUNCHER_URL=http://winbox-web:6081
+      - NOC_BROWSER_URL=http://browser-web:6080
+      - NOC_BROWSER_LAUNCHER_URL=http://browser-web:6081
     # Necessário futuramente para ICMP Raw Ping sem root ou com cap_net_raw
     cap_add:
       - NET_RAW
@@ -27,3 +29,11 @@ services:
     container_name: winbox-web
     restart: unless-stopped
     shm_size: "512m"
+
+  browser-web:
+    build:
+      context: ./browser-sidecar
+      dockerfile: Dockerfile
+    container_name: browser-web
+    restart: unless-stopped
+    shm_size: "1g"

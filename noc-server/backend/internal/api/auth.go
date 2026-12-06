@@ -28,12 +28,13 @@ type TenantPerm struct {
 }
 
 type AuthUser struct {
-	ID          int64            `json:"id"`
-	Username    string           `json:"username"`
-	DisplayName string           `json:"display_name"`
-	IsSuperuser bool             `json:"is_superuser"`
-	Active      bool             `json:"active"`
-	Permissions map[int64]string `json:"permissions"`
+	ID             int64            `json:"id"`
+	Username       string           `json:"username"`
+	DisplayName    string           `json:"display_name"`
+	IsSuperuser    bool             `json:"is_superuser"`
+	CanAccessVault bool             `json:"can_access_vault"`
+	Active         bool             `json:"active"`
+	Permissions    map[int64]string `json:"permissions"`
 }
 
 func sessionSecret() []byte {
@@ -75,14 +76,15 @@ func verifySessionToken(tok string) (int64, bool) {
 
 func (s *Server) loadUserByID(uid int64) (*AuthUser, error) {
 	var u AuthUser
-	var sup, act int
+	var sup, vault, act int
 	err := s.store.Noc.QueryRow(
-		`SELECT id, username, display_name, is_superuser, active FROM users WHERE id = ?`, uid,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &sup, &act)
+		`SELECT id, username, display_name, is_superuser, COALESCE(can_access_vault, 0), active FROM users WHERE id = ?`, uid,
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &sup, &vault, &act)
 	if err != nil {
 		return nil, err
 	}
 	u.IsSuperuser = sup == 1
+	u.CanAccessVault = sup == 1 || vault == 1
 	u.Active = act == 1
 	u.Permissions = make(map[int64]string)
 	rows, qerr := s.store.Noc.Query(`SELECT tenant_id, access_level FROM user_tenant_permissions WHERE user_id = ?`, uid)
@@ -138,6 +140,21 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), authUserKey, u)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *Server) canUseVault(ctx context.Context) bool {
+	u := currentUser(ctx)
+	return u != nil && (u.IsSuperuser || u.CanAccessVault)
+}
+
+func (s *Server) requireVaultAccess(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.canUseVault(r.Context()) {
+			writeErr(w, http.StatusForbidden, "usuário sem permissão para Cofre Técnico, SSH ou WinBox")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -296,7 +313,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.Noc.Query(`SELECT id, username, display_name, is_superuser, active FROM users ORDER BY id ASC`)
+	rows, err := s.store.Noc.Query(`SELECT id, username, display_name, is_superuser, COALESCE(can_access_vault, 0), active FROM users ORDER BY id ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -305,9 +322,10 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	out := make([]AuthUser, 0)
 	for rows.Next() {
 		var u AuthUser
-		var sup, act int
-		if rows.Scan(&u.ID, &u.Username, &u.DisplayName, &sup, &act) == nil {
+		var sup, vault, act int
+		if rows.Scan(&u.ID, &u.Username, &u.DisplayName, &sup, &vault, &act) == nil {
 			u.IsSuperuser = sup == 1
+			u.CanAccessVault = sup == 1 || vault == 1
 			u.Active = act == 1
 			u.Permissions = make(map[int64]string)
 			pRows, pErr := s.store.Noc.Query(`SELECT tenant_id, access_level FROM user_tenant_permissions WHERE user_id = ?`, u.ID)
@@ -329,12 +347,13 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username    string       `json:"username"`
-		DisplayName string       `json:"display_name"`
-		Password    string       `json:"password"`
-		IsSuperuser bool         `json:"is_superuser"`
-		Active      bool         `json:"active"`
-		Permissions []TenantPerm `json:"permissions"`
+		Username       string       `json:"username"`
+		DisplayName    string       `json:"display_name"`
+		Password       string       `json:"password"`
+		IsSuperuser    bool         `json:"is_superuser"`
+		CanAccessVault bool         `json:"can_access_vault"`
+		Active         bool         `json:"active"`
+		Permissions    []TenantPerm `json:"permissions"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Username) == "" || len(req.Password) < 4 {
 		writeErr(w, http.StatusBadRequest, "username e senha (>=4 caracteres) são obrigatórios")
@@ -345,9 +364,12 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	sup, act := 0, 0
+	sup, vlt, act := 0, 0, 0
 	if req.IsSuperuser {
 		sup = 1
+		vlt = 1
+	} else if req.CanAccessVault {
+		vlt = 1
 	}
 	if req.Active {
 		act = 1
@@ -360,8 +382,8 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.Exec(
-		`INSERT INTO users (username, display_name, password_hash, is_superuser, active, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(req.Username), strings.TrimSpace(req.DisplayName), string(hash), sup, act, time.Now().Unix(),
+		`INSERT INTO users (username, display_name, password_hash, is_superuser, can_access_vault, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		strings.TrimSpace(req.Username), strings.TrimSpace(req.DisplayName), string(hash), sup, vlt, act, time.Now().Unix(),
 	)
 	if err != nil {
 		writeErr(w, http.StatusConflict, "usuário já existe ou erro ao criar: "+err.Error())
@@ -392,11 +414,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		DisplayName string       `json:"display_name"`
-		Password    string       `json:"password"`
-		IsSuperuser bool         `json:"is_superuser"`
-		Active      bool         `json:"active"`
-		Permissions []TenantPerm `json:"permissions"`
+		DisplayName    string       `json:"display_name"`
+		Password       string       `json:"password"`
+		IsSuperuser    bool         `json:"is_superuser"`
+		CanAccessVault bool         `json:"can_access_vault"`
+		Active         bool         `json:"active"`
+		Permissions    []TenantPerm `json:"permissions"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -407,9 +430,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "você não pode remover seu próprio status de Superuser ou desativar a própria conta")
 		return
 	}
-	sup, act := 0, 0
+	sup, vlt, act := 0, 0, 0
 	if req.IsSuperuser {
 		sup = 1
+		vlt = 1
+	} else if req.CanAccessVault {
+		vlt = 1
 	}
 	if req.Active {
 		act = 1
@@ -421,8 +447,8 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	_, _ = tx.Exec(`UPDATE users SET display_name = ?, is_superuser = ?, active = ? WHERE id = ?`,
-		strings.TrimSpace(req.DisplayName), sup, act, uid)
+	_, _ = tx.Exec(`UPDATE users SET display_name = ?, is_superuser = ?, can_access_vault = ?, active = ? WHERE id = ?`,
+		strings.TrimSpace(req.DisplayName), sup, vlt, act, uid)
 	if strings.TrimSpace(req.Password) != "" {
 		if len(req.Password) < 4 {
 			writeErr(w, http.StatusBadRequest, "senha deve ter ao menos 4 caracteres")
