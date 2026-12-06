@@ -228,6 +228,7 @@ export default function App() {
   }[]>([])
   const [lagSearch, setLagSearch] = useState('')
   const [aggregatingFromLinkId, setAggregatingFromLinkId] = useState<number | null>(null)
+  const [aggregatingMode, setAggregatingMode] = useState<'lag' | 'ecmp'>('lag')
   const [mouseSvgPos, setMouseSvgPos] = useState<{ x: number; y: number } | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
   const [linkCtx, setLinkCtx] = useState<{ x: number; y: number; link: Link } | null>(null)
@@ -271,7 +272,7 @@ export default function App() {
     }, 350)
   }
 
-  const createOrReuseLag = async (linkIds: number[], defaultName: string) => {
+  const createOrReuseLag = async (linkIds: number[], defaultName: string, mode: 'lag' | 'ecmp' = aggregatingMode) => {
     if (activeMapId == null || !topo) return
     const cableIds = linkIds
       .map((lid) => topo.links.find((lk) => lk.id === lid)?.cable_id)
@@ -308,7 +309,7 @@ export default function App() {
       return
     }
 
-    const lagName = window.prompt('Nome do Link Agregado (LAG):', defaultName)
+    const lagName = window.prompt(mode === 'ecmp' ? 'Nome do Agrupamento ECMP:' : 'Nome do Link Agregado (LAG):', defaultName)
     if (!lagName || !lagName.trim()) {
       setAggregatingFromLinkId(null)
       return
@@ -316,7 +317,7 @@ export default function App() {
     const res = await fetch(`/api/maps/${activeMapId}/lags`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: lagName.trim(), link_ids: linkIds }),
+      body: JSON.stringify({ name: lagName.trim(), group_mode: mode, link_ids: linkIds }),
     })
     const created = await res.json().catch(() => ({}))
     setAggregatingFromLinkId(null)
@@ -555,8 +556,9 @@ export default function App() {
         const sName = (sNode?.device?.name || sNode?.custom_label || sNode?.target_map_name || 'A').replace(/\s+/g, '')
         const dName = (dNode?.device?.name || dNode?.custom_label || dNode?.target_map_name || 'B').replace(/\s+/g, '')
         const lagIdx = (topo.lags?.length || 0) + 1
-        const defaultLagName = `lag-${sName}-${dName}-${lagIdx}`
-        void createOrReuseLag([aggregatingFromLinkId], defaultLagName)
+        const prefix = aggregatingMode === 'ecmp' ? 'ecmp' : 'lag'
+        const defaultLagName = `${prefix}-${sName}-${dName}-${lagIdx}`
+        void createOrReuseLag([aggregatingFromLinkId], defaultLagName, aggregatingMode)
         return
       }
 
@@ -2047,8 +2049,10 @@ export default function App() {
                         onMouseEnter={(e) => {
                           const lagObj = topo.lags?.find((lg) => lg.id === lagId)
                           const children = members.map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
-                          if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
-                            setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                          const hasAnyTraffic = (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) || children.some((c) => c.rx > 0 || c.tx > 0)
+                          if (lagObj && hasAnyTraffic) {
+                            const tag = lagObj.group_mode === 'ecmp' ? 'ECMP' : (lagObj.if_name || 'LAG')
+                            setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${tag})`, x: e.clientX, y: e.clientY, childrenLinks: children })
                           }
                         }}
                         onMouseLeave={() => setHoverItem(null)}
@@ -2173,8 +2177,10 @@ export default function App() {
                       const children = topo.links
                         .filter((lk) => lk.lag_id === lagId)
                         .map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
-                      if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
-                        setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                      const hasAnyTraffic = (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) || children.some((c) => c.rx > 0 || c.tx > 0)
+                      if (lagObj && hasAnyTraffic) {
+                        const tag = lagObj.group_mode === 'ecmp' ? 'ECMP' : (lagObj.if_name || 'LAG')
+                        setHoverItem({ type: 'lag', id: lagId, title: `${lagObj.name} (${tag})`, x: e.clientX, y: e.clientY, childrenLinks: children })
                       }
                     }}
                     onMouseLeave={() => setHoverItem(null)}
@@ -2202,10 +2208,11 @@ export default function App() {
               const avgOff = members.reduce((s, m) => s + (effectiveCurveOffset.get(m.id) ?? m.curve_offset), 0) / members.length
               const count = Math.min(members.length, 4)
               const { midX, midY } = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, avgOff)
-              const aggRx = lagObj.if_index > 0 ? lagObj.rx_bps : members.reduce((s, m) => s + m.rx_bps, 0)
-              const aggTx = lagObj.if_index > 0 ? lagObj.tx_bps : members.reduce((s, m) => s + m.tx_bps, 0)
+              const isEcmp = lagObj.group_mode === 'ecmp'
+              const aggRx = !isEcmp && lagObj.if_index > 0 ? lagObj.rx_bps : members.reduce((s, m) => s + m.rx_bps, 0)
+              const aggTx = !isEcmp && lagObj.if_index > 0 ? lagObj.tx_bps : members.reduce((s, m) => s + m.tx_bps, 0)
               const hasTraffic = aggRx > 0 || aggTx > 0
-              const topLabel = `[LAG ${members.length}x] ${lagObj.name}`
+              const topLabel = `[${isEcmp ? 'ECMP' : 'LAG'} ${members.length}x] ${lagObj.name}`
               const trafficStr = hasTraffic ? `↓${formatBps(aggRx)} ↑${formatBps(aggTx)}` : ''
               const boxH = hasTraffic ? 28 : 19
               return (
@@ -2317,8 +2324,9 @@ export default function App() {
                       const srcName = (src.device?.name || src.custom_label || src.target_map_name || `N${src.id}`).replace(/\s+/g, '')
                       const dstName = (dst.device?.name || dst.custom_label || dst.target_map_name || `N${dst.id}`).replace(/\s+/g, '')
                       const lagIdx = (topo.lags?.length || 0) + 1
-                      const defaultLagName = `lag-${srcName}-${dstName}-${lagIdx}`
-                      void createOrReuseLag([aggregatingFromLinkId, l.id], defaultLagName)
+                      const prefix = aggregatingMode === 'ecmp' ? 'ecmp' : 'lag'
+                      const defaultLagName = `${prefix}-${srcName}-${dstName}-${lagIdx}`
+                      void createOrReuseLag([aggregatingFromLinkId, l.id], defaultLagName, aggregatingMode)
                       return
                     }
                     setSelectedDevId(null)
@@ -2361,11 +2369,15 @@ export default function App() {
                   }}
                   onMouseEnter={(e) => {
                     const lagObj = l.lag_id ? topo.lags?.find((lg) => lg.id === l.lag_id) : undefined
-                    if (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) {
-                      const children = topo.links
-                        .filter((lk) => lk.lag_id === lagObj.id)
-                        .map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
-                      setHoverItem({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${lagObj.if_name || 'LAG'})`, x: e.clientX, y: e.clientY, childrenLinks: children })
+                    const children = lagObj
+                      ? topo.links
+                          .filter((lk) => lk.lag_id === lagObj.id)
+                          .map((lk) => ({ label: lk.src_if_name || `Link #${lk.id}`, rx: lk.rx_bps, tx: lk.tx_bps }))
+                      : []
+                    const hasAnyTraffic = (lagObj && (lagObj.if_index > 0 || lagObj.rx_bps > 0 || lagObj.tx_bps > 0)) || children.some((c) => c.rx > 0 || c.tx > 0)
+                    if (lagObj && hasAnyTraffic) {
+                      const tag = lagObj.group_mode === 'ecmp' ? 'ECMP' : (lagObj.if_name || 'LAG')
+                      setHoverItem({ type: 'lag', id: lagObj.id, title: `${lagObj.name} (${tag})`, x: e.clientX, y: e.clientY, childrenLinks: children })
                       return
                     }
                     setHoverItem({ type: 'link', id: l.id, title: topLabel, x: e.clientX, y: e.clientY })
@@ -3115,11 +3127,22 @@ export default function App() {
             <div
               style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c084fc', fontWeight: 600 }}
               onClick={() => {
+                setAggregatingMode('lag')
                 setAggregatingFromLinkId(linkCtx.link.id)
                 setLinkCtx(null)
               }}
             >
-              Agregar Link (LAG) →
+              🔗 Agregar Link (LAG) →
+            </div>
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#22d3ee', fontWeight: 600 }}
+              onClick={() => {
+                setAggregatingMode('ecmp')
+                setAggregatingFromLinkId(linkCtx.link.id)
+                setLinkCtx(null)
+              }}
+            >
+              🔀 Agregar como ECMP →
             </div>
             {linkCtx.link.lag_id && (
               <>

@@ -168,6 +168,7 @@ type Lag struct {
 	ID             int64   `json:"id"`
 	MapID          int64   `json:"map_id"`
 	Name           string  `json:"name"`
+	GroupMode      string  `json:"group_mode"`
 	Color          string  `json:"color"`
 	MasterDeviceID *int64  `json:"master_device_id"`
 	IfIndex        int     `json:"if_index"`

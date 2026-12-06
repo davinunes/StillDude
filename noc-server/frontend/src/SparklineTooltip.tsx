@@ -89,7 +89,17 @@ export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props
       </div>
       {type === 'link' || type === 'lag' ? (
         rx.length === 0 && tx.length === 0 ? (
-          <div style={{ color: '#64748b', fontSize: 10 }}>Sem histórico ainda</div>
+          childrenLinks && childrenLinks.length > 0 ? (
+            <div style={{ padding: '6px 8px', background: '#020617', borderRadius: 6, fontSize: 11 }}>
+              <div style={{ color: '#94a3b8', fontSize: 10, marginBottom: 3 }}>Total Agregado (Soma dos Cabos)</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                <span style={{ color: '#38bdf8' }}>↓ {fmtVal('link', childrenLinks.reduce((s, c) => s + (c.rx || 0), 0))}</span>
+                <span style={{ color: '#34d399' }}>↑ {fmtVal('link', childrenLinks.reduce((s, c) => s + (c.tx || 0), 0))}</span>
+              </div>
+            </div>
+          ) : (
+            <div style={{ color: '#64748b', fontSize: 10 }}>Sem histórico ainda</div>
+          )
         ) : (
           <>
             <svg width={w} height={h} style={{ display: 'block', background: '#020617', borderRadius: 4 }}>

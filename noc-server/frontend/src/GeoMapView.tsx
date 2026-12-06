@@ -49,6 +49,7 @@ export interface GeoLink {
 export interface GeoLag {
   id: number
   name: string
+  group_mode?: 'lag' | 'ecmp'
   color: string
   if_index: number
   if_name: string
@@ -268,8 +269,9 @@ export function GeoMapView({
         const b = coordByNodeId.get(first.dst_node_id)
         if (!a || !b || !lagObj) return
 
-        const rxSum = lagObj.if_index > 0 || lagObj.rx_bps > 0 ? lagObj.rx_bps : members.reduce((s, m) => s + m.rx_bps, 0)
-        const txSum = lagObj.if_index > 0 || lagObj.tx_bps > 0 ? lagObj.tx_bps : members.reduce((s, m) => s + m.tx_bps, 0)
+        const isEcmp = lagObj.group_mode === 'ecmp'
+        const rxSum = !isEcmp && (lagObj.if_index > 0 || lagObj.rx_bps > 0) ? lagObj.rx_bps : members.reduce((s, m) => s + m.rx_bps, 0)
+        const txSum = !isEcmp && (lagObj.if_index > 0 || lagObj.tx_bps > 0) ? lagObj.tx_bps : members.reduce((s, m) => s + m.tx_bps, 0)
         const hasTraffic = rxSum > 0 || txSum > 0
         const col = lagObj.color || '#a855f7'
 
@@ -277,7 +279,7 @@ export function GeoMapView({
           const delta = idx - (members.length - 1) / 2
           const pts = offsetLine(a, b, delta * 0.7)
           const poly = L.polyline(pts, { color: col, weight: 3.2, opacity: 0.92 }).addTo(lg)
-          poly.bindTooltip(`[LAG] ${lagObj.name} (${members.length} cabos) | ▼${fmtBps(rxSum)} ▲${fmtBps(txSum)}`, { sticky: true })
+          poly.bindTooltip(`[${isEcmp ? 'ECMP' : 'LAG'}] ${lagObj.name} (${members.length} cabos) | ▼${fmtBps(rxSum)} ▲${fmtBps(txSum)}`, { sticky: true })
           poly.on('click', () => onSelectLag(lagObj.id))
           if (linkAppearance === 'animated_heat' && hasTraffic) {
             L.polyline(pts, { color: '#e9d5ff', weight: 1.8, opacity: 0.75, dashArray: '6 6', className: 'stilldude-geo-flow', interactive: false }).addTo(lg)

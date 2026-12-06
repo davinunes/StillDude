@@ -4,6 +4,7 @@ import { SearchSelect } from './SearchSelect'
 export interface LagItem {
   id: number
   name: string
+  group_mode?: 'lag' | 'ecmp'
   color: string
   master_device_id?: number | null
   if_index: number
@@ -30,6 +31,8 @@ interface MemberLink {
   src_if_name: string
   dst_if_name: string
   speed_mbps: number
+  rx_bps?: number
+  tx_bps?: number
 }
 
 interface GlobalLagMember {
@@ -58,8 +61,16 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
+function fmtBps(v: number): string {
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)} Gbps`
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)} Mbps`
+  if (v >= 1_000) return `${Math.round(v / 1_000)} Kbps`
+  return `${Math.round(v)} bps`
+}
+
 export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
   const [name, setName] = useState(lag.name)
+  const [groupMode, setGroupMode] = useState<'lag' | 'ecmp'>(lag.group_mode === 'ecmp' ? 'ecmp' : 'lag')
   const [color, setColor] = useState(lag.color || '#a855f7')
   const [masterDevId, setMasterDevId] = useState<number>(lag.master_device_id || 0)
   const [ifIndex, setIfIndex] = useState<number>(lag.if_index || 0)
@@ -72,6 +83,7 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
 
   useEffect(() => {
     setName(lag.name)
+    setGroupMode(lag.group_mode === 'ecmp' ? 'ecmp' : 'lag')
     setColor(lag.color || '#a855f7')
     setMasterDevId(lag.master_device_id || 0)
     setIfIndex(lag.if_index || 0)
@@ -82,7 +94,7 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
       .then((r) => r.json())
       .then((list: GlobalLagMember[]) => setGlobalMembers(Array.isArray(list) ? list : []))
       .catch(() => {})
-  }, [lag.id, lag.name, lag.color, lag.master_device_id, lag.if_index, lag.if_name, memberLinks.length])
+  }, [lag.id, lag.name, lag.group_mode, lag.color, lag.master_device_id, lag.if_index, lag.if_name, memberLinks.length])
 
   useEffect(() => {
     fetch('/api/devices').then((r) => r.json()).then((d: DeviceOpt[]) => setDevices(d || [])).catch(() => {})
@@ -114,10 +126,11 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
+        group_mode: groupMode,
         color,
-        master_device_id: masterDevId || null,
-        if_index: ifIndex,
-        if_name: ifName
+        master_device_id: groupMode === 'ecmp' ? null : masterDevId || null,
+        if_index: groupMode === 'ecmp' ? 0 : ifIndex,
+        if_name: groupMode === 'ecmp' ? '' : ifName
       })
     }).then(() => onChanged())
   }
@@ -133,52 +146,106 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
   return (
     <aside style={{ width: '100%', boxSizing: 'border-box', userSelect: 'text', background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <strong style={{ fontSize: 14, color: '#c084fc' }}>Link Agregado (LAG)</strong>
+        <strong style={{ fontSize: 14, color: groupMode === 'ecmp' ? '#22d3ee' : '#c084fc' }}>
+          {groupMode === 'ecmp' ? '🔀 Agrupamento ECMP' : '🔗 Link Agregado (LAG)'}
+        </strong>
         <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
       </div>
 
-      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Nome do LAG</label>
+      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Tipo de Agrupamento</label>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
+        <button
+          type="button"
+          onClick={() => setGroupMode('lag')}
+          style={{
+            background: groupMode === 'lag' ? '#581c87' : 'var(--noc-input, #0f172a)',
+            color: groupMode === 'lag' ? '#f3e8ff' : '#94a3b8',
+            border: `1px solid ${groupMode === 'lag' ? '#a855f7' : 'var(--noc-border, #334155)'}`,
+            borderRadius: 6,
+            padding: '5px 6px',
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer'
+          }}
+        >
+          🔗 LAG (L2)
+        </button>
+        <button
+          type="button"
+          onClick={() => setGroupMode('ecmp')}
+          style={{
+            background: groupMode === 'ecmp' ? '#164e63' : 'var(--noc-input, #0f172a)',
+            color: groupMode === 'ecmp' ? '#cffafe' : '#94a3b8',
+            border: `1px solid ${groupMode === 'ecmp' ? '#06b6d4' : 'var(--noc-border, #334155)'}`,
+            borderRadius: 6,
+            padding: '5px 6px',
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer'
+          }}
+        >
+          🔀 ECMP (L3)
+        </button>
+      </div>
+
+      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Nome do Grupo</label>
       <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} />
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Cor de Destaque</label>
       <input type="color" value={color} onChange={(e) => setColor(e.target.value)} style={{ width: 60, height: 28, border: 'none', background: 'none', cursor: 'pointer' }} />
 
-      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Dispositivo Master (SNMP da Interface Agregada)</label>
-      <SearchSelect
-        value={masterDevId}
-        placeholder="Selecione um dispositivo..."
-        options={devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))}
-        onChange={(v) => { setMasterDevId(Number(v)); setInterfaces([]) }}
-      />
-
-      <button disabled={!masterDevId || loadingIfs} onClick={discoverInterfaces} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
-        {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces (SNMP)'}
-      </button>
-
-      {errMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#f87171' }}>{errMsg}</div>}
-
-      {interfaces.length > 0 && (
-        <div style={{ marginTop: 8 }}>
-          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Lógica ({interfaces.length})</label>
-          <SearchSelect
-            value={ifIndex}
-            placeholder="Escolha (ex: Eth-Trunk / bonding)..."
-            options={interfaces.map((it) => ({
-              value: it.if_index,
-              label: `${it.name} (${it.speed_mbps}M) • ${it.status.toUpperCase()}`,
-              color: it.status === 'up' ? '#22c55e' : '#ef4444'
-            }))}
-            onChange={(v) => {
-              const idx = Number(v)
-              const found = interfaces.find((it) => it.if_index === idx)
-              if (found) { setIfIndex(found.if_index); setIfName(found.name) }
-            }}
-          />
+      {groupMode === 'ecmp' ? (
+        <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 8, background: 'rgba(6, 182, 212, 0.12)', border: '1px solid #0891b2' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: '#22d3ee', marginBottom: 4 }}>
+            Soma Automática dos Cabos (ECMP)
+          </div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0' }}>
+            ↓ {fmtBps(memberLinks.reduce((s, m) => s + (m.rx_bps || 0), 0))} &nbsp;·&nbsp; ↑ {fmtBps(memberLinks.reduce((s, m) => s + (m.tx_bps || 0), 0))}
+          </div>
+          <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>
+            No modo ECMP, o tráfego total é calculado somando as coletas individuais de todos os cabos membros.
+          </div>
         </div>
-      )}
+      ) : (
+        <>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Dispositivo Master (SNMP da Interface Agregada)</label>
+          <SearchSelect
+            value={masterDevId}
+            placeholder="Selecione um dispositivo..."
+            options={devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))}
+            onChange={(v) => { setMasterDevId(Number(v)); setInterfaces([]) }}
+          />
 
-      <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Interface Lógica (Nome)</label>
-      <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} placeholder="ex: Eth-Trunk100" />
+          <button disabled={!masterDevId || loadingIfs} onClick={discoverInterfaces} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
+            {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces (SNMP)'}
+          </button>
+
+          {errMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#f87171' }}>{errMsg}</div>}
+
+          {interfaces.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Interface Lógica ({interfaces.length})</label>
+              <SearchSelect
+                value={ifIndex}
+                placeholder="Escolha (ex: Eth-Trunk / bonding)..."
+                options={interfaces.map((it) => ({
+                  value: it.if_index,
+                  label: `${it.name} (${it.speed_mbps}M) • ${it.status.toUpperCase()}`,
+                  color: it.status === 'up' ? '#22c55e' : '#ef4444'
+                }))}
+                onChange={(v) => {
+                  const idx = Number(v)
+                  const found = interfaces.find((it) => it.if_index === idx)
+                  if (found) { setIfIndex(found.if_index); setIfName(found.name) }
+                }}
+              />
+            </div>
+          )}
+
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>Interface Lógica (Nome)</label>
+          <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} placeholder="ex: Eth-Trunk100" />
+        </>
+      )}
 
       <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
         <strong style={{ fontSize: 12, color: '#c084fc' }}>Interfaces neste Mapa ({memberLinks.length})</strong>

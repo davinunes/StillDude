@@ -78,6 +78,7 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN notes TEXT DEFAULT ''`)
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN latitude REAL`)
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN longitude REAL`)
+	_, _ = nocDB.Exec(`ALTER TABLE lags ADD COLUMN group_mode TEXT NOT NULL DEFAULT 'lag'`)
 	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN fail_threshold INTEGER NOT NULL DEFAULT 3`)
 	_, _ = nocDB.Exec(`ALTER TABLE device_probes ADD COLUMN interval_s INTEGER NOT NULL DEFAULT 0`)
 	_, _ = nocDB.Exec(`ALTER TABLE device_probes ADD COLUMN fail_threshold INTEGER NOT NULL DEFAULT 3`)

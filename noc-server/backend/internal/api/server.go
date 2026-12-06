@@ -575,7 +575,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 	// LAGs do mapa (inclui LAGs criados neste mapa ou reaproveitados por links deste mapa)
 	lgRows, err := s.store.Noc.Query(`
-		SELECT id, map_id, name, color, master_device_id, if_index, if_name, rx_bps, tx_bps
+		SELECT id, map_id, name, COALESCE(NULLIF(group_mode, ''), 'lag'), color, master_device_id, if_index, if_name, rx_bps, tx_bps
 		FROM lags
 		WHERE map_id = ? OR id IN (SELECT DISTINCT lag_id FROM links WHERE map_id = ? AND lag_id IS NOT NULL)`, mapID, mapID)
 	if err == nil {
@@ -583,7 +583,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		topo.Lags = make([]models.Lag, 0)
 		for lgRows.Next() {
 			var lg models.Lag
-			if lgRows.Scan(&lg.ID, &lg.MapID, &lg.Name, &lg.Color, &lg.MasterDeviceID, &lg.IfIndex, &lg.IfName, &lg.RxBps, &lg.TxBps) == nil {
+			if lgRows.Scan(&lg.ID, &lg.MapID, &lg.Name, &lg.GroupMode, &lg.Color, &lg.MasterDeviceID, &lg.IfIndex, &lg.IfName, &lg.RxBps, &lg.TxBps) == nil {
 				topo.Lags = append(topo.Lags, lg)
 			}
 		}
@@ -2523,7 +2523,7 @@ func (s *Server) handleListLags(w http.ResponseWriter, r *http.Request) {
 	dev2, _ := strconv.ParseInt(r.URL.Query().Get("dev2"), 10, 64)
 
 	rows, err := s.store.Noc.Query(`
-		SELECT lg.id, lg.name, lg.color, lg.map_id, COALESCE(m.name, ''), lg.master_device_id,
+		SELECT lg.id, lg.name, COALESCE(NULLIF(lg.group_mode, ''), 'lag'), lg.color, lg.map_id, COALESCE(m.name, ''), lg.master_device_id,
 		       COALESCE(md.name, ''), lg.if_index, COALESCE(lg.if_name, '')
 		FROM lags lg
 		LEFT JOIN maps m ON m.id = lg.map_id
@@ -2538,6 +2538,7 @@ func (s *Server) handleListLags(w http.ResponseWriter, r *http.Request) {
 	type lagSummary struct {
 		id         int64
 		name       string
+		groupMode  string
 		color      string
 		mapID      int64
 		mapName    string
@@ -2550,7 +2551,7 @@ func (s *Server) handleListLags(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item lagSummary
 		var mID sql.NullInt64
-		if rows.Scan(&item.id, &item.name, &item.color, &item.mapID, &item.mapName, &mID, &item.masterName, &item.ifIndex, &item.ifName) == nil {
+		if rows.Scan(&item.id, &item.name, &item.groupMode, &item.color, &item.mapID, &item.mapName, &mID, &item.masterName, &item.ifIndex, &item.ifName) == nil {
 			if mID.Valid {
 				v := mID.Int64
 				item.masterID = &v
@@ -2607,6 +2608,7 @@ func (s *Server) handleListLags(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{
 			"id":               lg.id,
 			"name":             lg.name,
+			"group_mode":       lg.groupMode,
 			"color":            lg.color,
 			"map_id":           lg.mapID,
 			"map_name":         lg.mapName,
@@ -2831,6 +2833,7 @@ func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Name       string  `json:"name"`
+		GroupMode  string  `json:"group_mode"`
 		Color      string  `json:"color"`
 		LinkIDs    []int64 `json:"link_ids"`
 		ReuseLagID *int64  `json:"reuse_lag_id"`
@@ -2862,10 +2865,17 @@ func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Name) == "" {
 		req.Name = "LAG"
 	}
-	if req.Color == "" {
-		req.Color = "#a855f7"
+	if req.GroupMode != "ecmp" {
+		req.GroupMode = "lag"
 	}
-	res, err := s.store.Noc.Exec(`INSERT INTO lags (map_id, name, color, created_at) VALUES (?, ?, ?, ?)`, mapID, strings.TrimSpace(req.Name), req.Color, time.Now().Unix())
+	if req.Color == "" {
+		if req.GroupMode == "ecmp" {
+			req.Color = "#06b6d4"
+		} else {
+			req.Color = "#a855f7"
+		}
+	}
+	res, err := s.store.Noc.Exec(`INSERT INTO lags (map_id, name, group_mode, color, created_at) VALUES (?, ?, ?, ?, ?)`, mapID, strings.TrimSpace(req.Name), req.GroupMode, req.Color, time.Now().Unix())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -2885,6 +2895,7 @@ func (s *Server) handleUpdateLag(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Name           string `json:"name"`
+		GroupMode      string `json:"group_mode"`
 		Color          string `json:"color"`
 		MasterDeviceID *int64 `json:"master_device_id"`
 		IfIndex        int    `json:"if_index"`
@@ -2897,12 +2908,15 @@ func (s *Server) handleUpdateLag(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Name) == "" {
 		req.Name = "LAG"
 	}
+	if req.GroupMode != "ecmp" {
+		req.GroupMode = "lag"
+	}
 	if req.Color == "" {
 		req.Color = "#a855f7"
 	}
 	if _, err := s.store.Noc.Exec(
-		`UPDATE lags SET name = ?, color = ?, master_device_id = ?, if_index = ?, if_name = ? WHERE id = ?`,
-		strings.TrimSpace(req.Name), req.Color, req.MasterDeviceID, req.IfIndex, req.IfName, lagID,
+		`UPDATE lags SET name = ?, group_mode = ?, color = ?, master_device_id = ?, if_index = ?, if_name = ? WHERE id = ?`,
+		strings.TrimSpace(req.Name), req.GroupMode, req.Color, req.MasterDeviceID, req.IfIndex, req.IfName, lagID,
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
