@@ -1355,6 +1355,7 @@ export default function App() {
                     id: n.device.id,
                     name: n.device.name,
                     primary_ip: n.device.primary_ip,
+                    device_type: n.device.device_type,
                     status: n.device.status,
                     latency_ms: n.device.latency_ms || 0,
                     latitude: n.device.latitude,
@@ -1363,6 +1364,10 @@ export default function App() {
                 : undefined,
             }))}
             links={topo.links}
+            lags={topo.lags || []}
+            deviceTypes={deviceTypes}
+            linkAppearance={settings.link_appearance}
+            lagDisplayMode={settings.lag_display_mode}
             onSelectDevice={(devId) => {
               setSelectedLinkId(null)
               setSelectedNodeId(null)
@@ -1380,6 +1385,12 @@ export default function App() {
               setSelectedNodeId(null)
               setSelectedLagId(null)
               setSelectedLinkId(linkId)
+            }}
+            onSelectLag={(lagId) => {
+              setSelectedDevId(null)
+              setSelectedNodeId(null)
+              setSelectedLinkId(null)
+              setSelectedLagId(lagId)
             }}
             onOpenSubmap={(targetMapId) => setActiveMapId(targetMapId)}
           />
