@@ -156,12 +156,48 @@ export function GeoMapView({
       zoomControl: true,
     })
 
-    // Fundo Google Híbrido (Satélite + Ruas/Rótulos) via tiles diretos sem API Key
-    L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
-      subdomains: ['0', '1', '2', '3'],
+    // Camadas Base do Google (sem API Key) + Trânsito (Overlay)
+    const subdomains = ['0', '1', '2', '3']
+    const hybrid = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      subdomains,
       maxZoom: 21,
-      attribution: 'Google Hybrid',
-    }).addTo(map)
+      attribution: 'Google Híbrido',
+    })
+    const satellite = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+      subdomains,
+      maxZoom: 21,
+      attribution: 'Google Satélite',
+    })
+    const streets = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+      subdomains,
+      maxZoom: 21,
+      attribution: 'Google Ruas',
+    })
+    const terrain = L.tileLayer('https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}', {
+      subdomains,
+      maxZoom: 21,
+      attribution: 'Google Relevo',
+    })
+    const traffic = L.tileLayer('https://mt{s}.google.com/vt/lyrs=h,traffic&x={x}&y={y}&z={z}', {
+      subdomains,
+      maxZoom: 21,
+      opacity: 0.85,
+      attribution: 'Google Trânsito',
+    })
+
+    const baseMaps: Record<string, L.TileLayer> = {
+      '🛰️ Híbrido': hybrid,
+      '🌍 Satélite': satellite,
+      '🗺️ Ruas': streets,
+      '⛰️ Relevo': terrain,
+    }
+    const savedLayer = localStorage.getItem('noc_geo_base_layer') || '🛰️ Híbrido'
+    ;(baseMaps[savedLayer] || hybrid).addTo(map)
+
+    L.control.layers(baseMaps, { '🚦 Trânsito': traffic }, { position: 'topright' }).addTo(map)
+    map.on('baselayerchange', (ev: L.LayersControlEvent) => {
+      localStorage.setItem('noc_geo_base_layer', ev.name)
+    })
 
     const lg = L.layerGroup().addTo(map)
     mapRef.current = map
@@ -362,8 +398,8 @@ export function GeoMapView({
       <div
         style={{
           position: 'absolute',
-          top: 10,
-          right: 12,
+          bottom: 14,
+          left: 12,
           zIndex: 500,
           background: 'rgba(9, 13, 26, 0.88)',
           border: '1px solid #334155',
