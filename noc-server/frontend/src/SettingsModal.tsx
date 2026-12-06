@@ -29,6 +29,8 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
   const [form, setForm] = useState<GlobalSettings>(settings)
   const [saving, setSaving] = useState(false)
   const [includeIcons, setIncludeIcons] = useState(true)
+  const [dedupMsg, setDedupMsg] = useState<string | null>(null)
+  const [dedupBusy, setDedupBusy] = useState(false)
 
   const save = () => {
     setSaving(true)
@@ -201,6 +203,46 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               📦 Exportar Backup (.tar.gz)
             </a>
           </div>
+          <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--noc-border, #334155)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>
+              Unifica cabos globais duplicados (mesmo Master + Interface):
+            </span>
+            <button
+              type="button"
+              disabled={dedupBusy}
+              onClick={async () => {
+                setDedupBusy(true)
+                setDedupMsg(null)
+                try {
+                  const res = await fetch('/api/cables/merge', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ auto_dedup: true })
+                  })
+                  const data = await res.json().catch(() => ({}))
+                  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+                  setDedupMsg(`Concluído: ${data.merged_groups || 0} grupo(s) mesclado(s), ${data.removed_cables || 0} cabo(s) excedente(s) removido(s).`)
+                } catch (e: unknown) {
+                  setDedupMsg(e instanceof Error ? e.message : 'Erro ao mesclar cabos')
+                } finally {
+                  setDedupBusy(false)
+                }
+              }}
+              style={{
+                background: '#92400e',
+                color: '#fef3c7',
+                border: '1px solid #b45309',
+                borderRadius: 6,
+                padding: '6px 12px',
+                fontSize: 11.5,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              {dedupBusy ? 'Mesclando...' : '🧹 Mesclar Cabos Duplicados'}
+            </button>
+          </div>
+          {dedupMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#34d399' }}>{dedupMsg}</div>}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>

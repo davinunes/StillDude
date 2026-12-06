@@ -125,7 +125,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
       .catch(() => {})
   }, [])
 
-  useEffect(() => {
+  const loadCables = () => {
     const params = new URLSearchParams()
     const d1 = srcDeviceId || dstDeviceId || 0
     const d2 = srcDeviceId && dstDeviceId ? dstDeviceId : 0
@@ -135,6 +135,10 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
       .then((r) => r.json())
       .then((list: CableItem[]) => setCables(Array.isArray(list) ? list : []))
       .catch(() => {})
+  }
+
+  useEffect(() => {
+    loadCables()
   }, [link.id, srcDeviceId, dstDeviceId])
 
   const sortList = (list: DiscoveredIf[]) => {
@@ -177,8 +181,31 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
       body: JSON.stringify({ cable_id: cableId, curve_offset: curve })
     }).then(() => {
       setDuplicateCable(null)
+      loadCables()
       onChanged()
     })
+  }
+
+  const mergeAndUseCable = async (keepCable: CableItem) => {
+    const removeIds = cables
+      .filter((c) => {
+        if (c.id === keepCable.id) return false
+        if (link.cable_id && c.id === link.cable_id) return true
+        if (!masterDevId || c.master_device_id !== masterDevId) return false
+        const sameIdx = ifIndex > 0 && c.src_if_index === ifIndex
+        const sameName = ifName.trim() !== '' && c.src_if_name.trim().toLowerCase() === ifName.trim().toLowerCase()
+        return sameIdx || sameName
+      })
+      .map((c) => c.id)
+
+    if (removeIds.length > 0) {
+      await fetch('/api/cables/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keep_id: keepCable.id, remove_ids: removeIds })
+      }).catch(() => {})
+    }
+    attachCable(keepCable.id)
   }
 
   const save = () => {
@@ -213,7 +240,10 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
         dst_ddm_enabled: dstDdmEnabled,
         dst_ddm_vendor: dstDdmVendor
       })
-    }).then(() => onChanged())
+    }).then(() => {
+      loadCables()
+      onChanged()
+    })
   }
 
   const remove = () => {
@@ -288,10 +318,10 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
           </div>
           <button
             type="button"
-            onClick={() => attachCable(duplicateCable.id)}
-            style={{ width: '100%', padding: '5px 8px', background: '#ca8a04', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            onClick={() => mergeAndUseCable(duplicateCable)}
+            style={{ width: '100%', padding: '6px 8px', background: '#ca8a04', color: '#fff', border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
           >
-            Vincular ao Cabo Existente (#{duplicateCable.id})
+            🔀 Mesclar Duplicados e Usar Cabo #{duplicateCable.id}
           </button>
         </div>
       )}

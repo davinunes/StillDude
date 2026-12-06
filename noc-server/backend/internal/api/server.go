@@ -81,6 +81,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		r.Patch("/groups/{groupID}", s.handleUpdateGroup)
 		r.Delete("/groups/{groupID}", s.handleDeleteGroup)
 		r.Get("/cables", s.handleListCables)
+		r.Post("/cables/merge", s.handleMergeCables)
 		r.Post("/maps/{mapID}/links", s.handleCreateLink)
 		r.Patch("/links/{linkID}", s.handleUpdateLink)
 		r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
@@ -1155,6 +1156,136 @@ func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) handleMergeCables(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		KeepID    int64   `json:"keep_id"`
+		RemoveIDs []int64 `json:"remove_ids"`
+		AutoDedup bool    `json:"auto_dedup"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+
+	tx, err := s.store.Noc.Begin()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	mergedGroups := 0
+	removedCables := 0
+
+	if req.AutoDedup {
+		type cand struct {
+			id      int64
+			key     string
+			score   int
+		}
+		rows, qerr := tx.Query(`
+			SELECT id, master_device_id, src_if_index, COALESCE(src_if_name, ''),
+			       slave_device_id, ddm_enabled, dst_ddm_enabled, rx_bps, tx_bps
+			FROM cables
+			WHERE master_device_id IS NOT NULL AND master_device_id > 0
+			  AND (src_if_index > 0 OR TRIM(COALESCE(src_if_name, '')) != '')
+			ORDER BY id ASC`)
+		if qerr != nil {
+			writeErr(w, http.StatusInternalServerError, qerr.Error())
+			return
+		}
+		groups := make(map[string][]cand)
+		for rows.Next() {
+			var id, masterID int64
+			var ifIdx, ddm, dstDdm int
+			var ifName string
+			var slaveID sql.NullInt64
+			var rx, txB float64
+			if rows.Scan(&id, &masterID, &ifIdx, &ifName, &slaveID, &ddm, &dstDdm, &rx, &txB) != nil {
+				continue
+			}
+			k := ""
+			if ifIdx > 0 {
+				k = fmt.Sprintf("%d|idx:%d", masterID, ifIdx)
+			} else {
+				k = fmt.Sprintf("%d|name:%s", masterID, strings.ToLower(strings.TrimSpace(ifName)))
+			}
+			sc := 0
+			if ddm == 1 {
+				sc += 4
+			}
+			if dstDdm == 1 {
+				sc += 2
+			}
+			if slaveID.Valid && slaveID.Int64 > 0 {
+				sc += 2
+			}
+			if rx > 0 || txB > 0 {
+				sc += 1
+			}
+			groups[k] = append(groups[k], cand{id: id, key: k, score: sc})
+		}
+		rows.Close()
+
+		for _, list := range groups {
+			if len(list) <= 1 {
+				continue
+			}
+			best := list[0]
+			for _, c := range list[1:] {
+				if c.score > best.score {
+					best = c
+				}
+			}
+			mergedGroups++
+			for _, c := range list {
+				if c.id == best.id {
+					continue
+				}
+				_, _ = tx.Exec(`UPDATE links SET cable_id = ? WHERE cable_id = ?`, best.id, c.id)
+				if res, derr := tx.Exec(`DELETE FROM cables WHERE id = ?`, c.id); derr == nil {
+					if aff, _ := res.RowsAffected(); aff > 0 {
+						removedCables++
+					}
+				}
+			}
+		}
+		// Remove cabos órfãos sem links apontando para eles
+		if res, derr := tx.Exec(`DELETE FROM cables WHERE id NOT IN (SELECT DISTINCT cable_id FROM links WHERE cable_id IS NOT NULL)`); derr == nil {
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				removedCables += int(aff)
+			}
+		}
+	} else {
+		if req.KeepID <= 0 || len(req.RemoveIDs) == 0 {
+			writeErr(w, http.StatusBadRequest, "keep_id e remove_ids são obrigatórios")
+			return
+		}
+		mergedGroups = 1
+		for _, rid := range req.RemoveIDs {
+			if rid <= 0 || rid == req.KeepID {
+				continue
+			}
+			_, _ = tx.Exec(`UPDATE links SET cable_id = ? WHERE cable_id = ?`, req.KeepID, rid)
+			if res, derr := tx.Exec(`DELETE FROM cables WHERE id = ?`, rid); derr == nil {
+				if aff, _ := res.RowsAffected(); aff > 0 {
+					removedCables++
+				}
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"merged_groups":  mergedGroups,
+		"removed_cables": removedCables,
+	})
+}
+
 func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	linkID, err := strconv.ParseInt(chi.URLParam(r, "linkID"), 10, 64)
 	if err != nil {
@@ -1189,9 +1320,17 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, "Cabo global não encontrado")
 			return
 		}
+		var oldCableID sql.NullInt64
+		_ = s.store.Noc.QueryRow(`SELECT cable_id FROM links WHERE id = ?`, linkID).Scan(&oldCableID)
 		if _, err := s.store.Noc.Exec(`UPDATE links SET cable_id = ?, curve_offset = ? WHERE id = ?`, *req.CableID, req.CurveOffset, linkID); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if oldCableID.Valid && oldCableID.Int64 > 0 && oldCableID.Int64 != *req.CableID {
+			var refs int
+			if err := s.store.Noc.QueryRow(`SELECT COUNT(*) FROM links WHERE cable_id = ?`, oldCableID.Int64).Scan(&refs); err == nil && refs == 0 {
+				_, _ = s.store.Noc.Exec(`DELETE FROM cables WHERE id = ?`, oldCableID.Int64)
+			}
 		}
 		if masterID.Valid && masterID.Int64 > 0 {
 			mVal := masterID.Int64
