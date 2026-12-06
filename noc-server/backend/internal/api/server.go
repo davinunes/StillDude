@@ -153,6 +153,9 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			}
 			proxy.ServeHTTP(w, req)
 		})
+		r.HandleFunc("/websockify", func(w http.ResponseWriter, req *http.Request) {
+			proxy.ServeHTTP(w, req)
+		})
 	}
 
 	// Frontend embutido (SPA fallback)
@@ -239,7 +242,7 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=remote&reconnect=1",
+		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=remote&reconnect=1&path=winbox-web/websockify",
 	})
 }
 
