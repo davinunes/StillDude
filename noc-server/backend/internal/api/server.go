@@ -116,6 +116,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Delete("/links/{linkID}", s.handleDeleteLink)
 				r.Post("/maps/{mapID}/lags", s.handleCreateLag)
 				r.Get("/lags/match", s.handleMatchLags)
+				r.Get("/lags/{lagID}/members", s.handleListLagMembers)
 				r.Patch("/lags/{lagID}", s.handleUpdateLag)
 				r.Delete("/lags/{lagID}", s.handleDeleteLag)
 				r.Delete("/lags/{lagID}/links/{linkID}", s.handleRemoveLinkFromLag)
@@ -2579,6 +2580,48 @@ func (s *Server) handleMatchLags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) handleListLagMembers(w http.ResponseWriter, r *http.Request) {
+	lagID, err := strconv.ParseInt(chi.URLParam(r, "lagID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "lagID inválido")
+		return
+	}
+	rows, err := s.store.Noc.Query(`
+		SELECT COALESCE(c.id, 0),
+		       COALESCE(NULLIF(c.src_if_name, ''), l.src_if_name, ''),
+		       COALESCE(NULLIF(c.dst_if_name, ''), l.dst_if_name, ''),
+		       COALESCE(NULLIF(c.speed_mbps, 0), l.speed_mbps, 1000),
+		       GROUP_CONCAT(DISTINCT m.name)
+		FROM links l
+		LEFT JOIN cables c ON c.id = l.cable_id
+		LEFT JOIN maps m ON m.id = l.map_id
+		WHERE l.lag_id = ?
+		GROUP BY COALESCE(NULLIF(c.id, 0), -l.id)
+		ORDER BY MIN(l.id) ASC`, lagID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+
+	out := make([]map[string]any, 0)
+	for rows.Next() {
+		var cableID int64
+		var srcIf, dstIf, mapNames string
+		var speedMbps int
+		if rows.Scan(&cableID, &srcIf, &dstIf, &speedMbps, &mapNames) == nil {
+			out = append(out, map[string]any{
+				"cable_id":    cableID,
+				"src_if_name": srcIf,
+				"dst_if_name": dstIf,
+				"speed_mbps":  speedMbps,
+				"map_names":   mapNames,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
 	if err != nil {
@@ -2599,7 +2642,20 @@ func (s *Server) handleCreateLag(w http.ResponseWriter, r *http.Request) {
 		for _, lid := range req.LinkIDs {
 			_, _ = s.store.Noc.Exec(`UPDATE links SET lag_id = ? WHERE id = ? AND map_id = ?`, *req.ReuseLagID, lid, mapID)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": *req.ReuseLagID, "reused": true})
+		// Também vincula automaticamente outros links deste mapa cujos cabos já pertencem a esse LAG globalmente
+		resSync, _ := s.store.Noc.Exec(`
+			UPDATE links
+			SET lag_id = ?
+			WHERE map_id = ?
+			  AND (lag_id IS NULL OR lag_id = 0)
+			  AND cable_id IN (
+				SELECT DISTINCT l2.cable_id FROM links l2 WHERE l2.lag_id = ? AND l2.cable_id IS NOT NULL AND l2.cable_id > 0
+			  )`, *req.ReuseLagID, mapID, *req.ReuseLagID)
+		extra := int64(0)
+		if resSync != nil {
+			extra, _ = resSync.RowsAffected()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": *req.ReuseLagID, "reused": true, "extra_linked": extra})
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {

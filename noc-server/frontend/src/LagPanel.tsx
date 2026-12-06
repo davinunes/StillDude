@@ -32,6 +32,14 @@ interface MemberLink {
   speed_mbps: number
 }
 
+interface GlobalLagMember {
+  cable_id: number
+  src_if_name: string
+  dst_if_name: string
+  speed_mbps: number
+  map_names: string
+}
+
 interface Props {
   lag: LagItem
   memberLinks: MemberLink[]
@@ -60,6 +68,7 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
   const [interfaces, setInterfaces] = useState<DiscoveredIf[]>([])
   const [loadingIfs, setLoadingIfs] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
+  const [globalMembers, setGlobalMembers] = useState<GlobalLagMember[]>([])
 
   useEffect(() => {
     setName(lag.name)
@@ -69,7 +78,11 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
     setIfName(lag.if_name || '')
     setInterfaces([])
     setErrMsg(null)
-  }, [lag.id, lag.name, lag.color, lag.master_device_id, lag.if_index, lag.if_name])
+    fetch(`/api/lags/${lag.id}/members`)
+      .then((r) => r.json())
+      .then((list: GlobalLagMember[]) => setGlobalMembers(Array.isArray(list) ? list : []))
+      .catch(() => {})
+  }, [lag.id, lag.name, lag.color, lag.master_device_id, lag.if_index, lag.if_name, memberLinks.length])
 
   useEffect(() => {
     fetch('/api/devices').then((r) => r.json()).then((d: DeviceOpt[]) => setDevices(d || [])).catch(() => {})
@@ -168,9 +181,9 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
       <input style={inputStyle} value={ifName} onChange={(e) => setIfName(e.target.value)} placeholder="ex: Eth-Trunk100" />
 
       <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-        <strong style={{ fontSize: 12, color: '#c084fc' }}>Interfaces Membros ({memberLinks.length})</strong>
+        <strong style={{ fontSize: 12, color: '#c084fc' }}>Interfaces neste Mapa ({memberLinks.length})</strong>
         {memberLinks.length === 0 ? (
-          <div style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 4 }}>Nenhum link vinculado a este LAG.</div>
+          <div style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 4 }}>Nenhum link vinculado a este LAG neste mapa.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
             {memberLinks.map((lk) => (
@@ -205,6 +218,39 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
           </div>
         )}
       </div>
+
+      {globalMembers.length > 0 && (
+        <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+          <strong style={{ fontSize: 11.5, color: '#93c5fd' }}>
+            Todas as Interfaces do LAG ({globalMembers.length})
+          </strong>
+          <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)', marginTop: 2, marginBottom: 6 }}>
+            Interfaces compartilhadas entre mapas neste LAG:
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {globalMembers.map((gm, idx) => (
+              <div
+                key={`${gm.cable_id}-${idx}`}
+                style={{
+                  padding: '4px 8px',
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px solid var(--noc-border, #1e293b)',
+                  borderRadius: 5,
+                  fontSize: 10.5
+                }}
+              >
+                <div style={{ fontWeight: 600, color: '#e2e8f0' }}>
+                  {gm.src_if_name || `Cabo #${gm.cable_id}`}
+                  {gm.dst_if_name ? ` → ${gm.dst_if_name}` : ''} ({gm.speed_mbps}M)
+                </div>
+                {gm.map_names && (
+                  <div style={{ fontSize: 9.5, color: '#94a3b8' }}>Mapas: {gm.map_names}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#7e22ce', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Salvar LAG
