@@ -8,6 +8,7 @@ import { AlertsModal } from './AlertsModal'
 import { SshTerminalModal } from './SshTerminalModal'
 import { WinboxModal } from './WinboxModal'
 import { BrowserModal } from './BrowserModal'
+import { AboutModal } from './AboutModal'
 import { ChartModal } from './ChartModal'
 import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
@@ -197,6 +198,7 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [showUsersModal, setShowUsersModal] = useState(false)
+  const [showAbout, setShowAbout] = useState(false)
   const [soundMuted, setSoundMuted] = useState(() => localStorage.getItem('noc_sound_muted') === '1')
   const [soundToast, setSoundToast] = useState<{ text: string; kind: 'down' | 'up' } | null>(null)
   const [hideIfCards, setHideIfCards] = useState(() => localStorage.getItem('noc_hide_if_cards') === '1')
@@ -724,6 +726,12 @@ export default function App() {
             style={{ background: t.inputBg, color: theme === 'dark' ? '#38bdf8' : '#0284c7', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
           >
             ⚙ Config
+          </button>
+          <button
+            onClick={() => setShowAbout(true)}
+            style={{ background: t.inputBg, color: '#c4b5fd', border: `1px solid ${t.border}`, borderRadius: 6, padding: '4px 9px', fontSize: 12, cursor: 'pointer' }}
+          >
+            ℹ️ Sobre
           </button>
           <button
             onClick={toggleTheme}
@@ -2642,6 +2650,7 @@ export default function App() {
       {showUsersModal && currentUser.is_superuser && (
         <UsersModal currentUser={currentUser} tenants={tenants} onClose={() => setShowUsersModal(false)} />
       )}
+      {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
       {soundToast && (
         <div
           style={{
