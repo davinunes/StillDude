@@ -244,8 +244,20 @@ export default function App() {
   const [mergeDeviceTarget, setMergeDeviceTarget] = useState<MergeDeviceItem | null>(null)
   const [winboxTarget, setWinboxTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [browserTarget, setBrowserTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [capabilities, setCapabilities] = useState<{ winbox_web: boolean; browser_web: boolean }>({ winbox_web: false, browser_web: false })
   const [authChecked, setAuthChecked] = useState(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
+  useEffect(() => {
+    if (!currentUser) return
+    fetch('/api/capabilities')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && typeof d.winbox_web === 'boolean') {
+          setCapabilities({ winbox_web: Boolean(d.winbox_web), browser_web: Boolean(d.browser_web) })
+        }
+      })
+      .catch(() => {})
+  }, [currentUser?.id])
   const [showUsersModal, setShowUsersModal] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [soundMuted, setSoundMuted] = useState(() => localStorage.getItem('noc_sound_muted') === '1')
@@ -3018,28 +3030,32 @@ export default function App() {
                     >
                       Terminal SSH Web
                     </div>
-                    <div
-                      style={{ padding: '6px 10px', cursor: 'pointer', color: '#93c5fd', fontWeight: 600 }}
-                      onClick={() => {
-                        const d = ctxMenu.node.device!
-                        setWinboxTarget({ id: d.id, name: d.name, ip: d.primary_ip })
-                        setCtxMenu(null)
-                      }}
-                    >
-                      🖥️ Winbox v4 Web
-                    </div>
+                    {capabilities.winbox_web && (
+                      <div
+                        style={{ padding: '6px 10px', cursor: 'pointer', color: '#93c5fd', fontWeight: 600 }}
+                        onClick={() => {
+                          const d = ctxMenu.node.device!
+                          setWinboxTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                          setCtxMenu(null)
+                        }}
+                      >
+                        🖥️ Winbox v4 Web
+                      </div>
+                    )}
                   </>
                 )}
-                <div
-                  style={{ padding: '6px 10px', cursor: 'pointer', color: '#67e8f9', fontWeight: 600 }}
-                  onClick={() => {
-                    const d = ctxMenu.node.device!
-                    setBrowserTarget({ id: d.id, name: d.name, ip: d.primary_ip })
-                    setCtxMenu(null)
-                  }}
-                >
-                  🌐 Web (Navegador Remoto)
-                </div>
+                {capabilities.browser_web && (
+                  <div
+                    style={{ padding: '6px 10px', cursor: 'pointer', color: '#67e8f9', fontWeight: 600 }}
+                    onClick={() => {
+                      const d = ctxMenu.node.device!
+                      setBrowserTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                      setCtxMenu(null)
+                    }}
+                  >
+                    🌐 Web (Navegador Remoto)
+                  </div>
+                )}
                 <a
                   href={`winbox://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.winbox_port || 8291}`}
                   style={{ display: 'block', padding: '6px 10px', color: '#e2e8f0', textDecoration: 'none' }}
@@ -3433,8 +3449,8 @@ export default function App() {
               onClose={() => setSelectedDevId(null)}
               onSaved={reloadCurrentTopo}
               onOpenSSH={(id, name) => setSshTarget({ id, name })}
-              onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
-              onOpenBrowser={(id, name, ip) => setBrowserTarget({ id, name, ip })}
+              onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
+              onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
             />
           )}
           {selectedLink != null && (
@@ -3815,8 +3831,8 @@ export default function App() {
               .catch(() => {})
           }}
           onOpenSSH={(id, name) => setSshTarget({ id, name })}
-          onOpenWinbox={(id, name, ip) => setWinboxTarget({ id, name, ip })}
-          onOpenBrowser={(id, name, ip) => setBrowserTarget({ id, name, ip })}
+          onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
+          onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
           onChanged={reloadCurrentTopo}
         />
       )}

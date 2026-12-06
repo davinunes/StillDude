@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -76,6 +77,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/probes", s.handleListProbes)
 			r.Get("/notes", s.handleListNotes)
 			r.Get("/settings", s.handleGetSettings)
+			r.Get("/capabilities", s.handleGetCapabilities)
 			r.Get("/device-types", s.handleListDeviceTypes)
 			r.Get("/tools", s.handleListTools)
 			r.Get("/outages", s.handleListOutages)
@@ -3246,6 +3248,53 @@ func defaultGlobalSettings() map[string]string {
 		"aura_blur_px":         "15",
 		"aura_amp_pct":         "20",
 	}
+}
+
+func probeSidecarAvailable(envName, defaultURL string) bool {
+	raw := strings.TrimSpace(os.Getenv(envName))
+	if strings.EqualFold(raw, "disabled") || strings.EqualFold(raw, "off") || raw == "0" || strings.EqualFold(raw, "false") {
+		return false
+	}
+	if raw == "" {
+		raw = defaultURL
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Host
+	if !strings.Contains(host, ":") {
+		if u.Scheme == "https" {
+			host += ":443"
+		} else {
+			host += ":80"
+		}
+	}
+	conn, err := net.DialTimeout("tcp", host, 350*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func (s *Server) handleGetCapabilities(w http.ResponseWriter, r *http.Request) {
+	var winboxOK, browserOK bool
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		winboxOK = probeSidecarAvailable("NOC_WINBOX_URL", "http://winbox-web:6080")
+	}()
+	go func() {
+		defer wg.Done()
+		browserOK = probeSidecarAvailable("NOC_BROWSER_URL", "http://browser-web:6080")
+	}()
+	wg.Wait()
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"winbox_web":  winboxOK,
+		"browser_web": browserOK,
+	})
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {

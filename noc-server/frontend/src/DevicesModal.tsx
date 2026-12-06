@@ -31,8 +31,8 @@ interface Props {
   onEditDevice: (deviceId: number) => void
   onOpenMerge: () => void
   onOpenSSH: (devId: number, devName: string) => void
-  onOpenWinbox: (devId: number, devName: string, ip: string) => void
-  onOpenBrowser: (devId: number, devName: string, ip: string) => void
+  onOpenWinbox?: (devId: number, devName: string, ip: string) => void
+  onOpenBrowser?: (devId: number, devName: string, ip: string) => void
   onChanged: () => void
 }
 
@@ -318,22 +318,26 @@ export function DevicesModal({
                               >
                                 💻
                               </button>
-                              <button
-                                onClick={() => onOpenWinbox(d.id, d.name, d.primary_ip)}
-                                title="Abrir WinBox"
-                                style={{ background: '#0f172a', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11, cursor: 'pointer' }}
-                              >
-                                🟦
-                              </button>
+                              {onOpenWinbox && (
+                                <button
+                                  onClick={() => onOpenWinbox(d.id, d.name, d.primary_ip)}
+                                  title="Abrir WinBox Web"
+                                  style={{ background: '#0f172a', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11, cursor: 'pointer' }}
+                                >
+                                  🟦
+                                </button>
+                              )}
                             </>
                           )}
-                          <button
-                            onClick={() => onOpenBrowser(d.id, d.name, d.primary_ip)}
-                            title="Abrir Web UI"
-                            style={{ background: '#0f172a', color: '#fde68a', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11, cursor: 'pointer' }}
-                          >
-                            🌐
-                          </button>
+                          {onOpenBrowser && (
+                            <button
+                              onClick={() => onOpenBrowser(d.id, d.name, d.primary_ip)}
+                              title="Abrir Navegador Web"
+                              style={{ background: '#0f172a', color: '#fde68a', border: '1px solid #334155', borderRadius: 5, padding: '4px 6px', fontSize: 11, cursor: 'pointer' }}
+                            >
+                              🌐
+                            </button>
+                          )}
                           {canWrite && (
                             <>
                               <button
