@@ -132,6 +132,16 @@ Ferramenta de migração capaz de ler um arquivo `dude.db` (SQLite) original:
   - Permissões granulares por **Tenant**: controle de **visibilidade** (quais tenants/mapas o usuário enxerga) e nível de acesso (**Leitura** vs **Leitura e Escrita**).
 - **Alerta Sonoro:** notificações sonoras configuráveis no painel (Web Audio API / arquivos de áudio por severidade) quando dispositivos ou links entrarem em falha (`down`) ou recuperarem, com opção de mudo rápido na barra superior.
 
+### Etapa 11: Assistente Inteligente de Importação (`dude.db`)
+- **Pré-análise & Modal Largo:** em vez de importar tudo automaticamente, pré-analisa o arquivo `dude.db` e abre um assistente largo para configurar o que importar.
+- **Seleção Granular:** escolha de quais submapas importar; opção de usar ou não o IP primário como critério de deduplicação de dispositivos; toggles individuais para importar Cabos, Perfis SNMP, Networks, Estáticos, Services, Alertas e Probes.
+- **Achatamento Inteligente de Estáticos (*Chain Collapsing*):** detecta cadeias `Device/Submap -- [Estático(s)] -- Device/Submap` usadas no The Dude para simular curvas ou rotular interfaces (`x3`, `4X5`, `ett110`, etc.), colapsando a cadeia em um cabo contínuo com curvatura Bezier automática e convertendo os textos dos estáticos em `src_if_label`/`dst_if_label` ou notas nos devices/cabos (descartando os estáticos intermediários).
+- **Preview Topológico SVG:** renderização prévia em SVG do resultado topológico de cada mapa selecionado antes de confirmar a importação.
+
+### Etapa 12: Preview de Submapa no Hover & Reaproveitamento Global de LAGs
+- **Preview de Submapa ao Pausar o Mouse:** ao manter o cursor sobre um atalho de submapa (`submap`) ou item da Sidebar, exibe um mini-SVG flutuante em tempo real com os nós (status UP/DOWN) e cabos internos daquele submapa.
+- **Reaproveitamento Global de LAGs:** quando o usuário reaproveitar cabos (`cable_id`) que já pertencem a um LAG em outro mapa ou tentar agregar cabos já vinculados a um LAG existente, o sistema sugere vincular ao LAG já cadastrado (compartilhando coleta SNMP da interface agregada e histórico sem duplicar).
+
 ---
 
 ## 5. Decisões Arquiteturais Definidas
