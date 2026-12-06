@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -92,7 +93,7 @@ func (s *Server) buildDeviceSSHConfig(devID int64, userOverride string) (string,
 		},
 		Timeout: 6 * time.Second,
 	}
-	return fmt.Sprintf("%s:%d", ip, sshPort), cfg, warn, nil
+	return net.JoinHostPort(ip, strconv.Itoa(sshPort)), cfg, warn, nil
 }
 
 func (s *Server) runDeviceSSHCommand(devID int64, cmd string) (string, error) {

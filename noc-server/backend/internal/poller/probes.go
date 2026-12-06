@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -129,7 +131,11 @@ func runSingleProbe(ctx context.Context, ip, probeType, cfgJSON string) (bool, s
 		pCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		t0 := time.Now()
-		err := exec.CommandContext(pCtx, "ping", "-c", "1", "-W", "1", ip).Run()
+		pingArgs := []string{"-c", "1", "-W", "1", ip}
+		if strings.Contains(ip, ":") {
+			pingArgs = []string{"-6", "-c", "1", "-W", "1", ip}
+		}
+		err := exec.CommandContext(pCtx, "ping", pingArgs...).Run()
 		if err != nil {
 			return false, "", "ICMP timeout"
 		}
@@ -140,7 +146,7 @@ func runSingleProbe(ctx context.Context, ip, probeType, cfgJSON string) (bool, s
 			cfg.Port = 80
 		}
 		t0 := time.Now()
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", ip, cfg.Port), timeout)
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(cfg.Port)), timeout)
 		if err != nil {
 			return false, "", fmt.Sprintf("TCP %d fechado/timeout", cfg.Port)
 		}
@@ -159,7 +165,7 @@ func runSingleProbe(ctx context.Context, ip, probeType, cfgJSON string) (bool, s
 		}
 		client := &http.Client{Timeout: timeout}
 		t0 := time.Now()
-		resp, err := client.Get(fmt.Sprintf("http://%s:%d%s", ip, cfg.Port, cfg.Path))
+		resp, err := client.Get(fmt.Sprintf("http://%s%s", net.JoinHostPort(ip, strconv.Itoa(cfg.Port)), cfg.Path))
 		if err != nil {
 			return false, "", err.Error()
 		}

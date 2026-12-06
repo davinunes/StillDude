@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -237,7 +238,7 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	target := ip
 	if ip != "" && port != 8291 {
-		target = fmt.Sprintf("%s:%d", ip, port)
+		target = net.JoinHostPort(ip, strconv.Itoa(port))
 	}
 
 	var username string
@@ -1298,7 +1299,11 @@ func (s *Server) handlePingDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "IP não encontrado")
 		return
 	}
-	out, err := exec.CommandContext(r.Context(), "ping", "-c", "3", "-W", "1", ip).CombinedOutput()
+	pingArgs := []string{"-c", "3", "-W", "1", ip}
+	if strings.Contains(ip, ":") {
+		pingArgs = []string{"-6", "-c", "3", "-W", "1", ip}
+	}
+	out, err := exec.CommandContext(r.Context(), "ping", pingArgs...).CombinedOutput()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ip":     ip,
 		"ok":     err == nil,
@@ -3284,12 +3289,20 @@ func (s *Server) handleRunDeviceTool(w http.ResponseWriter, r *http.Request) {
 	case "url":
 		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "url", "url": cmdRendered, "ok": true})
 	case "ping":
-		out, err := exec.CommandContext(r.Context(), "ping", "-c", "4", "-W", "1", devIP).CombinedOutput()
+		pingArgs := []string{"-c", "4", "-W", "1", devIP}
+		if strings.Contains(devIP, ":") {
+			pingArgs = []string{"-6", "-c", "4", "-W", "1", devIP}
+		}
+		out, err := exec.CommandContext(r.Context(), "ping", pingArgs...).CombinedOutput()
 		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "output", "ok": err == nil, "output": string(out)})
 	case "traceroute":
-		out, err := exec.CommandContext(r.Context(), "traceroute", "-n", "-m", "15", "-w", "1", devIP).CombinedOutput()
+		trArgs := []string{"-n", "-m", "15", "-w", "1", devIP}
+		if strings.Contains(devIP, ":") {
+			trArgs = []string{"-6", "-n", "-m", "15", "-w", "1", devIP}
+		}
+		out, err := exec.CommandContext(r.Context(), "traceroute", trArgs...).CombinedOutput()
 		if err != nil && len(out) == 0 {
-			out, err = exec.CommandContext(r.Context(), "busybox", "traceroute", "-n", "-m", "15", "-w", "1", devIP).CombinedOutput()
+			out, err = exec.CommandContext(r.Context(), "busybox", append([]string{"traceroute"}, trArgs...)...).CombinedOutput()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"tool": tName, "type": "output", "ok": err == nil, "output": string(out)})
 	case "ssh_cmd":

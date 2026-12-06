@@ -275,7 +275,11 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 	defer cancel()
 
 	start := time.Now()
-	out, err := exec.CommandContext(pCtx, "ping", "-c", "1", "-W", "1", ip).CombinedOutput()
+	pingArgs := []string{"-c", "1", "-W", "1", ip}
+	if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() == nil {
+		pingArgs = []string{"-6", "-c", "1", "-W", "1", ip}
+	}
+	out, err := exec.CommandContext(pCtx, "ping", pingArgs...).CombinedOutput()
 	if err == nil {
 		if m := rttRegex.FindStringSubmatch(string(out)); len(m) == 2 {
 			if v, perr := strconv.ParseFloat(m[1], 64); perr == nil {
@@ -292,7 +296,7 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 			continue
 		}
 		t0 := time.Now()
-		conn, derr := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", ip, p), 600*time.Millisecond)
+		conn, derr := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(p)), 600*time.Millisecond)
 		if derr == nil {
 			_ = conn.Close()
 			return true, float64(time.Since(t0).Microseconds()) / 1000.0
