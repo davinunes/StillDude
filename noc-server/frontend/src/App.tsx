@@ -1965,10 +1965,10 @@ export default function App() {
               return (
                 <>
                   <defs>
-                    <filter id="nocAuraBlur" x="-45%" y="-45%" width="190%" height="190%">
+                    <filter id="nocAuraBlur" filterUnits="userSpaceOnUse" x={-50000} y={-50000} width={100000} height={100000}>
                       <feGaussianBlur stdDeviation={blurPx} />
                     </filter>
-                    <filter id="nocAuraWindBlur" x="-45%" y="-45%" width="190%" height="190%">
+                    <filter id="nocAuraWindBlur" filterUnits="userSpaceOnUse" x={-50000} y={-50000} width={100000} height={100000}>
                       <feGaussianBlur stdDeviation={Math.max(4, Math.round(blurPx * 0.6))} />
                     </filter>
                   </defs>
@@ -2077,7 +2077,14 @@ export default function App() {
                               repeatCount="indefinite"
                             />
                           </linearGradient>
-                          <mask id={maskId}>
+                          <mask
+                            id={maskId}
+                            maskUnits="userSpaceOnUse"
+                            x={Math.min(x1, x2) - 400}
+                            y={Math.min(y1, y2) - 400}
+                            width={Math.abs(dx) + 800}
+                            height={Math.abs(dy) + 800}
+                          >
                             <path d={auraRegionPath} fill="#ffffff" filter="url(#nocAuraWindBlur)" />
                           </mask>
                         </defs>
