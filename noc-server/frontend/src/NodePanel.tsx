@@ -15,6 +15,8 @@ interface NodeItem {
   model?: string
   serial_number?: string
   notes?: string
+  latitude?: number | null
+  longitude?: number | null
 }
 
 interface MapOpt {
@@ -53,6 +55,8 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
   const [model, setModel] = useState(node.model || '')
   const [serialNumber, setSerialNumber] = useState(node.serial_number || '')
   const [notes, setNotes] = useState(node.notes || '')
+  const [nodeLat, setNodeLat] = useState<string>(node.latitude != null ? String(node.latitude) : '')
+  const [nodeLng, setNodeLng] = useState<string>(node.longitude != null ? String(node.longitude) : '')
   const [deviceTypes, setDeviceTypes] = useState<{ slug: string; label: string }[]>([])
   const [mapLat, setMapLat] = useState<string>('')
   const [mapLng, setMapLng] = useState<string>('')
@@ -76,14 +80,18 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
     setModel(node.model || '')
     setSerialNumber(node.serial_number || '')
     setNotes(node.notes || '')
+    setNodeLat(node.latitude != null ? String(node.latitude) : '')
+    setNodeLng(node.longitude != null ? String(node.longitude) : '')
     setSavedMsg(null)
     const tm = maps.find((m) => m.id === node.target_map_id)
     setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
     setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
-  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, node.vendor, node.model, node.serial_number, node.notes, maps])
+  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, node.vendor, node.model, node.serial_number, node.notes, node.latitude, node.longitude, maps])
 
   const save = () => {
     setSavedMsg(null)
+    const nLatVal = nodeLat.trim() === '' ? null : Number(nodeLat.trim().replace(',', '.'))
+    const nLngVal = nodeLng.trim() === '' ? null : Number(nodeLng.trim().replace(',', '.'))
     const reqs: Promise<unknown>[] = [
       fetch(`/api/nodes/${node.id}`, {
         method: 'PATCH',
@@ -96,7 +104,9 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           vendor: node.node_kind === 'hub' ? vendor : '',
           model: node.node_kind === 'hub' ? model : '',
           serial_number: node.node_kind === 'hub' ? serialNumber : '',
-          notes: node.node_kind === 'hub' ? notes : ''
+          notes: node.node_kind === 'hub' ? notes : '',
+          latitude: node.node_kind === 'hub' && nLatVal != null && !Number.isNaN(nLatVal) ? nLatVal : null,
+          longitude: node.node_kind === 'hub' && nLngVal != null && !Number.isNaN(nLngVal) ? nLngVal : null
         })
       })
     ]
@@ -304,6 +314,86 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           </div>
           <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginTop: 8, marginBottom: 3 }}>Nº de Série (SN)</label>
           <input style={inputStyle} value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} placeholder="Opcional..." />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 8 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                style={inputStyle}
+                value={nodeLat}
+                onPaste={(e) => {
+                  const txt = e.clipboardData.getData('text')
+                  const pair = parseCoordPair(txt)
+                  if (pair) {
+                    e.preventDefault()
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    const single = parseSingleCoord(txt)
+                    if (single != null) {
+                      e.preventDefault()
+                      setNodeLat(String(single))
+                    }
+                  }
+                }}
+                onChange={(e) => {
+                  const v = e.target.value
+                  const pair = parseCoordPair(v)
+                  if (pair) {
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    setNodeLat(v)
+                  }
+                }}
+                onBlur={() => {
+                  const single = parseSingleCoord(nodeLat)
+                  if (single != null) setNodeLat(String(single))
+                }}
+                placeholder="-15.79 ou cole o par"
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Longitude</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                style={inputStyle}
+                value={nodeLng}
+                onPaste={(e) => {
+                  const txt = e.clipboardData.getData('text')
+                  const pair = parseCoordPair(txt)
+                  if (pair) {
+                    e.preventDefault()
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    const single = parseSingleCoord(txt)
+                    if (single != null) {
+                      e.preventDefault()
+                      setNodeLng(String(single))
+                    }
+                  }
+                }}
+                onChange={(e) => {
+                  const v = e.target.value
+                  const pair = parseCoordPair(v)
+                  if (pair) {
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    setNodeLng(v)
+                  }
+                }}
+                onBlur={() => {
+                  const single = parseSingleCoord(nodeLng)
+                  if (single != null) setNodeLng(String(single))
+                }}
+                placeholder="-47.88 ou cole o par"
+              />
+            </div>
+          </div>
           <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginTop: 8, marginBottom: 3 }}>Anotações</label>
           <textarea rows={3} style={inputStyle} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Observações de campo, caixa, poste, porta..." />
           <div style={{ marginTop: 6, fontSize: 10.5, color: '#94a3b8' }}>

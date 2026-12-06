@@ -469,7 +469,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	nRows, err := s.store.Noc.Query(`
 		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''), tm.latitude, tm.longitude,
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
-		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''),
+		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''), mn.latitude, mn.longitude,
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
@@ -486,7 +486,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var sshPort, winboxPort, webPort sql.NullInt64
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
 				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge, &n.DeviceType,
-				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes,
+				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes, &n.Latitude, &n.Longitude,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
 				if devID.Valid {
 					var latPtr, lngPtr *float64
@@ -702,8 +702,10 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		DeviceType   string  `json:"device_type"`
 		Vendor       string  `json:"vendor"`
 		Model        string  `json:"model"`
-		SerialNumber string  `json:"serial_number"`
-		Notes        string  `json:"notes"`
+		SerialNumber string   `json:"serial_number"`
+		Notes        string   `json:"notes"`
+		Latitude     *float64 `json:"latitude"`
+		Longitude    *float64 `json:"longitude"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -738,9 +740,9 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		res, err := s.store.Noc.Exec(
-			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, badge, device_type, vendor, model, serial_number, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, badge, device_type, vendor, model, serial_number, notes, latitude, longitude) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			mapID, req.NodeKind, req.LayerID, req.X, req.Y, lbl, strings.TrimSpace(req.Badge), strings.TrimSpace(req.DeviceType),
-			strings.TrimSpace(req.Vendor), strings.TrimSpace(req.Model), strings.TrimSpace(req.SerialNumber), strings.TrimSpace(req.Notes),
+			strings.TrimSpace(req.Vendor), strings.TrimSpace(req.Model), strings.TrimSpace(req.SerialNumber), strings.TrimSpace(req.Notes), req.Latitude, req.Longitude,
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -2169,16 +2171,18 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		DeviceType   string `json:"device_type"`
 		Vendor       string `json:"vendor"`
 		Model        string `json:"model"`
-		SerialNumber string `json:"serial_number"`
-		Notes        string `json:"notes"`
+		SerialNumber string   `json:"serial_number"`
+		Notes        string   `json:"notes"`
+		Latitude     *float64 `json:"latitude"`
+		Longitude    *float64 `json:"longitude"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
 	if _, err := s.store.Noc.Exec(
-		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, notes = ? WHERE id = ?`,
-		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Notes, nodeID,
+		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, notes = ?, latitude = ?, longitude = ? WHERE id = ?`,
+		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Notes, req.Latitude, req.Longitude, nodeID,
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

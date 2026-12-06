@@ -10,6 +10,9 @@ export interface GeoNode {
   target_map_name?: string
   target_map_lat?: number | null
   target_map_lng?: number | null
+  latitude?: number | null
+  longitude?: number | null
+  device_type?: string
   custom_label: string
   layer_id?: number | null
   device?: {
@@ -230,6 +233,9 @@ export function GeoMapView({
       } else if (n.node_kind === 'submap') {
         lat = n.target_map_lat
         lng = n.target_map_lng
+      } else if (n.node_kind === 'hub') {
+        lat = n.latitude
+        lng = n.longitude
       }
       if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) continue
       coordByNodeId.set(n.id, [lat, lng])
@@ -339,15 +345,23 @@ export function GeoMapView({
       const pos = coordByNodeId.get(n.id)
       if (!pos) continue
       const isSub = n.node_kind === 'submap'
+      const isHub = n.node_kind === 'hub'
       const rawLabel = (n.custom_label || '').trim()
       const label = isSub
         ? (!rawLabel || rawLabel.includes('[NetMap.') ? (n.target_map_name || 'Submapa') : rawLabel)
-        : (rawLabel || n.device?.name || 'Device')
+        : isHub
+          ? (rawLabel || 'Hub / Bridge')
+          : (rawLabel || n.device?.name || 'Device')
 
-      const dt = n.device ? deviceTypes.find((d) => d.slug === n.device!.device_type) : undefined
-      const shape = dt?.shape || 'circle'
-      const strokeCol =
-        n.device?.status === 'up'
+      const dt = n.device
+        ? deviceTypes.find((d) => d.slug === n.device!.device_type)
+        : isHub && n.device_type
+          ? deviceTypes.find((d) => d.slug === n.device_type)
+          : undefined
+      const shape = dt?.shape || (isHub ? 'rounded' : 'circle')
+      const strokeCol = isHub
+        ? (dt?.color || '#64748b')
+        : n.device?.status === 'up'
           ? (dt?.color || '#22c55e')
           : n.device?.status === 'down'
             ? '#ef4444'
@@ -365,7 +379,7 @@ export function GeoMapView({
 
       const marker = L.marker(pos, { icon, draggable: false }).addTo(lg)
       marker.on('click', () => {
-        if (isSub) onSelectNode(n.id)
+        if (isSub || isHub) onSelectNode(n.id)
         else if (n.device) onSelectDevice(n.device.id)
       })
       if (isSub && n.target_map_id) {
@@ -388,7 +402,9 @@ export function GeoMapView({
       ? n.device?.latitude != null && n.device?.longitude != null
       : n.node_kind === 'submap'
         ? n.target_map_lat != null && n.target_map_lng != null
-        : false
+        : n.node_kind === 'hub'
+          ? n.latitude != null && n.longitude != null
+          : false
   ).length
 
   return (

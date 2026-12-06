@@ -76,6 +76,8 @@ interface MapNode {
   model?: string
   serial_number?: string
   notes?: string
+  latitude?: number | null
+  longitude?: number | null
   device?: Device
   layer_id?: number | null
 }
@@ -1708,6 +1710,9 @@ export default function App() {
               target_map_name: n.target_map_name,
               target_map_lat: n.target_map_lat,
               target_map_lng: n.target_map_lng,
+              latitude: n.latitude,
+              longitude: n.longitude,
+              device_type: n.device_type,
               custom_label: n.custom_label,
               layer_id: n.layer_id,
               device: n.device

@@ -95,6 +95,8 @@ type MapNode struct {
 	Model         string   `json:"model,omitempty"`
 	SerialNumber  string   `json:"serial_number,omitempty"`
 	Notes         string   `json:"notes,omitempty"`
+	Latitude      *float64 `json:"latitude,omitempty"`
+	Longitude     *float64 `json:"longitude,omitempty"`
 	Device        *Device  `json:"device,omitempty"`
 }
 
