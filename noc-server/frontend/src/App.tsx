@@ -187,6 +187,10 @@ export default function App() {
   const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null)
   const [selectedLagId, setSelectedLagId] = useState<number | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
+  const [selectedNodeIds, setSelectedNodeIds] = useState<number[]>([])
+  const [marqueeBox, setMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
+  const marqueeRef = useRef<{ startX: number; startY: number; curX: number; curY: number; additive: boolean; rectLeft: number; rectTop: number } | null>(null)
+  const justDraggedMultiRef = useRef(false)
   const [linkingFromNodeId, setLinkingFromNodeId] = useState<number | null>(null)
   const [aggregatingFromLinkId, setAggregatingFromLinkId] = useState<number | null>(null)
   const [mouseSvgPos, setMouseSvgPos] = useState<{ x: number; y: number } | null>(null)
@@ -325,7 +329,7 @@ export default function App() {
   const [newDevIP, setNewDevIP] = useState('')
   const [reuseDevId, setReuseDevId] = useState<number | ''>('')
   const draggingCanvas = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
-  const draggingNode = useRef<{ nodeId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const draggingNode = useRef<{ startX: number; startY: number; moved: boolean; items: { id: number; origX: number; origY: number }[] } | null>(null)
   const draggingGroup = useRef<{ groupId: number; mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null)
   const draggingLinkCurve = useRef<{ linkId: number; srcX: number; srcY: number; dstX: number; dstY: number; startClientX: number; startClientY: number; moved: boolean } | null>(null)
   const justCreatedLinkRef = useRef(false)
@@ -478,6 +482,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setLinkingFromNodeId(null)
         setAggregatingFromLinkId(null)
+        setSelectedNodeIds([])
         setCtxMenu(null)
         setLinkCtx(null)
         setCanvasCtx(null)
@@ -1244,8 +1249,28 @@ export default function App() {
               setAggregatingFromLinkId(null)
               return
             }
-            if (e.button !== 0) return
-            draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+            // Pan com botão do meio (scroll click) ou Alt + botão esquerdo
+            if (e.button === 1 || (e.button === 0 && e.altKey)) {
+              e.preventDefault()
+              draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+              return
+            }
+            // Seleção em caixa (marquee) com botão esquerdo no fundo vazio
+            if (e.button === 0) {
+              const rect = e.currentTarget.getBoundingClientRect()
+              const sx = e.clientX - rect.left
+              const sy = e.clientY - rect.top
+              marqueeRef.current = {
+                startX: sx,
+                startY: sy,
+                curX: sx,
+                curY: sy,
+                additive: e.ctrlKey || e.metaKey || e.shiftKey,
+                rectLeft: rect.left,
+                rectTop: rect.top
+              }
+              setMarqueeBox(null)
+            }
           }}
           onContextMenu={(e) => {
             e.preventDefault()
@@ -1304,15 +1329,36 @@ export default function App() {
             return
           }
           if (draggingNode.current && topo) {
+            if (Math.hypot(e.clientX - draggingNode.current.startX, e.clientY - draggingNode.current.startY) > 3) {
+              draggingNode.current.moved = true
+            }
             const dx = (e.clientX - draggingNode.current.startX) / (zoom * SPREAD)
             const dy = (e.clientY - draggingNode.current.startY) / (zoom * SPREAD)
-            const nx = Math.round(draggingNode.current.origX + dx)
-            const ny = Math.round(draggingNode.current.origY + dy)
-            const targetId = draggingNode.current.nodeId
+            const itemMap = new Map(draggingNode.current.items.map((it) => [it.id, it]))
             setTopo({
               ...topo,
-              nodes: topo.nodes.map((n) => (n.id === targetId ? { ...n, x: nx, y: ny } : n))
+              nodes: topo.nodes.map((n) => {
+                const it = itemMap.get(n.id)
+                if (!it) return n
+                return { ...n, x: Math.round(it.origX + dx), y: Math.round(it.origY + dy) }
+              })
             })
+            return
+          }
+          if (marqueeRef.current) {
+            const m = marqueeRef.current
+            const cx = e.clientX - m.rectLeft
+            const cy = e.clientY - m.rectTop
+            m.curX = cx
+            m.curY = cy
+            if (Math.hypot(cx - m.startX, cy - m.startY) > 4) {
+              setMarqueeBox({
+                x1: Math.min(m.startX, cx),
+                y1: Math.min(m.startY, cy),
+                x2: Math.max(m.startX, cx),
+                y2: Math.max(m.startY, cy)
+              })
+            }
             return
           }
           if (draggingCanvas.current) {
@@ -1351,14 +1397,49 @@ export default function App() {
             }
           }
           if (draggingNode.current && topo) {
-            const moved = topo.nodes.find((n) => n.id === draggingNode.current?.nodeId)
-            if (moved) {
-              fetch(`/api/nodes/${moved.id}/position`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ x: moved.x, y: moved.y })
-              }).catch(() => {})
+            const draggedIds = new Set(draggingNode.current.items.map((it) => it.id))
+            if (draggingNode.current.moved && draggedIds.size > 1) {
+              justDraggedMultiRef.current = true
+              setTimeout(() => { justDraggedMultiRef.current = false }, 50)
             }
+            if (draggingNode.current.moved) {
+              const movedNodes = topo.nodes.filter((n) => draggedIds.has(n.id))
+              Promise.all(
+                movedNodes.map((moved) =>
+                  fetch(`/api/nodes/${moved.id}/position`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ x: moved.x, y: moved.y })
+                  }).catch(() => {})
+                )
+              )
+            }
+          }
+          if (marqueeRef.current) {
+            const m = marqueeRef.current
+            const dist = Math.hypot(m.curX - m.startX, m.curY - m.startY)
+            if (dist > 5 && topo) {
+              const minX = (Math.min(m.startX, m.curX) - pan.x) / (zoom * SPREAD)
+              const maxX = (Math.max(m.startX, m.curX) - pan.x) / (zoom * SPREAD)
+              const minY = (Math.min(m.startY, m.curY) - pan.y) / (zoom * SPREAD)
+              const maxY = (Math.max(m.startY, m.curY) - pan.y) / (zoom * SPREAD)
+              const insideIds = topo.nodes
+                .filter((n) => {
+                  if (!n.layer_id && !baseLayerVisible) return false
+                  if (n.layer_id && topo.layers?.find((ly) => ly.id === n.layer_id)?.visible === false) return false
+                  return n.x >= minX && n.x <= maxX && n.y >= minY && n.y <= maxY
+                })
+                .map((n) => n.id)
+              if (m.additive) {
+                setSelectedNodeIds((prev) => Array.from(new Set([...prev, ...insideIds])))
+              } else {
+                setSelectedNodeIds(insideIds)
+              }
+            } else if (!m.additive) {
+              setSelectedNodeIds([])
+            }
+            marqueeRef.current = null
+            setMarqueeBox(null)
           }
           draggingGroup.current = null
           draggingNode.current = null
@@ -2204,15 +2285,40 @@ export default function App() {
                     })
                   return
                 }
-                if (e.button === 0 && !mapLocked) {
-                  draggingNode.current = { nodeId: n.id, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y }
+                if (e.button === 1 || (e.button === 0 && e.altKey)) {
+                  e.preventDefault()
+                  draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+                  return
                 }
+                if (e.button === 0 && !mapLocked && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+                  if (selectedNodeIds.includes(n.id) && selectedNodeIds.length > 1) {
+                    const selSet = new Set(selectedNodeIds)
+                    draggingNode.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      moved: false,
+                      items: topo.nodes.filter((nd) => selSet.has(nd.id)).map((nd) => ({ id: nd.id, origX: nd.x, origY: nd.y }))
+                    }
+                  } else {
+                    draggingNode.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      moved: false,
+                      items: [{ id: n.id, origX: n.x, origY: n.y }]
+                    }
+                  }
+                }
+              }
+
+              const isMultiSel = selectedNodeIds.includes(n.id)
+              const toggleMulti = () => {
+                setSelectedNodeIds((prev) => (prev.includes(n.id) ? prev.filter((id) => id !== n.id) : [...prev, n.id]))
               }
 
               if (n.node_kind === 'submap') {
                 const rawLabel = (n.custom_label || '').trim()
                 const label = !rawLabel || rawLabel.includes('[NetMap.') ? (n.target_map_name || 'Submapa') : rawLabel
-                const isSel = selectedNodeId === n.id
+                const isSel = selectedNodeId === n.id || isMultiSel
                 return (
                   <g
                     key={n.id}
@@ -2222,7 +2328,10 @@ export default function App() {
                     onClick={(e) => {
                       e.stopPropagation()
                       if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                      if (justDraggedMultiRef.current) return
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
@@ -2270,7 +2379,7 @@ export default function App() {
               if (n.node_kind === 'network') {
                 const label = (n.custom_label || 'Network').split(/\r?\n/)[0].slice(0, 32)
                 const boxW = Math.max(82, label.length * 6.8 + 18)
-                const isSel = selectedNodeId === n.id
+                const isSel = selectedNodeId === n.id || isMultiSel
                 return (
                   <g
                     key={n.id}
@@ -2280,7 +2389,10 @@ export default function App() {
                     onClick={(e) => {
                       e.stopPropagation()
                       if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                      if (justDraggedMultiRef.current) return
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
@@ -2319,7 +2431,7 @@ export default function App() {
               if (n.node_kind === 'static') {
                 const label = (n.custom_label || 'Static').split(/\r?\n/)[0].slice(0, 32)
                 const boxW = Math.max(76, label.length * 6.8 + 16)
-                const isSel = selectedNodeId === n.id
+                const isSel = selectedNodeId === n.id || isMultiSel
                 const dt = n.device_type ? deviceTypes.find((d) => d.slug === n.device_type) : undefined
                 const shape = dt?.shape || ''
                 const strokeCol = isSel ? t.text : (dt?.color || t.linkIdle)
@@ -2333,7 +2445,10 @@ export default function App() {
                     onClick={(e) => {
                       e.stopPropagation()
                       if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                      if (justDraggedMultiRef.current) return
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
@@ -2411,7 +2526,7 @@ export default function App() {
               }
 
               const color = statusColor(n.device?.status)
-              const isSelected = n.device_id != null && selectedDevId === n.device_id
+              const isSelected = (n.device_id != null && selectedDevId === n.device_id) || isMultiSel
               const dt = deviceTypes.find((d) => d.slug === (n.device?.device_type || 'router'))
               const shape = dt?.shape || 'circle'
               const strokeCol = isSelected ? t.text : (n.device?.status === 'down' ? '#ef4444' : n.device?.status === 'up' ? (dt?.color || color) : color)
@@ -2425,7 +2540,10 @@ export default function App() {
                   onClick={(e) => {
                     e.stopPropagation()
                     if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                    if (justDraggedMultiRef.current) return
+                    if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                     if (n.device_id != null && !linkingFromNodeId) {
+                      if (!isMultiSel) setSelectedNodeIds([])
                       setSelectedLinkId(null)
                       setSelectedNodeId(null)
                       setSelectedDevId(n.device_id)
@@ -2724,6 +2842,22 @@ export default function App() {
             </div>
           </div>
         )}
+      {marqueeBox && (
+        <div
+          style={{
+            position: 'absolute',
+            left: marqueeBox.x1,
+            top: marqueeBox.y1,
+            width: marqueeBox.x2 - marqueeBox.x1,
+            height: marqueeBox.y2 - marqueeBox.y1,
+            border: '1.5px dashed #38bdf8',
+            background: 'rgba(56, 189, 248, 0.14)',
+            borderRadius: 4,
+            pointerEvents: 'none',
+            zIndex: 45
+          }}
+        />
+      )}
       </main>
 
       {canvasCtx && activeMapId != null && (
@@ -2812,6 +2946,36 @@ export default function App() {
           >
             Centralizar Mapa
           </div>
+        </div>
+      )}
+
+      {selectedNodeIds.length > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 55,
+            background: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid #38bdf8',
+            color: '#e0f2fe',
+            borderRadius: 20,
+            padding: '6px 14px',
+            fontSize: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.4)'
+          }}
+        >
+          <span>☑ <strong>{selectedNodeIds.length}</strong> selecionado(s) · Arraste para mover juntos</span>
+          <button
+            onClick={() => setSelectedNodeIds([])}
+            style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 12, padding: '2px 8px', fontSize: 11, cursor: 'pointer' }}
+          >
+            Limpar (Esc)
+          </button>
         </div>
       )}
 
