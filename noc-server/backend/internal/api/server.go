@@ -33,12 +33,18 @@ import (
 )
 
 type Server struct {
-	store  *db.Store
-	cipher *vault.Cipher
+	store         *db.Store
+	cipher        *vault.Cipher
+	stagedMu      sync.Mutex
+	stagedImports map[string]string
 }
 
 func NewServer(store *db.Store, cipher *vault.Cipher) *Server {
-	return &Server{store: store, cipher: cipher}
+	return &Server{
+		store:         store,
+		cipher:        cipher,
+		stagedImports: make(map[string]string),
+	}
 }
 
 func (s *Server) Router(staticFS http.Handler) http.Handler {
@@ -160,6 +166,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Put("/tools/{toolID}", s.handleUpdateTool)
 				r.Delete("/tools/{toolID}", s.handleDeleteTool)
 				r.Post("/import/dude", s.handleImportDude)
+				r.Post("/import/dude/analyze", s.handleAnalyzeDude)
+				r.Post("/import/dude/execute", s.handleExecuteDudeImport)
 				r.Post("/admin/reset-db", s.handleResetDB)
 				r.Get("/admin/export-backup", s.handleExportBackup)
 			})
@@ -851,6 +859,112 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "cable_id": cableID})
+}
+
+func (s *Server) handleAnalyzeDude(w http.ResponseWriter, r *http.Request) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "erro ao ler upload multipart: "+err.Error())
+		return
+	}
+	var tmpPath string
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "erro no stream de upload: "+err.Error())
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		tmp, err := os.CreateTemp("", "dude-stage-*.db")
+		if err != nil {
+			_ = part.Close()
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		tmpPath = tmp.Name()
+		_, cpErr := io.Copy(tmp, part)
+		_ = tmp.Close()
+		_ = part.Close()
+		if cpErr != nil {
+			_ = os.Remove(tmpPath)
+			writeErr(w, http.StatusInternalServerError, "erro ao salvar arquivo: "+cpErr.Error())
+			return
+		}
+		break
+	}
+	if tmpPath == "" {
+		writeErr(w, http.StatusBadRequest, "arquivo 'file' não enviado")
+		return
+	}
+
+	analysis, err := importer.AnalyzeDudeDB(tmpPath)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	token := fmt.Sprintf("imp-%d", time.Now().UnixNano())
+	s.stagedMu.Lock()
+	if s.stagedImports == nil {
+		s.stagedImports = make(map[string]string)
+	}
+	// Limpa eventuais uploads antigos não executados para não acumular temporários
+	for k, p := range s.stagedImports {
+		_ = os.Remove(p)
+		delete(s.stagedImports, k)
+	}
+	s.stagedImports[token] = tmpPath
+	s.stagedMu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":    token,
+		"analysis": analysis,
+	})
+}
+
+func (s *Server) handleExecuteDudeImport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Token        string                 `json:"token"`
+		IgnoreWizard bool                   `json:"ignore_wizard"`
+		Options      importer.ImportOptions `json:"options"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Token) == "" {
+		writeErr(w, http.StatusBadRequest, "token inválido")
+		return
+	}
+	s.stagedMu.Lock()
+	tmpPath, ok := s.stagedImports[req.Token]
+	if ok {
+		delete(s.stagedImports, req.Token)
+	}
+	s.stagedMu.Unlock()
+	if !ok || tmpPath == "" {
+		writeErr(w, http.StatusNotFound, "sessão de importação expirada ou não encontrada")
+		return
+	}
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	var (
+		summary *importer.ImportSummary
+		err     error
+	)
+	if req.IgnoreWizard {
+		summary, err = importer.ImportDudeDB(tmpPath, s.store, s.cipher)
+	} else {
+		summary, err = importer.ImportDudeDBWithOptions(tmpPath, s.store, s.cipher, req.Options)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (s *Server) handleImportDude(w http.ResponseWriter, r *http.Request) {

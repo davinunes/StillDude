@@ -22,6 +22,7 @@ import { LoginModal, AuthUser } from './LoginModal'
 import { UsersModal } from './UsersModal'
 import { DevicesModal } from './DevicesModal'
 import { OutagesModal } from './OutagesModal'
+import { ImportWizardModal, DudeAnalysis } from './ImportWizardModal'
 import { parseCoordPair } from './coordParser'
 import { playAlertSound } from './soundAlert'
 import { SearchSelect } from './SearchSelect'
@@ -237,6 +238,7 @@ export default function App() {
   const [showAlerts, setShowAlerts] = useState(false)
   const [showDevicesModal, setShowDevicesModal] = useState(false)
   const [showOutagesModal, setShowOutagesModal] = useState(false)
+  const [importWizard, setImportWizard] = useState<{ fileName: string; token: string; analysis: DudeAnalysis } | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showDeviceTypes, setShowDeviceTypes] = useState(false)
   const [showTenants, setShowTenants] = useState(false)
@@ -615,14 +617,14 @@ export default function App() {
     fd.append('file', file)
 
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', '/api/import/dude')
+    xhr.open('POST', '/api/import/dude/analyze')
 
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable) {
         const pct = Math.round((ev.loaded / ev.total) * 100)
         const mbLoaded = (ev.loaded / (1024 * 1024)).toFixed(0)
         const mbTotal = (ev.total / (1024 * 1024)).toFixed(0)
-        setImportMsg(pct < 100 ? `Enviando ${pct}% (${mbLoaded}/${mbTotal} MB)...` : 'Processando dude.db...')
+        setImportMsg(pct < 100 ? `Enviando ${pct}% (${mbLoaded}/${mbTotal} MB)...` : 'Pré-analisando dude.db...')
       }
     }
 
@@ -630,13 +632,11 @@ export default function App() {
       setImporting(false)
       try {
         const data = JSON.parse(xhr.responseText)
-        if (xhr.status >= 200 && xhr.status < 300) {
-          setImportMsg(
-            `Importado: ${data.maps} mapas, ${data.devices_new} devices novos (${data.devices_reused} reutilizados), ${data.links} links`
-          )
-          loadMaps(true)
+        if (xhr.status >= 200 && xhr.status < 300 && data?.token && data?.analysis) {
+          setImportMsg(null)
+          setImportWizard({ fileName: file.name, token: data.token, analysis: data.analysis })
         } else {
-          setImportMsg(`Erro: ${data.error || 'falha na importação'}`)
+          setImportMsg(`Erro: ${data.error || 'falha na pré-análise'}`)
         }
       } catch {
         setImportMsg(`Erro HTTP ${xhr.status}`)
@@ -3687,6 +3687,22 @@ export default function App() {
         </div>
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
+      {importWizard && (
+        <ImportWizardModal
+          fileName={importWizard.fileName}
+          token={importWizard.token}
+          analysis={importWizard.analysis}
+          onClose={() => setImportWizard(null)}
+          onCompleted={(data) => {
+            setImportWizard(null)
+            setImportMsg(
+              `Importado: ${data.maps || 0} mapas, ${data.devices_new || 0} devices novos (${data.devices_reused || 0} reutilizados), ${data.links || 0} links`
+            )
+            loadMaps(true)
+            reloadCurrentTopo()
+          }}
+        />
+      )}
       {attachLagTarget && activeMapId != null && (
         <div
           style={{
