@@ -46,97 +46,112 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", s.handleHealth)
+		r.Get("/auth/me", s.handleAuthMe)
+		r.Post("/auth/login", s.handleAuthLogin)
+		r.Post("/auth/logout", s.handleAuthLogout)
 
-		// Mapas, Tenants, Camadas e topologia completa
-		r.Get("/tenants", s.handleListTenants)
-		r.Post("/tenants", s.handleCreateTenant)
-		r.Put("/tenants/{tenantID}/maps", s.handleSetTenantMaps)
-		r.Delete("/tenants/{tenantID}", s.handleDeleteTenant)
-		r.Get("/maps", s.handleListMaps)
-		r.Post("/maps", s.handleCreateMap)
-		r.Patch("/maps/{mapID}", s.handleUpdateMap)
-		r.Get("/maps/{mapID}/topology", s.handleGetTopology)
-		r.Get("/maps/{mapID}/layers", s.handleListLayers)
-		r.Post("/maps/{mapID}/layers", s.handleCreateLayer)
-		r.Patch("/layers/{layerID}", s.handleUpdateLayer)
-		r.Delete("/layers/{layerID}", s.handleDeleteLayer)
+		r.Group(func(r chi.Router) {
+			r.Use(s.requireAuth)
 
-		// Dispositivos globais (reutilizáveis entre mapas)
-		r.Get("/devices", s.handleListDevices)
-		r.Post("/devices", s.handleCreateDevice)
-		r.Post("/devices/merge", s.handleMergeDevices)
-		r.Get("/devices/{deviceID}", s.handleGetDevice)
-		r.Put("/devices/{deviceID}", s.handleUpdateDevice)
-		r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
-		r.Get("/devices/{deviceID}/interfaces", s.handleDiscoverInterfaces)
-		r.Get("/devices/{deviceID}/snmp-info", s.handleGetDeviceSNMPInfo)
-		r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
-		r.Get("/snmp-profiles", s.handleListSNMPProfiles)
-		r.Post("/snmp-profiles", s.handleCreateSNMPProfile)
+			r.Post("/auth/change-password", s.handleChangePassword)
 
-		// Nós, Grupos e Links no mapa
-		r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
-		r.Patch("/nodes/{nodeID}", s.handleUpdateMapNode)
-		r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
-		r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
-		r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
-		r.Patch("/groups/{groupID}", s.handleUpdateGroup)
-		r.Delete("/groups/{groupID}", s.handleDeleteGroup)
-		r.Get("/cables", s.handleListCables)
-		r.Post("/cables/merge", s.handleMergeCables)
-		r.Post("/maps/{mapID}/links", s.handleCreateLink)
-		r.Patch("/links/{linkID}", s.handleUpdateLink)
-		r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
-		r.Delete("/links/{linkID}", s.handleDeleteLink)
-		r.Post("/maps/{mapID}/lags", s.handleCreateLag)
-		r.Patch("/lags/{lagID}", s.handleUpdateLag)
-		r.Delete("/lags/{lagID}", s.handleDeleteLag)
-		r.Delete("/lags/{lagID}/links/{linkID}", s.handleRemoveLinkFromLag)
+			// Leitura (filtrada por tenant quando aplicável)
+			r.Get("/tenants", s.handleListTenants)
+			r.Get("/maps", s.handleListMaps)
+			r.Get("/maps/{mapID}/topology", s.handleGetTopology)
+			r.Get("/maps/{mapID}/layers", s.handleListLayers)
+			r.Get("/devices", s.handleListDevices)
+			r.Get("/devices/{deviceID}", s.handleGetDevice)
+			r.Get("/devices/{deviceID}/interfaces", s.handleDiscoverInterfaces)
+			r.Get("/devices/{deviceID}/snmp-info", s.handleGetDeviceSNMPInfo)
+			r.Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
+			r.Get("/devices/{deviceID}/probes", s.handleListDeviceProbes)
+			r.Get("/snmp-profiles", s.handleListSNMPProfiles)
+			r.Get("/cables", s.handleListCables)
+			r.Get("/metrics/sparkline", s.handleSparkline)
+			r.Get("/metrics/series", s.handleMetricSeries)
+			r.Get("/channels", s.handleListChannels)
+			r.Get("/ssh-keys", s.handleListSSHKeys)
+			r.Get("/probes", s.handleListProbes)
+			r.Get("/notes", s.handleListNotes)
+			r.Get("/settings", s.handleGetSettings)
+			r.Get("/device-types", s.handleListDeviceTypes)
+			r.Get("/tools", s.handleListTools)
+			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
+			r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
+			r.Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
 
-		// Métricas (Sparkline 6h + Série completa), Canais de Alarme, Chaves SSH Globais e Probes
-		r.Get("/metrics/sparkline", s.handleSparkline)
-		r.Get("/metrics/series", s.handleMetricSeries)
-		r.Get("/channels", s.handleListChannels)
-		r.Post("/channels", s.handleCreateChannel)
-		r.Put("/channels/{channelID}", s.handleUpdateChannel)
-		r.Delete("/channels/{channelID}", s.handleDeleteChannel)
-		r.Post("/channels/{channelID}/test", s.handleTestChannel)
-		r.Patch("/channels/{channelID}/toggle", s.handleToggleChannel)
-		r.Get("/ssh-keys", s.handleListSSHKeys)
-		r.Post("/ssh-keys", s.handleCreateSSHKey)
-		r.Delete("/ssh-keys/{keyID}", s.handleDeleteSSHKey)
-		r.Get("/probes", s.handleListProbes)
-		r.Post("/probes", s.handleCreateProbe)
-		r.Get("/devices/{deviceID}/probes", s.handleListDeviceProbes)
-		r.Post("/devices/{deviceID}/probes", s.handleAddDeviceProbe)
-		r.Delete("/device-probes/{dpID}", s.handleDeleteDeviceProbe)
+			// Escrita operacional (Superuser ou usuário com permissão 'write' em tenant)
+			r.Group(func(r chi.Router) {
+				r.Use(s.requireAnyWrite)
 
-		// Notas relacionais (device, service, probe, link, map)
-		r.Get("/notes", s.handleListNotes)
-		r.Post("/notes", s.handleCreateNote)
-		r.Patch("/notes/{noteID}", s.handleUpdateNote)
-		r.Delete("/notes/{noteID}", s.handleDeleteNote)
+				r.Post("/maps", s.handleCreateMap)
+				r.Patch("/maps/{mapID}", s.handleUpdateMap)
+				r.Post("/maps/{mapID}/layers", s.handleCreateLayer)
+				r.Patch("/layers/{layerID}", s.handleUpdateLayer)
+				r.Delete("/layers/{layerID}", s.handleDeleteLayer)
 
-		// Configurações globais e Tipos de Dispositivos
-		r.Get("/settings", s.handleGetSettings)
-		r.Put("/settings", s.handleUpdateSettings)
-		r.Get("/device-types", s.handleListDeviceTypes)
-		r.Post("/device-types", s.handleCreateDeviceType)
-		r.Put("/device-types/{slug}", s.handleUpdateDeviceType)
-		r.Delete("/device-types/{slug}", s.handleDeleteDeviceType)
+				r.Post("/devices", s.handleCreateDevice)
+				r.Put("/devices/{deviceID}", s.handleUpdateDevice)
+				r.Post("/snmp-profiles", s.handleCreateSNMPProfile)
+				r.Post("/devices/{deviceID}/probes", s.handleAddDeviceProbe)
+				r.Delete("/device-probes/{dpID}", s.handleDeleteDeviceProbe)
 
-		// Tools & Functions personalizadas por tipo de dispositivo
-		r.Get("/tools", s.handleListTools)
-		r.Post("/tools", s.handleCreateTool)
-		r.Put("/tools/{toolID}", s.handleUpdateTool)
-		r.Delete("/tools/{toolID}", s.handleDeleteTool)
-		r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
+				r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
+				r.Patch("/nodes/{nodeID}", s.handleUpdateMapNode)
+				r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
+				r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
+				r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
+				r.Patch("/groups/{groupID}", s.handleUpdateGroup)
+				r.Delete("/groups/{groupID}", s.handleDeleteGroup)
+				r.Post("/maps/{mapID}/links", s.handleCreateLink)
+				r.Patch("/links/{linkID}", s.handleUpdateLink)
+				r.Post("/links/{linkID}/swap", s.handleSwapLinkNodes)
+				r.Delete("/links/{linkID}", s.handleDeleteLink)
+				r.Post("/maps/{mapID}/lags", s.handleCreateLag)
+				r.Patch("/lags/{lagID}", s.handleUpdateLag)
+				r.Delete("/lags/{lagID}", s.handleDeleteLag)
+				r.Delete("/lags/{lagID}/links/{linkID}", s.handleRemoveLinkFromLag)
+				r.Post("/notes", s.handleCreateNote)
+				r.Patch("/notes/{noteID}", s.handleUpdateNote)
+				r.Delete("/notes/{noteID}", s.handleDeleteNote)
+			})
 
-		// Importador do The Dude (dude.db) e manutenção
-		r.Post("/import/dude", s.handleImportDude)
-		r.Post("/admin/reset-db", s.handleResetDB)
-		r.Get("/admin/export-backup", s.handleExportBackup)
-		r.Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
+			// Administração Global (exclusivo Superuser)
+			r.Group(func(r chi.Router) {
+				r.Use(s.requireSuperuser)
+
+				r.Get("/users", s.handleListUsers)
+				r.Post("/users", s.handleCreateUser)
+				r.Put("/users/{userID}", s.handleUpdateUser)
+				r.Delete("/users/{userID}", s.handleDeleteUser)
+
+				r.Post("/tenants", s.handleCreateTenant)
+				r.Put("/tenants/{tenantID}/maps", s.handleSetTenantMaps)
+				r.Delete("/tenants/{tenantID}", s.handleDeleteTenant)
+
+				r.Post("/devices/merge", s.handleMergeDevices)
+				r.Post("/cables/merge", s.handleMergeCables)
+				r.Post("/channels", s.handleCreateChannel)
+				r.Put("/channels/{channelID}", s.handleUpdateChannel)
+				r.Delete("/channels/{channelID}", s.handleDeleteChannel)
+				r.Post("/channels/{channelID}/test", s.handleTestChannel)
+				r.Patch("/channels/{channelID}/toggle", s.handleToggleChannel)
+				r.Post("/ssh-keys", s.handleCreateSSHKey)
+				r.Delete("/ssh-keys/{keyID}", s.handleDeleteSSHKey)
+				r.Post("/probes", s.handleCreateProbe)
+				r.Put("/settings", s.handleUpdateSettings)
+				r.Post("/device-types", s.handleCreateDeviceType)
+				r.Put("/device-types/{slug}", s.handleUpdateDeviceType)
+				r.Delete("/device-types/{slug}", s.handleDeleteDeviceType)
+				r.Post("/tools", s.handleCreateTool)
+				r.Put("/tools/{toolID}", s.handleUpdateTool)
+				r.Delete("/tools/{toolID}", s.handleDeleteTool)
+				r.Post("/import/dude", s.handleImportDude)
+				r.Post("/admin/reset-db", s.handleResetDB)
+				r.Get("/admin/export-backup", s.handleExportBackup)
+			})
+		})
 	})
 
 	// Proxy reverso para o Sidecar WinBox v4 Web (noVNC HTTP + WebSocket)
@@ -146,14 +161,14 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 	}
 	if u, perr := url.Parse(winboxURL); perr == nil {
 		proxy := httputil.NewSingleHostReverseProxy(u)
-		r.HandleFunc("/winbox-web/*", func(w http.ResponseWriter, req *http.Request) {
+		r.With(s.requireAuth).HandleFunc("/winbox-web/*", func(w http.ResponseWriter, req *http.Request) {
 			req.URL.Path = strings.TrimPrefix(req.URL.Path, "/winbox-web")
 			if req.URL.Path == "" {
 				req.URL.Path = "/"
 			}
 			proxy.ServeHTTP(w, req)
 		})
-		r.HandleFunc("/websockify", func(w http.ResponseWriter, req *http.Request) {
+		r.With(s.requireAuth).HandleFunc("/websockify", func(w http.ResponseWriter, req *http.Request) {
 			proxy.ServeHTTP(w, req)
 		})
 	}
@@ -246,6 +261,7 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
 	rows, err := s.store.Noc.Query(`SELECT id, name, description, parent_map_id, tenant_id, latitude, longitude, viewport_x, viewport_y, viewport_zoom FROM maps ORDER BY id ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -259,6 +275,14 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.Latitude, &m.Longitude, &m.ViewportX, &m.ViewportY, &m.ViewportZoom); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if u != nil && !u.IsSuperuser {
+			if m.TenantID == nil {
+				continue
+			}
+			if _, ok := u.Permissions[*m.TenantID]; !ok {
+				continue
+			}
 		}
 		maps = append(maps, m)
 	}
@@ -291,6 +315,10 @@ func (s *Server) handleUpdateMap(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "mapID inválido")
 		return
 	}
+	if !s.canAccessMap(r.Context(), mapID, true) {
+		writeErr(w, http.StatusForbidden, "sem permissão de escrita neste mapa")
+		return
+	}
 	var req struct {
 		Name      *string  `json:"name"`
 		TenantID  *int64   `json:"tenant_id"`
@@ -320,6 +348,10 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	if !s.canAccessMap(r.Context(), mapID, false) {
+		writeErr(w, http.StatusForbidden, "sem permissão para visualizar este mapa")
 		return
 	}
 
@@ -2500,6 +2532,7 @@ func defaultGlobalSettings() map[string]string {
 		"map_refresh_sec":      "5",
 		"probe_fail_threshold": "3",
 		"show_badges":          "false",
+		"sound_alerts":         "true",
 	}
 }
 
@@ -2618,6 +2651,7 @@ func (s *Server) handleDeleteDeviceType(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
 	rows, err := s.store.Noc.Query(`SELECT id, name, description, color FROM tenants ORDER BY name ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -2628,6 +2662,11 @@ func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var t models.Tenant
 		if rows.Scan(&t.ID, &t.Name, &t.Description, &t.Color) == nil {
+			if u != nil && !u.IsSuperuser {
+				if _, ok := u.Permissions[t.ID]; !ok {
+					continue
+				}
+			}
 			out = append(out, t)
 		}
 	}

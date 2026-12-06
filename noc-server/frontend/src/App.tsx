@@ -14,6 +14,9 @@ import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
+import { LoginModal, AuthUser } from './LoginModal'
+import { UsersModal } from './UsersModal'
+import { playAlertSound } from './soundAlert'
 import { SearchSelect } from './SearchSelect'
 import { StillDudeLogo } from './StillDudeLogo'
 import { THEMES, ThemeMode } from './theme'
@@ -187,6 +190,13 @@ export default function App() {
   const [showTools, setShowTools] = useState(false)
   const [mergeDeviceTarget, setMergeDeviceTarget] = useState<MergeDeviceItem | null>(null)
   const [winboxTarget, setWinboxTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [authChecked, setAuthChecked] = useState(false)
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
+  const [showUsersModal, setShowUsersModal] = useState(false)
+  const [soundMuted, setSoundMuted] = useState(() => localStorage.getItem('noc_sound_muted') === '1')
+  const [soundToast, setSoundToast] = useState<{ text: string; kind: 'down' | 'up' } | null>(null)
+  const prevDevStatusRef = useRef<{ mapId: number | null; map: Map<number, string> }>({ mapId: null, map: new Map() })
+  const prevLinkStatusRef = useRef<{ mapId: number | null; map: Map<number, string> }>({ mapId: null, map: new Map() })
   const [addErr, setAddErr] = useState<string | null>(null)
   const [deviceTypes, setDeviceTypes] = useState<DeviceTypeCfg[]>([])
   const [tenants, setTenants] = useState<TenantItem[]>([])
@@ -199,7 +209,8 @@ export default function App() {
     link_appearance: 'standard',
     map_refresh_sec: '5',
     probe_fail_threshold: '3',
-    show_badges: 'false'
+    show_badges: 'false',
+    sound_alerts: 'true'
   })
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
@@ -256,7 +267,7 @@ export default function App() {
       .catch(() => {})
   }
 
-  useEffect(() => {
+  const loadAllInitialData = () => {
     loadMaps()
     loadDeviceTypes()
     loadTenants()
@@ -266,17 +277,81 @@ export default function App() {
         if (s && s.lag_display_mode) setSettings(s)
       })
       .catch(() => {})
+  }
+
+  useEffect(() => {
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.authenticated && d.user) {
+          setCurrentUser(d.user as AuthUser)
+          loadAllInitialData()
+        }
+      })
+      .catch(() => {})
+      .finally(() => setAuthChecked(true))
   }, [])
 
   useEffect(() => {
-    if (activeMapId == null) return
+    if (!currentUser || activeMapId == null) return
     localStorage.setItem('noc_last_map_id', String(activeMapId))
     let cancelled = false
     const fetchTopo = (centerView: boolean) => {
       fetch(`/api/maps/${activeMapId}/topology`)
-        .then((r) => r.json())
+        .then((r) => {
+          if (!r.ok) throw new Error('forbidden')
+          return r.json()
+        })
         .then((data: Topology) => {
           if (cancelled || draggingNode.current || draggingGroup.current || draggingLinkCurve.current) return
+
+          // Detecção de mudança de status para Alerta Sonoro
+          const nextDevs = new Map<number, string>()
+          const nextLinks = new Map<number, string>()
+          let downAlert: string | null = null
+          let upAlert: string | null = null
+          const sameMapDev = prevDevStatusRef.current.mapId === activeMapId
+          const sameMapLink = prevLinkStatusRef.current.mapId === activeMapId
+
+          for (const nd of data.nodes || []) {
+            if (nd.device) {
+              nextDevs.set(nd.device.id, nd.device.status)
+              if (sameMapDev) {
+                const prev = prevDevStatusRef.current.map.get(nd.device.id)
+                if (prev === 'up' && nd.device.status === 'down' && !downAlert) {
+                  downAlert = `${nd.device.name} ficou OFFLINE`
+                } else if (prev === 'down' && nd.device.status === 'up' && !upAlert) {
+                  upAlert = `${nd.device.name} voltou ONLINE`
+                }
+              }
+            }
+          }
+          for (const lk of data.links || []) {
+            if (lk.oper_status) {
+              nextLinks.set(lk.id, lk.oper_status)
+              if (sameMapLink) {
+                const prev = prevLinkStatusRef.current.map.get(lk.id)
+                if (prev === 'up' && lk.oper_status === 'down' && !downAlert) {
+                  downAlert = `Link ${lk.src_if_name || `#${lk.id}`} caiu`
+                } else if (prev === 'down' && lk.oper_status === 'up' && !upAlert) {
+                  upAlert = `Link ${lk.src_if_name || `#${lk.id}`} recuperou`
+                }
+              }
+            }
+          }
+          prevDevStatusRef.current = { mapId: activeMapId, map: nextDevs }
+          prevLinkStatusRef.current = { mapId: activeMapId, map: nextLinks }
+
+          if (downAlert) {
+            if (settings.sound_alerts !== 'false' && !soundMuted) playAlertSound('down')
+            setSoundToast({ text: `⚠️ ${downAlert}`, kind: 'down' })
+            window.setTimeout(() => setSoundToast(null), 6000)
+          } else if (upAlert) {
+            if (settings.sound_alerts !== 'false' && !soundMuted) playAlertSound('up')
+            setSoundToast({ text: `✅ ${upAlert}`, kind: 'up' })
+            window.setTimeout(() => setSoundToast(null), 5000)
+          }
+
           setTopo(data)
           if (centerView && data.nodes && data.nodes.length > 0) {
             const xs = data.nodes.map((n) => n.x)
@@ -296,7 +371,7 @@ export default function App() {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [activeMapId, settings.map_refresh_sec])
+  }, [currentUser, activeMapId, settings.map_refresh_sec, settings.sound_alerts, soundMuted])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -489,6 +564,32 @@ export default function App() {
     localStorage.setItem('noc_theme', next)
   }
 
+  const activeMapObj = maps.find((m) => m.id === activeMapId)
+  const canEditActiveMap = Boolean(
+    currentUser &&
+      (currentUser.is_superuser ||
+        (activeMapObj?.tenant_id != null && currentUser.permissions?.[activeMapObj.tenant_id] === 'write'))
+  )
+
+  if (!authChecked) {
+    return (
+      <div style={{ height: '100vh', background: '#070914', color: '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 13 }}>
+        Verificando sessão...
+      </div>
+    )
+  }
+
+  if (!currentUser) {
+    return (
+      <LoginModal
+        onLoggedIn={(u) => {
+          setCurrentUser(u)
+          loadAllInitialData()
+        }}
+      />
+    )
+  }
+
   return (
     <div
       style={
@@ -623,6 +724,30 @@ export default function App() {
           </button>
           <button
             onClick={() => {
+              const next = !soundMuted
+              setSoundMuted(next)
+              localStorage.setItem('noc_sound_muted', next ? '1' : '0')
+            }}
+            title={soundMuted ? 'Som mutado (clique para ativar)' : 'Alerta sonoro ativo (clique para mutar)'}
+            style={{
+              background: soundMuted ? '#3f151d' : t.inputBg,
+              color: soundMuted ? '#fca5a5' : '#34d399',
+              border: `1px solid ${soundMuted ? '#7f1d1d' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 9px',
+              fontSize: 12,
+              cursor: 'pointer'
+            }}
+          >
+            {soundMuted ? '🔇 Mudo' : '🔔 Som'}
+          </button>
+          {!canEditActiveMap && (
+            <span style={{ fontSize: 11, background: 'rgba(234, 179, 8, 0.16)', color: '#fde047', border: '1px solid #ca8a04', borderRadius: 5, padding: '3px 8px', fontWeight: 600 }}>
+              👁️ Somente Leitura
+            </span>
+          )}
+          <button
+            onClick={() => {
               const next = !mapLocked
               setMapLocked(next)
               localStorage.setItem('noc_map_locked', next ? '1' : '0')
@@ -658,61 +783,104 @@ export default function App() {
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {importMsg && <span style={{ fontSize: 12, color: '#34d399' }}>{importMsg}</span>}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".db"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) handleImportFile(f)
-              e.target.value = ''
-            }}
-          />
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importing}
-            style={{
-              background: '#1d4ed8',
-              color: '#fff',
-              border: 'none',
-              borderRadius: 6,
-              padding: '6px 12px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            {importing ? 'Importando...' : 'Importar dude.db'}
-          </button>
+          {currentUser.is_superuser && (
+            <>
+              <button
+                onClick={() => setShowUsersModal(true)}
+                style={{
+                  background: '#312e81',
+                  color: '#e0e7ff',
+                  border: '1px solid #4f46e5',
+                  borderRadius: 6,
+                  padding: '5px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                👥 Usuários
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".db"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) handleImportFile(f)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importing}
+                style={{
+                  background: '#1d4ed8',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '6px 12px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                {importing ? 'Importando...' : 'Importar dude.db'}
+              </button>
+              <button
+                onClick={() => {
+                  if (!window.confirm('Tem certeza? Isso apagará todos os mapas, dispositivos, links e métricas para uma nova importação.')) return
+                  fetch('/api/admin/reset-db', { method: 'POST' })
+                    .then((r) => {
+                      if (!r.ok) throw new Error('Falha ao limpar banco')
+                      setMaps([])
+                      setActiveMapId(null)
+                      setTopo(null)
+                      setImportMsg('Banco limpo. Pronto para importar.')
+                    })
+                    .catch(() => setImportMsg('Erro ao limpar o banco'))
+                }}
+                disabled={importing}
+                style={{
+                  background: '#3f151d',
+                  color: '#fca5a5',
+                  border: '1px solid #7f1d1d',
+                  borderRadius: 6,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Limpar DB
+              </button>
+            </>
+          )}
+          <span style={{ fontSize: 11.5, color: t.muted, padding: '0 4px' }}>
+            👤 {currentUser.username}
+          </span>
           <button
             onClick={() => {
-              if (!window.confirm('Tem certeza? Isso apagará todos os mapas, dispositivos, links e métricas para uma nova importação.')) return
-              fetch('/api/admin/reset-db', { method: 'POST' })
-                .then((r) => {
-                  if (!r.ok) throw new Error('Falha ao limpar banco')
-                  setMaps([])
-                  setActiveMapId(null)
-                  setTopo(null)
-                  setImportMsg('Banco limpo. Pronto para importar.')
-                })
-                .catch(() => setImportMsg('Erro ao limpar o banco'))
+              fetch('/api/auth/logout', { method: 'POST' }).finally(() => {
+                setCurrentUser(null)
+                setMaps([])
+                setActiveMapId(null)
+                setTopo(null)
+              })
             }}
-            disabled={importing}
             style={{
-              background: '#3f151d',
-              color: '#fca5a5',
-              border: '1px solid #7f1d1d',
+              background: t.inputBg,
+              color: t.text,
+              border: `1px solid ${t.border}`,
               borderRadius: 6,
-              padding: '6px 10px',
-              fontSize: 12,
-              fontWeight: 600,
+              padding: '5px 9px',
+              fontSize: 11.5,
               cursor: 'pointer'
             }}
           >
-            Limpar DB
+            Sair
           </button>
         </div>
       </header>
@@ -2306,6 +2474,29 @@ export default function App() {
         />
       )}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}
+      {showUsersModal && currentUser.is_superuser && (
+        <UsersModal currentUser={currentUser} tenants={tenants} onClose={() => setShowUsersModal(false)} />
+      )}
+      {soundToast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 18,
+            right: 18,
+            zIndex: 1900,
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: soundToast.kind === 'down' ? '#450a0a' : '#052e16',
+            color: soundToast.kind === 'down' ? '#fecaca' : '#bbf7d0',
+            border: `1px solid ${soundToast.kind === 'down' ? '#dc2626' : '#16a34a'}`,
+            fontSize: 12.5,
+            fontWeight: 600,
+            boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+          }}
+        >
+          {soundToast.text}
+        </div>
+      )}
     </div>
   )
 }

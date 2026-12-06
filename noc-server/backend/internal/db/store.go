@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
 
@@ -200,6 +201,20 @@ func (s *Store) seedDefaults() error {
 		)
 		if err != nil {
 			return err
+		}
+	}
+
+	var userCount int
+	if err := s.Noc.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&userCount); err == nil && userCount == 0 {
+		adminPass := os.Getenv("NOC_ADMIN_PASS")
+		if adminPass == "" {
+			adminPass = "admin"
+		}
+		if hash, herr := bcrypt.GenerateFromPassword([]byte(adminPass), bcrypt.DefaultCost); herr == nil {
+			_, _ = s.Noc.Exec(
+				`INSERT INTO users (username, display_name, password_hash, is_superuser, active, created_at) VALUES (?, ?, ?, 1, 1, ?)`,
+				"admin", "Administrador", string(hash), time.Now().Unix(),
+			)
 		}
 	}
 	return nil

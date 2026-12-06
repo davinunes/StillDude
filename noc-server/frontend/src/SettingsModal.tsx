@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { playAlertSound } from './soundAlert'
 
 export interface GlobalSettings {
   lag_display_mode: 'individual' | 'unified'
@@ -6,6 +7,7 @@ export interface GlobalSettings {
   map_refresh_sec: string
   probe_fail_threshold: string
   show_badges?: string
+  sound_alerts?: string
 }
 
 interface Props {
@@ -169,7 +171,7 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
           </div>
         </div>
 
-        <div style={{ marginBottom: 14, padding: '8px 10px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8 }}>
+        <div style={{ marginBottom: 14, padding: '8px 10px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
             <input
               type="checkbox"
@@ -178,6 +180,23 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
             />
             Exibir pílulas de Badge nos nós do mapa (ex: CORE, VIP, BORDA)
           </label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={form.sound_alerts !== 'false'}
+                onChange={(e) => setForm({ ...form, sound_alerts: e.target.checked ? 'true' : 'false' })}
+              />
+              Alerta Sonoro quando dispositivos ou links caírem / recuperarem
+            </label>
+            <button
+              type="button"
+              onClick={() => playAlertSound('down')}
+              style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '3px 8px', fontSize: 11, cursor: 'pointer' }}
+            >
+              🔊 Testar Som
+            </button>
+          </div>
         </div>
 
         <div style={{ marginBottom: 16, padding: '10px 12px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8 }}>
