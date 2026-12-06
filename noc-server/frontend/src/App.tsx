@@ -84,7 +84,6 @@ interface MapGroup {
 
 interface Link {
   id: number
-  cable_id?: number | null
   src_node_id: number
   dst_node_id: number
   cable_id?: number | null
