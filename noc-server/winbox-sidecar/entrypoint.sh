@@ -5,7 +5,7 @@ export DISPLAY=:99
 
 rm -f /tmp/.X99-lock
 
-Xvfb :99 -screen 0 1600x900x24 -ac +extension GLX +extension RANDR +render -noreset &
+Xvfb :99 -screen 0 1920x900x24 -ac +extension GLX +extension RANDR +render -noreset &
 sleep 1
 
 openbox &

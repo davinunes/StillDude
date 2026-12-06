@@ -208,7 +208,6 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.Noc.QueryRow(`
 		SELECT username, password_enc FROM device_credentials
 		WHERE device_id = ?
-		ORDER BY CASE WHEN service = 'winbox' THEN 0 ELSE 1 END, id ASC
 		LIMIT 1`, devID,
 	).Scan(&username, &passEnc)
 
