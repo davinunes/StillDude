@@ -296,6 +296,14 @@ export default function App() {
   const [baseLayerVisible, setBaseLayerVisible] = useState(true)
   const [mapLocked, setMapLocked] = useState(() => localStorage.getItem('noc_map_locked') === '1')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('noc_sidebar_collapsed') === '1')
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const touchNavRef = useRef<{ mode: 'pan'; startX: number; startY: number; origX: number; origY: number } | { mode: 'pinch'; startDist: number; startZoom: number } | null>(null)
   const [settings, setSettings] = useState<GlobalSettings>({
     lag_display_mode: 'individual',
     link_appearance: 'standard',
@@ -687,24 +695,45 @@ export default function App() {
     >
       <header
         style={{
-          height: 50,
+          minHeight: isMobile ? 46 : 50,
+          height: isMobile ? 'auto' : 50,
           borderBottom: `1px solid ${t.border}`,
           display: 'flex',
+          flexWrap: isMobile ? 'wrap' : 'nowrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 16px',
+          padding: isMobile ? '6px 10px' : '0 16px',
           background: t.headerBg,
-          gap: 12
+          gap: isMobile ? 6 : 12
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <StillDudeLogo size={28} />
+        <div style={{ display: 'flex', flexWrap: isMobile ? 'wrap' : 'nowrap', alignItems: 'center', gap: isMobile ? 6 : 12, flex: isMobile ? '1 1 auto' : undefined, minWidth: 0 }}>
+          {isMobile && (
+            <button
+              onClick={() => setMobileSidebarOpen((v) => !v)}
+              title="Abrir menu lateral"
+              style={{
+                background: t.inputBg,
+                color: t.text,
+                border: `1px solid ${t.border}`,
+                borderRadius: 6,
+                padding: '4px 8px',
+                fontSize: 14,
+                cursor: 'pointer'
+              }}
+            >
+              ☰
+            </button>
+          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <StillDudeLogo size={isMobile ? 24 : 28} />
             <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.05 }}>
-              <strong style={{ color: theme === 'dark' ? '#F1F5F9' : '#0f172a', fontSize: 14, letterSpacing: 0.4 }}>
+              <strong style={{ color: theme === 'dark' ? '#F1F5F9' : '#0f172a', fontSize: isMobile ? 13 : 14, letterSpacing: 0.4 }}>
                 Still<span style={{ color: '#22D3EE' }}>Dude</span>
               </strong>
-              <span style={{ fontSize: 9, color: '#A855F7', letterSpacing: 1.1, fontWeight: 600 }}>NOC TOPOLOGY</span>
+              {!isMobile && (
+                <span style={{ fontSize: 9, color: '#A855F7', letterSpacing: 1.1, fontWeight: 600 }}>NOC TOPOLOGY</span>
+              )}
             </div>
           </div>
           <select
@@ -716,8 +745,11 @@ export default function App() {
               color: t.text,
               border: `1px solid ${t.border}`,
               borderRadius: 6,
-              padding: '5px 10px',
-              maxWidth: 260
+              padding: isMobile ? '4px 7px' : '5px 10px',
+              fontSize: isMobile ? 12 : undefined,
+              maxWidth: isMobile ? 155 : 260,
+              flex: isMobile ? '1 1 110px' : undefined,
+              minWidth: 0
             }}
           >
             {maps.map((m) => (
@@ -1060,9 +1092,11 @@ export default function App() {
               </div>
             )}
           </div>
-          <span style={{ fontSize: 11.5, color: t.muted, padding: '0 4px' }}>
-            👤 {currentUser.username}
-          </span>
+          {!isMobile && (
+            <span style={{ fontSize: 11.5, color: t.muted, padding: '0 4px' }}>
+              👤 {currentUser.username}
+            </span>
+          )}
           <button
             onClick={() => {
               fetch('/api/auth/logout', { method: 'POST' }).finally(() => {
@@ -1096,6 +1130,9 @@ export default function App() {
             setSidebarCollapsed(next)
             localStorage.setItem('noc_sidebar_collapsed', next ? '1' : '0')
           }}
+          isMobile={isMobile}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
           maps={maps}
           tenants={tenants}
           activeMapId={activeMapId}
@@ -1157,10 +1194,41 @@ export default function App() {
             flex: 1,
             position: 'relative',
             overflow: 'hidden',
+            touchAction: geoMode ? 'auto' : 'none',
             cursor: draggingCanvas.current ? 'grabbing' : 'grab',
             backgroundImage: `radial-gradient(${t.gridDot} 1px, transparent 1px)`,
             backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
             backgroundPosition: `${pan.x}px ${pan.y}px`
+          }}
+          onTouchStart={(e) => {
+            if (geoMode) return
+            if (e.touches.length === 1) {
+              const t0 = e.touches[0]
+              touchNavRef.current = { mode: 'pan', startX: t0.clientX, startY: t0.clientY, origX: pan.x, origY: pan.y }
+            } else if (e.touches.length === 2) {
+              const t0 = e.touches[0]
+              const t1 = e.touches[1]
+              const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1
+              touchNavRef.current = { mode: 'pinch', startDist: dist, startZoom: zoom }
+            }
+          }}
+          onTouchMove={(e) => {
+            if (geoMode || !touchNavRef.current) return
+            if (touchNavRef.current.mode === 'pan' && e.touches.length === 1) {
+              const t0 = e.touches[0]
+              const dx = t0.clientX - touchNavRef.current.startX
+              const dy = t0.clientY - touchNavRef.current.startY
+              setPan({ x: touchNavRef.current.origX + dx, y: touchNavRef.current.origY + dy })
+            } else if (touchNavRef.current.mode === 'pinch' && e.touches.length === 2) {
+              const t0 = e.touches[0]
+              const t1 = e.touches[1]
+              const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1
+              const factor = dist / touchNavRef.current.startDist
+              setZoom(Math.min(3, Math.max(0.2, touchNavRef.current.startZoom * factor)))
+            }
+          }}
+          onTouchEnd={(e) => {
+            if (e.touches.length === 0) touchNavRef.current = null
           }}
           onWheel={(e) => {
             e.preventDefault()
@@ -2755,36 +2823,60 @@ export default function App() {
       )}
 
       {(selectedDevId != null || selectedLink != null || selectedLag != null || selectedSpecialNode != null) && (
-        <div style={{ width: rightPanelW, minWidth: 280, maxWidth: 720, display: 'flex', position: 'relative', flexShrink: 0, height: '100%' }}>
-          <div
-            title="Arraste para redimensionar o painel"
-            onMouseDown={(e) => {
-              e.preventDefault()
-              const startX = e.clientX
-              const startW = rightPanelW
-              const onMove = (ev: MouseEvent) => {
-                const next = Math.max(280, Math.min(720, startW + (startX - ev.clientX)))
-                setRightPanelW(next)
-                localStorage.setItem('noc_right_panel_w', String(next))
-              }
-              const onUp = () => {
-                window.removeEventListener('mousemove', onMove)
-                window.removeEventListener('mouseup', onUp)
-              }
-              window.addEventListener('mousemove', onMove)
-              window.addEventListener('mouseup', onUp)
-            }}
-            style={{
-              width: 6,
-              cursor: 'ew-resize',
-              background: 'transparent',
-              position: 'absolute',
-              left: 0,
-              top: 0,
-              bottom: 0,
-              zIndex: 20,
-            }}
-          />
+        <div
+          style={
+            isMobile
+              ? {
+                  position: 'fixed',
+                  inset: 0,
+                  zIndex: 130,
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  background: t.panelBg
+                }
+              : {
+                  width: rightPanelW,
+                  minWidth: 280,
+                  maxWidth: 720,
+                  display: 'flex',
+                  position: 'relative',
+                  flexShrink: 0,
+                  height: '100%'
+                }
+          }
+        >
+          {!isMobile && (
+            <div
+              title="Arraste para redimensionar o painel"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                const startX = e.clientX
+                const startW = rightPanelW
+                const onMove = (ev: MouseEvent) => {
+                  const next = Math.max(280, Math.min(720, startW + (startX - ev.clientX)))
+                  setRightPanelW(next)
+                  localStorage.setItem('noc_right_panel_w', String(next))
+                }
+                const onUp = () => {
+                  window.removeEventListener('mousemove', onMove)
+                  window.removeEventListener('mouseup', onUp)
+                }
+                window.addEventListener('mousemove', onMove)
+                window.addEventListener('mouseup', onUp)
+              }}
+              style={{
+                width: 6,
+                cursor: 'ew-resize',
+                background: 'transparent',
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                bottom: 0,
+                zIndex: 20,
+              }}
+            />
+          )}
           {selectedDevId != null && (
             <DevicePanel
               deviceId={selectedDevId}

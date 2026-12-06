@@ -18,6 +18,9 @@ interface MapRef {
 interface Props {
   collapsed: boolean
   onToggleCollapse: () => void
+  isMobile?: boolean
+  mobileOpen?: boolean
+  onCloseMobile?: () => void
   maps: MapRef[]
   tenants: TenantItem[]
   activeMapId: number | null
@@ -38,6 +41,9 @@ interface Props {
 export function Sidebar({
   collapsed,
   onToggleCollapse,
+  isMobile,
+  mobileOpen,
+  onCloseMobile,
   maps,
   tenants,
   activeMapId,
@@ -62,7 +68,9 @@ export function Sidebar({
 
   const activeMap = maps.find((m) => m.id === activeMapId)
 
-  if (collapsed) {
+  if (isMobile) {
+    if (!mobileOpen) return null
+  } else if (collapsed) {
     return (
       <aside
         style={{
@@ -130,9 +138,12 @@ export function Sidebar({
     return (
       <div
         key={m.id}
-        onClick={() => onSelectMap(m.id)}
-        onMouseEnter={(e) => onHoverMap?.({ mapId: m.id, title: m.name, x: e.clientX, y: e.clientY })}
-        onMouseLeave={() => onHoverMap?.(null)}
+        onClick={() => {
+          onSelectMap(m.id)
+          if (isMobile) onCloseMobile?.()
+        }}
+        onMouseEnter={(e) => !isMobile && onHoverMap?.({ mapId: m.id, title: m.name, x: e.clientX, y: e.clientY })}
+        onMouseLeave={() => !isMobile && onHoverMap?.(null)}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -170,10 +181,13 @@ export function Sidebar({
 
   const generalMaps = filteredMaps.filter((m) => !m.tenant_id)
 
-  return (
+  const asideEl = (
     <aside
+      onClick={(e) => e.stopPropagation()}
       style={{
-        width: 242,
+        width: isMobile ? 270 : 242,
+        maxWidth: isMobile ? '84vw' : undefined,
+        height: isMobile ? '100%' : undefined,
         background: 'var(--noc-panel, #0b1220)',
         borderRight: '1px solid var(--noc-border, #1e293b)',
         display: 'flex',
@@ -193,8 +207,8 @@ export function Sidebar({
       >
         <strong style={{ fontSize: 12, color: '#38bdf8', letterSpacing: 0.3 }}>EXPLORADOR</strong>
         <button
-          onClick={onToggleCollapse}
-          title="Recolher barra lateral"
+          onClick={isMobile ? onCloseMobile : onToggleCollapse}
+          title={isMobile ? 'Fechar menu' : 'Recolher barra lateral'}
           style={{
             background: 'var(--noc-input, #0f172a)',
             color: 'var(--noc-muted, #94a3b8)',
@@ -205,7 +219,7 @@ export function Sidebar({
             fontSize: 11
           }}
         >
-          ◀
+          {isMobile ? '✕' : '◀'}
         </button>
       </div>
 
@@ -344,7 +358,10 @@ export function Sidebar({
         }}
       >
         <button
-          onClick={onOpenAlerts}
+          onClick={() => {
+            onOpenAlerts()
+            if (isMobile) onCloseMobile?.()
+          }}
           title="Alertas e Canais"
           style={{
             textAlign: 'left',
@@ -363,7 +380,10 @@ export function Sidebar({
           🔔 Alertas
         </button>
         <button
-          onClick={onOpenDeviceTypes}
+          onClick={() => {
+            onOpenDeviceTypes()
+            if (isMobile) onCloseMobile?.()
+          }}
           title="Tipos de Dispositivos & Ícones"
           style={{
             textAlign: 'left',
@@ -382,7 +402,10 @@ export function Sidebar({
           🧩 Tipos
         </button>
         <button
-          onClick={onOpenTools}
+          onClick={() => {
+            onOpenTools()
+            if (isMobile) onCloseMobile?.()
+          }}
           title="Tools & Templates"
           style={{
             textAlign: 'left',
@@ -401,7 +424,10 @@ export function Sidebar({
           🛠 Tools
         </button>
         <button
-          onClick={onOpenSettings}
+          onClick={() => {
+            onOpenSettings()
+            if (isMobile) onCloseMobile?.()
+          }}
           title="Configurações Globais"
           style={{
             textAlign: 'left',
@@ -422,4 +448,23 @@ export function Sidebar({
       </div>
     </aside>
   )
+
+  if (isMobile) {
+    return (
+      <div
+        onClick={onCloseMobile}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 140,
+          background: 'rgba(2, 6, 23, 0.65)',
+          display: 'flex'
+        }}
+      >
+        {asideEl}
+      </div>
+    )
+  }
+
+  return asideEl
 }
