@@ -41,6 +41,8 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
   const [includeIcons, setIncludeIcons] = useState(true)
   const [dedupMsg, setDedupMsg] = useState<string | null>(null)
   const [dedupBusy, setDedupBusy] = useState(false)
+  const [restoreBusy, setRestoreBusy] = useState(false)
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null)
 
   const save = () => {
     setSaving(true)
@@ -260,22 +262,70 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               <input type="checkbox" checked={includeIcons} onChange={(e) => setIncludeIcons(e.target.checked)} />
               Incluir galeria de ícones no arquivo
             </label>
-            <a
-              href={`/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}`}
-              download
-              style={{
-                background: '#0f766e',
-                color: '#fff',
-                borderRadius: 6,
-                padding: '6px 12px',
-                fontSize: 11.5,
-                fontWeight: 600,
-                textDecoration: 'none'
-              }}
-            >
-              📦 Exportar Backup (.tar.gz)
-            </a>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <a
+                href={`/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}`}
+                download
+                style={{
+                  background: '#0f766e',
+                  color: '#fff',
+                  borderRadius: 6,
+                  padding: '6px 12px',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  textDecoration: 'none'
+                }}
+              >
+                📦 Exportar Backup (.tar.gz)
+              </a>
+              <label
+                style={{
+                  background: '#1e3a8a',
+                  color: '#dbeafe',
+                  border: '1px solid #3b82f6',
+                  borderRadius: 6,
+                  padding: '6px 12px',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: restoreBusy ? 'not-allowed' : 'pointer'
+                }}
+              >
+                {restoreBusy ? '⏳ Restaurando...' : '📥 Restaurar Backup (.tar.gz)'}
+                <input
+                  type="file"
+                  accept=".tar.gz,.tgz,application/gzip"
+                  disabled={restoreBusy}
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!f) return
+                    if (!window.confirm(`Restaurar o backup "${f.name}"? Isso substituirá a topologia, dispositivos e configurações atuais.`)) return
+                    setRestoreBusy(true)
+                    setRestoreMsg(null)
+                    try {
+                      const fd = new FormData()
+                      fd.append('file', f)
+                      const res = await fetch('/api/admin/import-backup', { method: 'POST', body: fd })
+                      const data = await res.json().catch(() => ({}))
+                      if (!res.ok) throw new Error(data.error || 'Falha ao restaurar backup')
+                      setRestoreMsg(`✓ Backup restaurado (${data.maps ?? 0} mapas). Recarregando...`)
+                      setTimeout(() => window.location.reload(), 900)
+                    } catch (err: unknown) {
+                      setRestoreMsg(err instanceof Error ? `Erro: ${err.message}` : 'Erro ao restaurar backup')
+                    } finally {
+                      setRestoreBusy(false)
+                    }
+                  }}
+                />
+              </label>
+            </div>
           </div>
+          {restoreMsg && (
+            <div style={{ marginTop: 6, fontSize: 11, color: restoreMsg.startsWith('Erro') ? '#f87171' : '#34d399', fontWeight: 600 }}>
+              {restoreMsg}
+            </div>
+          )}
           <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--noc-border, #334155)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>
               Unifica cabos globais duplicados (mesmo Master + Interface):

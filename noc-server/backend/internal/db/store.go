@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -20,6 +21,7 @@ var schemaMetricsSQL string
 
 // Store agrupa os dois bancos SQLite separados: configuração/topologia e séries temporais.
 type Store struct {
+	DataDir string
 	Noc     *sql.DB
 	Metrics *sql.DB
 }
@@ -102,6 +104,7 @@ func Open(dataDir string) (*Store, error) {
 	}
 
 	store := &Store{
+		DataDir: dataDir,
 		Noc:     nocDB,
 		Metrics: metricsDB,
 	}
@@ -139,6 +142,52 @@ func (s *Store) Close() error {
 		return errNoc
 	}
 	return errMet
+}
+
+func copyFileOverwrite(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// ReplaceFromBackup fecha os bancos atuais, substitui pelos arquivos do backup e reabre aplicando migrações idempotentes.
+func (s *Store) ReplaceFromBackup(nocSrcPath, metricsSrcPath string) error {
+	_ = s.Close()
+
+	nocDst := filepath.Join(s.DataDir, "noc.db")
+	_ = os.Remove(nocDst + "-wal")
+	_ = os.Remove(nocDst + "-shm")
+	if err := copyFileOverwrite(nocSrcPath, nocDst); err != nil {
+		return fmt.Errorf("erro ao restaurar noc.db: %w", err)
+	}
+
+	if metricsSrcPath != "" {
+		metDst := filepath.Join(s.DataDir, "metrics.db")
+		_ = os.Remove(metDst + "-wal")
+		_ = os.Remove(metDst + "-shm")
+		if err := copyFileOverwrite(metricsSrcPath, metDst); err != nil {
+			return fmt.Errorf("erro ao restaurar metrics.db: %w", err)
+		}
+	}
+
+	fresh, err := Open(s.DataDir)
+	if err != nil {
+		return fmt.Errorf("erro ao reabrir banco restaurado: %w", err)
+	}
+	s.Noc = fresh.Noc
+	s.Metrics = fresh.Metrics
+	return nil
 }
 
 // seedDefaults cria probes básicos e um mapa inicial caso o banco esteja vazio.

@@ -170,6 +170,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/import/dude/execute", s.handleExecuteDudeImport)
 				r.Post("/admin/reset-db", s.handleResetDB)
 				r.Get("/admin/export-backup", s.handleExportBackup)
+				r.Post("/admin/import-backup", s.handleImportBackup)
 			})
 		})
 	})
@@ -1066,6 +1067,135 @@ func (s *Server) handleResetDB(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.Metrics.Exec("DELETE FROM " + t)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "erro ao ler upload multipart: "+err.Error())
+		return
+	}
+	tmpDir, err := os.MkdirTemp("", "stilldude-restore-*")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+
+	var archivePath string
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "erro no upload: "+err.Error())
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		archivePath = filepath.Join(tmpDir, "backup.tar.gz")
+		outF, ferr := os.Create(archivePath)
+		if ferr != nil {
+			_ = part.Close()
+			writeErr(w, http.StatusInternalServerError, ferr.Error())
+			return
+		}
+		_, cpErr := io.Copy(outF, part)
+		_ = outF.Close()
+		_ = part.Close()
+		if cpErr != nil {
+			writeErr(w, http.StatusInternalServerError, "erro ao gravar arquivo: "+cpErr.Error())
+			return
+		}
+		break
+	}
+	if archivePath == "" {
+		writeErr(w, http.StatusBadRequest, "arquivo 'file' não enviado")
+		return
+	}
+
+	af, err := os.Open(archivePath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer af.Close()
+
+	gz, err := gzip.NewReader(af)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "arquivo inválido (não é .tar.gz): "+err.Error())
+		return
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	var nocExtracted, metExtracted string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "erro ao ler pacote tar: "+err.Error())
+			return
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		cleanName := filepath.Clean(hdr.Name)
+		if strings.Contains(cleanName, "..") {
+			continue
+		}
+		base := filepath.Base(cleanName)
+		if cleanName == "noc.db" || base == "noc.db" {
+			dst := filepath.Join(tmpDir, "noc.db")
+			if f, ferr := os.Create(dst); ferr == nil {
+				_, _ = io.Copy(f, tr)
+				_ = f.Close()
+				nocExtracted = dst
+			}
+		} else if cleanName == "metrics.db" || base == "metrics.db" {
+			dst := filepath.Join(tmpDir, "metrics.db")
+			if f, ferr := os.Create(dst); ferr == nil {
+				_, _ = io.Copy(f, tr)
+				_ = f.Close()
+				metExtracted = dst
+			}
+		}
+	}
+
+	if nocExtracted == "" {
+		writeErr(w, http.StatusBadRequest, "noc.db não encontrado dentro do pacote de backup")
+		return
+	}
+
+	// Valida integridade básica do noc.db antes de substituir o banco ativo
+	checkDB, cerr := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro", nocExtracted))
+	if cerr != nil {
+		writeErr(w, http.StatusBadRequest, "noc.db inválido: "+cerr.Error())
+		return
+	}
+	var mapCnt int
+	qErr := checkDB.QueryRow(`SELECT COUNT(*) FROM maps`).Scan(&mapCnt)
+	_ = checkDB.Close()
+	if qErr != nil {
+		writeErr(w, http.StatusBadRequest, "noc.db corrompido ou incompatível: "+qErr.Error())
+		return
+	}
+
+	if err := s.store.ReplaceFromBackup(nocExtracted, metExtracted); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "ok",
+		"has_metrics": metExtracted != "",
+		"maps":        mapCnt,
+	})
 }
 
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
