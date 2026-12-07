@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 interface BgpPeer {
   peer_ip: string
   remote_as: number
+  as_name?: string
   state: number
   state_label: string
   uptime_s: number
@@ -53,7 +54,10 @@ export function BgpPeersModal({ deviceId, deviceName, deviceIp, onClose, onCreat
         const nms: Record<string, string> = {}
         for (const p of list) {
           sel[p.peer_ip] = p.state === 6
-          nms[p.peer_ip] = `Peer ${p.peer_ip}${p.remote_as ? ` (AS${p.remote_as})` : ''}`
+          const shortOwner = p.as_name ? p.as_name.split(/\s+/).slice(0, 3).join(' ') : ''
+          nms[p.peer_ip] = shortOwner
+            ? `Peer ${shortOwner} (AS${p.remote_as})`
+            : `Peer ${p.peer_ip}${p.remote_as ? ` (AS${p.remote_as})` : ''}`
         }
         setSelected(sel)
         setNames(nms)
@@ -212,7 +216,10 @@ export function BgpPeersModal({ deviceId, deviceName, deviceIp, onClose, onCreat
                       />
                     </td>
                     <td style={{ padding: '5px 8px', fontFamily: 'JetBrains Mono, monospace', color: '#93c5fd' }}>{p.peer_ip}</td>
-                    <td style={{ padding: '5px 8px' }}>{p.remote_as ? `AS${p.remote_as}` : '-'}</td>
+                    <td style={{ padding: '5px 8px' }}>
+                      <div style={{ fontWeight: 600 }}>{p.remote_as ? `AS${p.remote_as}` : '-'}</div>
+                      {p.as_name && <div style={{ fontSize: 10, color: '#94a3b8', maxWidth: 190, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.as_name}>{p.as_name}</div>}
+                    </td>
                     <td style={{ padding: '5px 8px' }}>
                       <span
                         style={{

@@ -2899,6 +2899,7 @@ func (s *Server) handleDeviceBGPScan(w http.ResponseWriter, r *http.Request) {
 	type bgpPeer struct {
 		PeerIP     string `json:"peer_ip"`
 		RemoteAS   int64  `json:"remote_as"`
+		ASName     string `json:"as_name"`
 		State      int64  `json:"state"`
 		StateLabel string `json:"state_label"`
 		UptimeS    int64  `json:"uptime_s"`
@@ -3003,13 +3004,110 @@ func (s *Server) handleDeviceBGPScan(w http.ResponseWriter, r *http.Request) {
 	})
 
 	out := make([]bgpPeer, 0, len(peers))
+	asnSet := make(map[int64]bool)
 	for _, p := range peers {
+		if p.RemoteAS > 0 {
+			asnSet[p.RemoteAS] = true
+		}
 		out = append(out, *p)
+	}
+	// Resolve nomes de ASN em paralelo (api.badblock.net.br com fallback bgpview.io) com cache
+	if len(asnSet) > 0 {
+		resolved := make(map[int64]string)
+		var rMu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 6)
+		for asn := range asnSet {
+			wg.Add(1)
+			go func(a int64) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				name := resolveASNName(a)
+				if name != "" {
+					rMu.Lock()
+					resolved[a] = name
+					rMu.Unlock()
+				}
+			}(asn)
+		}
+		wg.Wait()
+		for i := range out {
+			if out[i].RemoteAS > 0 {
+				out[i].ASName = resolved[out[i].RemoteAS]
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].PeerIP < out[j].PeerIP
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"peers": out})
+}
+
+var (
+	asnNameCacheMu sync.RWMutex
+	asnNameCache   = make(map[int64]string)
+)
+
+func resolveASNName(asn int64) string {
+	if asn <= 0 {
+		return ""
+	}
+	// ASNs privados (64512-65534 / 4200000000+)
+	if (asn >= 64512 && asn <= 65534) || asn >= 4200000000 {
+		return "ASN Privado"
+	}
+	asnNameCacheMu.RLock()
+	if cached, ok := asnNameCache[asn]; ok {
+		asnNameCacheMu.RUnlock()
+		return cached
+	}
+	asnNameCacheMu.RUnlock()
+
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	var name string
+
+	// 1. API NIC.br / Registro.br via badblock.net.br
+	if resp, err := client.Get(fmt.Sprintf("https://api.badblock.net.br/cgibr/asn/%d", asn)); err == nil {
+		if resp.StatusCode == 200 {
+			var res struct {
+				Name string `json:"name"`
+			}
+			if json.NewDecoder(resp.Body).Decode(&res) == nil && strings.TrimSpace(res.Name) != "" {
+				name = strings.TrimSpace(res.Name)
+			}
+		}
+		_ = resp.Body.Close()
+	}
+
+	// 2. Fallback global (bgpview.io) para ASNs internacionais fora do NIC.br
+	if name == "" {
+		if resp, err := client.Get(fmt.Sprintf("https://api.bgpview.io/asn/%d", asn)); err == nil {
+			if resp.StatusCode == 200 {
+				var res struct {
+					Data struct {
+						Name             string `json:"name"`
+						DescriptionShort string `json:"description_short"`
+					} `json:"data"`
+				}
+				if json.NewDecoder(resp.Body).Decode(&res) == nil {
+					if strings.TrimSpace(res.Data.DescriptionShort) != "" {
+						name = strings.TrimSpace(res.Data.DescriptionShort)
+					} else if strings.TrimSpace(res.Data.Name) != "" {
+						name = strings.TrimSpace(res.Data.Name)
+					}
+				}
+			}
+			_ = resp.Body.Close()
+		}
+	}
+
+	if name != "" {
+		asnNameCacheMu.Lock()
+		asnNameCache[asn] = name
+		asnNameCacheMu.Unlock()
+	}
+	return name
 }
 
 func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) {
