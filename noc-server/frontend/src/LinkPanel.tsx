@@ -162,14 +162,34 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
     if (isSlave) setLoadingSlaveIfs(true)
     else setLoadingIfs(true)
     setErrMsg(null)
-    fetch(`/api/devices/${devId}/interfaces`)
-      .then(async (r) => {
-        if (!r.ok) {
-          const t = await r.json().catch(() => ({}))
-          throw new Error(t.error || 'Falha na descoberta SNMP')
-        }
-        return r.json()
-      })
+    const targetDev = devices.find((d) => d.id === devId)
+    const useOnuMode = linkType === 'pon' && (targetDev?.device_type || '').toLowerCase() === 'olt'
+
+    const req = useOnuMode
+      ? fetch(`/api/devices/${devId}/onu-scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ driver: 'fiberhome' })
+        }).then(async (r) => {
+          const d = await r.json().catch(() => ({}))
+          if (!r.ok) throw new Error(d.error || 'Falha na descoberta de ONUs')
+          const onus = Array.isArray(d.onus) ? d.onus : []
+          return onus.map((o: { index: string; slot: number; pon: number; onu_id: number; name: string; serial: string; online: boolean }) => ({
+            if_index: Number(o.index) || 0,
+            name: `ONU ${o.slot}/${o.pon}/${o.onu_id}${o.name ? ` · ${o.name}` : o.serial ? ` · ${o.serial}` : ''}`,
+            speed_mbps: 1000,
+            status: o.online ? 'up' : 'down'
+          })) as DiscoveredIf[]
+        })
+      : fetch(`/api/devices/${devId}/interfaces`).then(async (r) => {
+          if (!r.ok) {
+            const t = await r.json().catch(() => ({}))
+            throw new Error(t.error || 'Falha na descoberta SNMP')
+          }
+          return r.json() as Promise<DiscoveredIf[]>
+        })
+
+    req
       .then((list: DiscoveredIf[]) => {
         if (isSlave) {
           setSlaveInterfaces(list)
@@ -397,7 +417,11 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
         }}
       />
       <button disabled={!masterDevId || loadingIfs} onClick={() => discoverInterfaces(masterDevId, false)} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
-        {loadingIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces Master (SNMP)'}
+        {loadingIfs
+          ? 'Consultando SNMP...'
+          : linkType === 'pon' && (devices.find((d) => d.id === masterDevId)?.device_type || '').toLowerCase() === 'olt'
+            ? '📡 Descobrir ONUs (PON / Fiberhome)'
+            : 'Descobrir Interfaces Master (SNMP)'}
       </button>
 
       {sortedMaster.length > 0 && (
@@ -434,7 +458,11 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
         }}
       />
       <button disabled={!slaveDevId || loadingSlaveIfs} onClick={() => discoverInterfaces(slaveDevId, true)} style={{ marginTop: 6, width: '100%', background: '#1e293b', color: '#86efac', border: '1px solid #334155', borderRadius: 6, padding: '5px 8px', fontSize: 11, cursor: 'pointer' }}>
-        {loadingSlaveIfs ? 'Consultando SNMP...' : 'Descobrir Interfaces Slave (SNMP)'}
+        {loadingSlaveIfs
+          ? 'Consultando SNMP...'
+          : linkType === 'pon' && (devices.find((d) => d.id === slaveDevId)?.device_type || '').toLowerCase() === 'olt'
+            ? '📡 Descobrir ONUs Slave (PON / Fiberhome)'
+            : 'Descobrir Interfaces Slave (SNMP)'}
       </button>
 
       {sortedSlave.length > 0 && (
