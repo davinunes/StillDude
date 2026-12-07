@@ -3400,11 +3400,36 @@ export default function App() {
               fetch(`/api/maps/${activeMapId}/nodes`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ node_kind: 'static', custom_label: lbl.trim(), x: mapX, y: mapY })
+                body: JSON.stringify({ node_kind: 'static', custom_label: lbl.trim(), layer_id: activeLayerId, x: mapX, y: mapY })
               }).then(() => reloadCurrentTopo())
             }}
           >
             + Adicionar Nota Estática
+          </div>
+          <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#38bdf8' }}
+            onClick={() => {
+              const { mapX, mapY } = canvasCtx
+              setCanvasCtx(null)
+              const lbl = window.prompt('Nome/CIDR da Network (ex: 10.0.0.0/24, LAN Diretoria):', 'Network')
+              if (lbl == null) return
+              fetch(`/api/maps/${activeMapId}/nodes`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ node_kind: 'network', custom_label: lbl.trim() || 'Network', layer_id: activeLayerId, x: mapX, y: mapY })
+              })
+                .then((r) => r.json())
+                .then((created) => {
+                  reloadCurrentTopo()
+                  if (created?.id) {
+                    setSelectedDevId(null)
+                    setSelectedLinkId(null)
+                    setSelectedNodeId(created.id)
+                  }
+                })
+            }}
+          >
+            + Adicionar Network (Nuvem/Sub-rede)
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#a5f3fc' }}
