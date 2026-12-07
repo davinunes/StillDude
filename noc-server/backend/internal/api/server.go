@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -3648,8 +3649,22 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 		return v
 	}
 
+	walkWithFallback := func(oid string, fn gosnmp.WalkFunc) {
+		count := 0
+		wrapped := func(pdu gosnmp.SnmpPDU) error {
+			count++
+			return fn(pdu)
+		}
+		if client.Version != gosnmp.Version1 {
+			if err := client.BulkWalk(oid, wrapped); err == nil && count > 0 {
+				return
+			}
+		}
+		_ = client.Walk(oid, fn)
+	}
+
 	// Walk ifName (.1.3.6.1.2.1.31.1.1.1.1), fallback ifDescr (.1.3.6.1.2.1.2.2.1.2)
-	_ = client.BulkWalk(".1.3.6.1.2.1.31.1.1.1.1", func(pdu gosnmp.SnmpPDU) error {
+	walkWithFallback(".1.3.6.1.2.1.31.1.1.1.1", func(pdu gosnmp.SnmpPDU) error {
 		parts := strings.Split(pdu.Name, ".")
 		if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
 			if b, ok := pdu.Value.([]byte); ok {
@@ -3659,7 +3674,7 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 		return nil
 	})
 	if len(byIdx) == 0 {
-		_ = client.BulkWalk(".1.3.6.1.2.1.2.2.1.2", func(pdu gosnmp.SnmpPDU) error {
+		walkWithFallback(".1.3.6.1.2.1.2.2.1.2", func(pdu gosnmp.SnmpPDU) error {
 			parts := strings.Split(pdu.Name, ".")
 			if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
 				if b, ok := pdu.Value.([]byte); ok {
@@ -3669,18 +3684,36 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 			return nil
 		})
 	}
-	_ = client.BulkWalk(".1.3.6.1.2.1.31.1.1.1.15", func(pdu gosnmp.SnmpPDU) error {
+	gotSpeed := false
+	walkWithFallback(".1.3.6.1.2.1.31.1.1.1.15", func(pdu gosnmp.SnmpPDU) error {
 		parts := strings.Split(pdu.Name, ".")
 		if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
 			if it, ok := byIdx[idx]; ok {
 				if spd := gosnmp.ToBigInt(pdu.Value).Int64(); spd > 0 {
 					it.SpeedMbps = int(spd)
+					gotSpeed = true
 				}
 			}
 		}
 		return nil
 	})
-	_ = client.BulkWalk(".1.3.6.1.2.1.2.2.1.8", func(pdu gosnmp.SnmpPDU) error {
+	if !gotSpeed {
+		walkWithFallback(".1.3.6.1.2.1.2.2.1.5", func(pdu gosnmp.SnmpPDU) error {
+			parts := strings.Split(pdu.Name, ".")
+			if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
+				if it, ok := byIdx[idx]; ok {
+					if bps := gosnmp.ToBigInt(pdu.Value).Int64(); bps > 0 {
+						mbps := int(bps / 1_000_000)
+						if mbps > 0 {
+							it.SpeedMbps = mbps
+						}
+					}
+				}
+			}
+			return nil
+		})
+	}
+	walkWithFallback(".1.3.6.1.2.1.2.2.1.8", func(pdu gosnmp.SnmpPDU) error {
 		parts := strings.Split(pdu.Name, ".")
 		if idx, convErr := strconv.Atoi(parts[len(parts)-1]); convErr == nil {
 			if it, ok := byIdx[idx]; ok {
@@ -3700,6 +3733,9 @@ func (s *Server) handleDiscoverInterfaces(w http.ResponseWriter, r *http.Request
 			out = append(out, *it)
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].IfIndex < out[j].IfIndex
+	})
 	writeJSON(w, http.StatusOK, out)
 }
 
