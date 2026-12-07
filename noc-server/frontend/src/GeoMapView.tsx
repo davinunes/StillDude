@@ -10,6 +10,7 @@ export interface GeoNode {
   target_map_name?: string
   target_map_lat?: number | null
   target_map_lng?: number | null
+  target_map_down_count?: number
   latitude?: number | null
   longitude?: number | null
   device_type?: string
@@ -348,6 +349,7 @@ export function GeoMapView({
       if (!pos) continue
       const isSub = n.node_kind === 'submap'
       const isHub = n.node_kind === 'hub'
+      const subHasDown = isSub && (n.target_map_down_count || 0) > 0
       const rawLabel = (n.custom_label || '').trim()
       const label = isSub
         ? (!rawLabel || rawLabel.includes('[NetMap.') ? (n.target_map_name || 'Submapa') : rawLabel)
@@ -361,20 +363,23 @@ export function GeoMapView({
           ? deviceTypes.find((d) => d.slug === n.device_type)
           : undefined
       const shape = dt?.shape || (isHub ? 'rounded' : 'circle')
-      const strokeCol = isHub
-        ? (dt?.color || '#64748b')
-        : n.device?.status === 'up'
-          ? (dt?.color || '#22c55e')
-          : n.device?.status === 'down'
-            ? '#ef4444'
-            : (dt?.color || '#38bdf8')
+      const strokeCol = subHasDown
+        ? '#ef4444'
+        : isHub
+          ? (dt?.color || '#64748b')
+          : n.device?.status === 'up'
+            ? (dt?.color || '#22c55e')
+            : n.device?.status === 'down'
+              ? '#ef4444'
+              : (dt?.color || '#38bdf8')
 
       const svgHtml = buildNodeSvg(isSub, shape, strokeCol, dt?.icon_image, n.device?.status === 'up')
+      const neonStyle = subHasDown ? 'filter:drop-shadow(0 0 8px rgba(239,68,68,0.92));' : ''
       const icon = L.divIcon({
         className: 'stilldude-geo-marker',
-        html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;">
+        html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;${neonStyle}">
           ${svgHtml}
-          <div style="margin-top:2px;padding:1px 6px;border-radius:4px;background:rgba(9,13,26,0.9);border:1px solid rgba(148,163,184,0.38);color:#f8fafc;font-size:10.5px;font-weight:600;white-space:nowrap;">${escHtml(label)}</div>
+          <div style="margin-top:2px;padding:1px 6px;border-radius:4px;background:rgba(9,13,26,0.9);border:1px solid ${subHasDown ? '#ef4444' : 'rgba(148,163,184,0.38)'};color:${subHasDown ? '#fca5a5' : '#f8fafc'};font-size:10.5px;font-weight:600;white-space:nowrap;">${escHtml(label)}${subHasDown ? ` (${n.target_map_down_count})` : ''}</div>
         </div>`,
         iconSize: [0, 0],
       })

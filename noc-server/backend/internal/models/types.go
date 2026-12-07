@@ -57,9 +57,11 @@ type Map struct {
 	TenantID     *int64   `json:"tenant_id"`
 	Latitude     *float64 `json:"latitude"`
 	Longitude    *float64 `json:"longitude"`
-	ViewportX    float64  `json:"viewport_x"`
+	ViewportX    float64 `json:"viewport_x"`
 	ViewportY    float64 `json:"viewport_y"`
 	ViewportZoom float64 `json:"viewport_zoom"`
+	DeviceCount  int     `json:"device_count"`
+	DownCount    int     `json:"down_count"`
 }
 
 // MapGroup representa uma zona/área pontilhada redimensionável dentro de um mapa.
@@ -81,9 +83,11 @@ type MapNode struct {
 	NodeKind      string  `json:"node_kind"`
 	DeviceID      *int64  `json:"device_id"`
 	TargetMapID   *int64   `json:"target_map_id"`
-	TargetMapName string   `json:"target_map_name,omitempty"`
-	TargetMapLat  *float64 `json:"target_map_lat,omitempty"`
-	TargetMapLng  *float64 `json:"target_map_lng,omitempty"`
+	TargetMapName        string   `json:"target_map_name,omitempty"`
+	TargetMapLat         *float64 `json:"target_map_lat,omitempty"`
+	TargetMapLng         *float64 `json:"target_map_lng,omitempty"`
+	TargetMapDeviceCount int      `json:"target_map_device_count,omitempty"`
+	TargetMapDownCount   int      `json:"target_map_down_count,omitempty"`
 	GroupID       *int64   `json:"group_id"`
 	LayerID       *int64  `json:"layer_id,omitempty"`
 	X             float64 `json:"x"`

@@ -350,7 +350,11 @@ func (s *Server) handleBrowserLaunch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())
-	rows, err := s.store.Noc.Query(`SELECT id, name, description, parent_map_id, tenant_id, latitude, longitude, viewport_x, viewport_y, viewport_zoom FROM maps ORDER BY id ASC`)
+	rows, err := s.store.Noc.Query(`
+		SELECT m.id, m.name, m.description, m.parent_map_id, m.tenant_id, m.latitude, m.longitude, m.viewport_x, m.viewport_y, m.viewport_zoom,
+		       (SELECT COUNT(DISTINCT mn.device_id) FROM map_nodes mn WHERE mn.map_id = m.id AND mn.device_id IS NOT NULL) AS device_count,
+		       (SELECT COUNT(DISTINCT d.id) FROM map_nodes mn JOIN devices d ON d.id = mn.device_id WHERE mn.map_id = m.id AND d.status = 'down' AND d.enabled = 1) AS down_count
+		FROM maps m ORDER BY m.id ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -360,7 +364,7 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 	maps := make([]models.Map, 0)
 	for rows.Next() {
 		var m models.Map
-		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.Latitude, &m.Longitude, &m.ViewportX, &m.ViewportY, &m.ViewportZoom); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.Latitude, &m.Longitude, &m.ViewportX, &m.ViewportY, &m.ViewportZoom, &m.DeviceCount, &m.DownCount); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -482,6 +486,8 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	// Nós com dados dos Devices globais, atalhos de submapa (nuvens) ou estáticos
 	nRows, err := s.store.Noc.Query(`
 		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''), tm.latitude, tm.longitude,
+		       COALESCE((SELECT COUNT(DISTINCT mn2.device_id) FROM map_nodes mn2 WHERE mn2.map_id = mn.target_map_id AND mn2.device_id IS NOT NULL), 0),
+		       COALESCE((SELECT COUNT(DISTINCT d2.id) FROM map_nodes mn2 JOIN devices d2 ON d2.id = mn2.device_id WHERE mn2.map_id = mn.target_map_id AND d2.status = 'down' AND d2.enabled = 1), 0),
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
 		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''), mn.latitude, mn.longitude,
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
@@ -499,6 +505,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var devLatMs, devLat, devLng sql.NullFloat64
 			var sshPort, winboxPort, webPort sql.NullInt64
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
+				&n.TargetMapDeviceCount, &n.TargetMapDownCount,
 				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge, &n.DeviceType,
 				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes, &n.Latitude, &n.Longitude,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {

@@ -36,6 +36,8 @@ interface NocMap {
   tenant_id?: number | null
   latitude?: number | null
   longitude?: number | null
+  device_count?: number
+  down_count?: number
 }
 
 interface MapLayer {
@@ -68,6 +70,8 @@ interface MapNode {
   target_map_name?: string
   target_map_lat?: number | null
   target_map_lng?: number | null
+  target_map_device_count?: number
+  target_map_down_count?: number
   x: number
   y: number
   custom_label: string
@@ -1767,6 +1771,7 @@ export default function App() {
               target_map_name: n.target_map_name,
               target_map_lat: n.target_map_lat,
               target_map_lng: n.target_map_lng,
+              target_map_down_count: n.target_map_down_count,
               latitude: n.latitude,
               longitude: n.longitude,
               device_type: n.device_type,
@@ -2541,6 +2546,8 @@ export default function App() {
                 const rawLabel = (n.custom_label || '').trim()
                 const label = !rawLabel || rawLabel.includes('[NetMap.') ? (n.target_map_name || 'Submapa') : rawLabel
                 const isSel = selectedNodeId === n.id || isMultiSel
+                const downCount = n.target_map_down_count || 0
+                const hasDown = downCount > 0
                 return (
                   <g
                     key={n.id}
@@ -2576,13 +2583,24 @@ export default function App() {
                       setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                     }}
                   >
-                    <title>Duplo clique para abrir: {label}</title>
+                    <title>
+                      {hasDown ? `⚠️ ${downCount} dispositivo(s) DOWN em "${label}" · Duplo clique para abrir` : `Duplo clique para abrir: ${label}`}
+                    </title>
                     <path
                       d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
-                      fill={t.submapFill}
-                      stroke={isSel ? t.text : '#818cf8'}
-                      strokeWidth={isSel ? 2.8 : 2}
+                      fill={hasDown ? 'rgba(239, 68, 68, 0.22)' : t.submapFill}
+                      stroke={isSel ? t.text : hasDown ? '#ef4444' : '#818cf8'}
+                      strokeWidth={isSel || hasDown ? 2.6 : 2}
+                      style={hasDown ? { filter: 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.92))' } : undefined}
                     />
+                    {hasDown && (
+                      <g transform="translate(22, -13)" style={{ pointerEvents: 'none' }}>
+                        <circle r={8} fill="#ef4444" stroke="#0b1220" strokeWidth={1.5} />
+                        <text y={3} textAnchor="middle" fill="#fff" fontSize={8.5} fontWeight={700}>
+                          {downCount}
+                        </text>
+                      </g>
+                    )}
                     {settings.show_badges === 'true' && n.badge && (
                       <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
                         <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />

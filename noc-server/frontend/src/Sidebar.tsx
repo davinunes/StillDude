@@ -13,6 +13,8 @@ interface MapRef {
   tenant_id?: number | null
   latitude?: number | null
   longitude?: number | null
+  device_count?: number
+  down_count?: number
 }
 
 interface Props {
@@ -178,21 +180,31 @@ export function Sidebar({
         }}
         title={m.name}
       >
-        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: (m.down_count || 0) > 0 ? '#fca5a5' : undefined }}>
           🗺 {m.name}
         </span>
-        {active && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onRenameMap(m)
-            }}
-            title="Renomear mapa"
-            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, padding: '0 2px', flexShrink: 0 }}
-          >
-            ✎
-          </button>
-        )}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {(m.down_count || 0) > 0 && (
+            <span
+              title={`${m.down_count} dispositivo(s) DOWN neste mapa`}
+              style={{ background: '#ef4444', color: '#fff', borderRadius: 10, padding: '0 5px', fontSize: 9.5, fontWeight: 700, lineHeight: '15px' }}
+            >
+              {m.down_count}
+            </span>
+          )}
+          {active && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                onRenameMap(m)
+              }}
+              title="Renomear mapa"
+              style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, padding: '0 2px', flexShrink: 0 }}
+            >
+              ✎
+            </button>
+          )}
+        </span>
       </div>
     )
   }
