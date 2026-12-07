@@ -37,6 +37,7 @@ interface Props {
   onOpenOutages: () => void
   onOpenDeviceTypes: () => void
   onOpenTools: () => void
+  onOpenProbes: () => void
   onOpenSettings: () => void
   onHoverMap?: (info: { mapId: number; title: string; x: number; y: number } | null) => void
   stats?: { nodes: number; links: number; lags: number; down: number }
@@ -62,6 +63,7 @@ export function Sidebar({
   onOpenOutages,
   onOpenDeviceTypes,
   onOpenTools,
+  onOpenProbes,
   onOpenSettings,
   onHoverMap,
   stats
@@ -141,6 +143,13 @@ export function Sidebar({
           style={{ background: 'none', border: 'none', color: '#34d399', cursor: 'pointer', fontSize: 16 }}
         >
           🛠
+        </button>
+        <button
+          onClick={onOpenProbes}
+          title="Serviços & Probes Personalizadas"
+          style={{ background: 'none', border: 'none', color: '#a78bfa', cursor: 'pointer', fontSize: 16 }}
+        >
+          🧪
         </button>
         <button
           onClick={onOpenSettings}
@@ -496,6 +505,28 @@ export function Sidebar({
           }}
         >
           🛠 Tools
+        </button>
+        <button
+          onClick={() => {
+            onOpenProbes()
+            if (isMobile) onCloseMobile?.()
+          }}
+          title="Serviços & Probes Personalizadas (ICMP/TCP/HTTP/SNMP)"
+          style={{
+            textAlign: 'left',
+            background: 'var(--noc-input, #0f172a)',
+            color: '#c4b5fd',
+            border: '1px solid var(--noc-border, #334155)',
+            borderRadius: 6,
+            padding: '6px 8px',
+            fontSize: 11.5,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          🧪 Serviços
         </button>
         <button
           onClick={() => {

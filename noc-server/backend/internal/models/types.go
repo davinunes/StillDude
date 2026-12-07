@@ -1,5 +1,12 @@
 package models
 
+// ProbeLabel representa um rótulo dinâmico de serviço/SNMP para exibição no popup do nó.
+type ProbeLabel struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Status string `json:"status"`
+}
+
 // Device representa a entidade global única do equipamento (reutilizável em múltiplos mapas).
 type Device struct {
 	ID            int64   `json:"id"`
@@ -26,9 +33,10 @@ type Device struct {
 	LastSeenAt    int64    `json:"last_seen_at"`
 	LatencyMs     float64  `json:"latency_ms"`
 	PacketLoss    float64  `json:"packet_loss"`
-	HasCreds      bool     `json:"has_creds"`
-	MapNames      []string `json:"map_names,omitempty"`
-	ProbeCount    int      `json:"probe_count,omitempty"`
+	HasCreds      bool         `json:"has_creds"`
+	MapNames      []string     `json:"map_names,omitempty"`
+	ProbeCount    int          `json:"probe_count,omitempty"`
+	ProbeLabels   []ProbeLabel `json:"probe_labels,omitempty"`
 }
 
 // Tenant representa um agrupador lógico (cliente / unidade) de mapas.

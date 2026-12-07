@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gosnmp/gosnmp"
 )
 
 const probeMinFailStreak = 3
@@ -26,6 +28,9 @@ type probeJob struct {
 	failThreshold int
 	failStreak    int
 	lastCheck     int64
+	snmpVer       string
+	snmpCommEnc   []byte
+	snmpPort      int
 }
 
 func (m *Manager) pollProbes(ctx context.Context) {
@@ -33,10 +38,12 @@ func (m *Manager) pollProbes(ctx context.Context) {
 		SELECT dp.id, dp.device_id, d.primary_ip, p.name, p.probe_type, p.config_json,
 		       COALESCE(NULLIF(dp.interval_s, 0), p.interval_s, 15),
 		       COALESCE(NULLIF(dp.fail_threshold, 0), 3),
-		       dp.fail_streak, dp.last_check_at
+		       dp.fail_streak, dp.last_check_at,
+		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM device_probes dp
 		JOIN devices d ON d.id = dp.device_id
 		JOIN probes p ON p.id = dp.probe_id
+		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
 		WHERE dp.enabled = 1 AND d.enabled = 1 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'`)
 	if err != nil {
 		return
@@ -47,7 +54,7 @@ func (m *Manager) pollProbes(ctx context.Context) {
 	var jobs []probeJob
 	for rows.Next() {
 		var j probeJob
-		if rows.Scan(&j.dpID, &j.deviceID, &j.ip, &j.probeName, &j.probeType, &j.cfgJSON, &j.intervalS, &j.failThreshold, &j.failStreak, &j.lastCheck) != nil {
+		if rows.Scan(&j.dpID, &j.deviceID, &j.ip, &j.probeName, &j.probeType, &j.cfgJSON, &j.intervalS, &j.failThreshold, &j.failStreak, &j.lastCheck, &j.snmpVer, &j.snmpCommEnc, &j.snmpPort) != nil {
 			continue
 		}
 		if j.intervalS <= 0 {
@@ -86,7 +93,13 @@ func (m *Manager) pollProbes(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				ok, val, errMsg := runSingleProbe(ctx, j.ip, j.probeType, j.cfgJSON)
+				comm := "public"
+				if len(j.snmpCommEnc) > 0 && m.cipher != nil {
+					if dec, derr := m.cipher.Decrypt(j.snmpCommEnc); derr == nil && len(dec) > 0 {
+						comm = string(dec)
+					}
+				}
+				ok, val, errMsg := runSingleProbe(ctx, j.ip, j.probeType, j.cfgJSON, j.snmpVer, comm, j.snmpPort)
 				ts := time.Now().Unix()
 				if ok {
 					wasAlerted := j.failStreak >= j.failThreshold
@@ -113,12 +126,17 @@ func (m *Manager) pollProbes(ctx context.Context) {
 	wg.Wait()
 }
 
-func runSingleProbe(ctx context.Context, ip, probeType, cfgJSON string) (bool, string, string) {
+func runSingleProbe(ctx context.Context, ip, probeType, cfgJSON, snmpVer, snmpComm string, snmpPort int) (bool, string, string) {
 	var cfg struct {
-		Port         int    `json:"port"`
-		TimeoutMs    int    `json:"timeout_ms"`
-		Path         string `json:"path"`
-		ExpectedCode int    `json:"expected_code"`
+		Port         int     `json:"port"`
+		TimeoutMs    int     `json:"timeout_ms"`
+		Path         string  `json:"path"`
+		ExpectedCode int     `json:"expected_code"`
+		OID          string  `json:"oid"`
+		Operator     string  `json:"operator"`
+		Expected     string  `json:"expected"`
+		Scale        float64 `json:"scale"`
+		Unit         string  `json:"unit"`
 	}
 	_ = json.Unmarshal([]byte(cfgJSON), &cfg)
 	if cfg.TimeoutMs <= 0 {
@@ -174,6 +192,119 @@ func runSingleProbe(ctx context.Context, ip, probeType, cfgJSON string) (bool, s
 			return false, "", fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
 		return true, fmt.Sprintf("HTTP %d (%.0fms)", resp.StatusCode, float64(time.Since(t0).Microseconds())/1000.0), ""
+
+	case "snmp":
+		oid := strings.TrimSpace(cfg.OID)
+		if oid == "" {
+			return false, "", "OID não configurado"
+		}
+		if !strings.HasPrefix(oid, ".") {
+			oid = "." + oid
+		}
+		if snmpPort <= 0 {
+			snmpPort = 161
+		}
+		if snmpComm == "" {
+			snmpComm = "public"
+		}
+		ver := gosnmp.Version2c
+		if snmpVer == "v1" {
+			ver = gosnmp.Version1
+		}
+		g := &gosnmp.GoSNMP{
+			Target:    ip,
+			Port:      uint16(snmpPort),
+			Community: snmpComm,
+			Version:   ver,
+			Timeout:   timeout,
+			Retries:   1,
+		}
+		if err := g.Connect(); err != nil {
+			return false, "", "SNMP connect: " + err.Error()
+		}
+		defer g.Conn.Close()
+		pkt, err := g.Get([]string{oid})
+		if err != nil || pkt == nil || len(pkt.Variables) == 0 {
+			if err != nil {
+				return false, "", "SNMP get: " + err.Error()
+			}
+			return false, "", "SNMP sem resposta"
+		}
+		pdu := pkt.Variables[0]
+		if pdu.Type == gosnmp.NoSuchObject || pdu.Type == gosnmp.NoSuchInstance || pdu.Type == gosnmp.EndOfMibView {
+			return false, "", "OID inexistente no equipamento"
+		}
+
+		var rawStr string
+		var numVal float64
+		isNum := false
+		switch pdu.Type {
+		case gosnmp.OctetString:
+			if b, ok := pdu.Value.([]byte); ok {
+				rawStr = strings.TrimSpace(string(b))
+			} else {
+				rawStr = fmt.Sprint(pdu.Value)
+			}
+			if f, ferr := strconv.ParseFloat(rawStr, 64); ferr == nil {
+				numVal = f
+				isNum = true
+			}
+		case gosnmp.Integer, gosnmp.Counter32, gosnmp.Gauge32, gosnmp.TimeTicks, gosnmp.Counter64, gosnmp.Uinteger32:
+			bigV := gosnmp.ToBigInt(pdu.Value)
+			numVal, _ = bigV.Float64()
+			isNum = true
+			if cfg.Scale > 0 && cfg.Scale != 1 {
+				numVal = numVal * cfg.Scale
+				rawStr = strconv.FormatFloat(numVal, 'f', 2, 64)
+				rawStr = strings.TrimRight(strings.TrimRight(rawStr, "0"), ".")
+			} else {
+				rawStr = bigV.String()
+			}
+		default:
+			rawStr = fmt.Sprint(pdu.Value)
+		}
+
+		dispVal := rawStr
+		if cfg.Unit != "" {
+			dispVal = strings.TrimSpace(rawStr + " " + cfg.Unit)
+		}
+
+		op := strings.ToLower(strings.TrimSpace(cfg.Operator))
+		if op == "" || op == "exists" {
+			return true, dispVal, ""
+		}
+		exp := strings.TrimSpace(cfg.Expected)
+		expNum, expIsNum := strconv.ParseFloat(exp, 64)
+
+		pass := true
+		switch op {
+		case "eq":
+			if isNum && expIsNum == nil {
+				pass = numVal == expNum
+			} else {
+				pass = strings.EqualFold(rawStr, exp)
+			}
+		case "ne":
+			if isNum && expIsNum == nil {
+				pass = numVal != expNum
+			} else {
+				pass = !strings.EqualFold(rawStr, exp)
+			}
+		case "lt":
+			pass = isNum && expIsNum == nil && numVal < expNum
+		case "le":
+			pass = isNum && expIsNum == nil && numVal <= expNum
+		case "gt":
+			pass = isNum && expIsNum == nil && numVal > expNum
+		case "ge":
+			pass = isNum && expIsNum == nil && numVal >= expNum
+		case "contains":
+			pass = strings.Contains(strings.ToLower(rawStr), strings.ToLower(exp))
+		}
+		if !pass {
+			return false, dispVal, fmt.Sprintf("Valor %s violou regra (%s %s)", dispVal, op, exp)
+		}
+		return true, dispVal, ""
 
 	default:
 		return false, "", "Tipo de probe não suportado"

@@ -70,6 +70,7 @@ interface Props {
   onOpenSSH: (devId: number, devName: string) => void
   onOpenWinbox?: (devId: number, devName: string, ip: string) => void
   onOpenBrowser?: (devId: number, devName: string, ip: string) => void
+  onOpenSnmpWalk?: (devId: number, devName: string, ip: string) => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -91,7 +92,7 @@ const labelStyle: React.CSSProperties = {
   marginTop: 8
 }
 
-export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser }: Props) {
+export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
@@ -266,6 +267,14 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         >
           🔍 Info SNMP
         </button>
+        {onOpenSnmpWalk && (
+          <button
+            onClick={() => onOpenSnmpWalk(dev.id, dev.name, dev.primary_ip)}
+            style={{ background: '#1e1b4b', color: '#c4b5fd', border: '1px solid #4338ca', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
+          >
+            🔎 SNMP Walk
+          </button>
+        )}
         {canAccessVault && (
           <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
             SSH Web

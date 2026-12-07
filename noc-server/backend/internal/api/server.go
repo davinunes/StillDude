@@ -88,6 +88,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/tools", s.handleListTools)
 			r.Get("/outages", s.handleListOutages)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
+			r.Post("/devices/{deviceID}/snmp-walk", s.handleDeviceSNMPWalk)
 			r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
 			r.With(s.requireVaultAccess).Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
 			r.Post("/devices/{deviceID}/browser-launch", s.handleBrowserLaunch)
@@ -158,6 +159,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/ssh-keys", s.handleCreateSSHKey)
 				r.Delete("/ssh-keys/{keyID}", s.handleDeleteSSHKey)
 				r.Post("/probes", s.handleCreateProbe)
+				r.Put("/probes/{probeID}", s.handleUpdateProbe)
+				r.Delete("/probes/{probeID}", s.handleDeleteProbe)
 				r.Put("/settings", s.handleUpdateSettings)
 				r.Post("/device-types", s.handleCreateDeviceType)
 				r.Put("/device-types/{slug}", s.handleUpdateDeviceType)
@@ -536,6 +539,31 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				topo.Nodes = append(topo.Nodes, n)
+			}
+		}
+		// Carrega rótulos de serviços/probes ativos para exibir no popup do nó (sem poluir o mapa)
+		labelsByDev := make(map[int64][]models.ProbeLabel)
+		if lRows, lerr := s.store.Noc.Query(`
+			SELECT dp.device_id, p.name, dp.last_value, dp.status
+			FROM device_probes dp
+			JOIN probes p ON p.id = dp.probe_id
+			JOIN map_nodes mn ON mn.device_id = dp.device_id
+			WHERE mn.map_id = ? AND dp.enabled = 1 AND dp.last_value != ''
+			ORDER BY p.name ASC`, mapID); lerr == nil {
+			for lRows.Next() {
+				var did int64
+				var lb models.ProbeLabel
+				if lRows.Scan(&did, &lb.Name, &lb.Value, &lb.Status) == nil {
+					labelsByDev[did] = append(labelsByDev[did], lb)
+				}
+			}
+			lRows.Close()
+			for idx := range topo.Nodes {
+				if topo.Nodes[idx].Device != nil {
+					if lbs, ok := labelsByDev[topo.Nodes[idx].Device.ID]; ok {
+						topo.Nodes[idx].Device.ProbeLabels = lbs
+					}
+				}
 			}
 		}
 	}
@@ -2546,6 +2574,152 @@ func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
+	probeID, err := strconv.ParseInt(chi.URLParam(r, "probeID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "probeID inválido")
+		return
+	}
+	var req struct {
+		Name       string `json:"name"`
+		ProbeType  string `json:"probe_type"`
+		ConfigJSON string `json:"config_json"`
+		IntervalS  int    `json:"interval_s"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || req.ProbeType == "" {
+		writeErr(w, http.StatusBadRequest, "name e probe_type são obrigatórios")
+		return
+	}
+	if req.IntervalS <= 0 {
+		req.IntervalS = 15
+	}
+	if req.ConfigJSON == "" {
+		req.ConfigJSON = "{}"
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE probes SET name = ?, probe_type = ?, config_json = ?, interval_s = ? WHERE id = ?`,
+		strings.TrimSpace(req.Name), req.ProbeType, req.ConfigJSON, req.IntervalS, probeID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleDeleteProbe(w http.ResponseWriter, r *http.Request) {
+	probeID, err := strconv.ParseInt(chi.URLParam(r, "probeID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "probeID inválido")
+		return
+	}
+	var builtin int
+	_ = s.store.Noc.QueryRow(`SELECT builtin FROM probes WHERE id = ?`, probeID).Scan(&builtin)
+	if builtin == 1 {
+		writeErr(w, http.StatusBadRequest, "serviços nativos (builtin) não podem ser excluídos")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM probes WHERE id = ?`, probeID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleDeviceSNMPWalk(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	var req struct {
+		OID     string `json:"oid"`
+		MaxRows int    `json:"max_rows"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	rootOID := strings.TrimSpace(req.OID)
+	if rootOID == "" {
+		rootOID = ".1.3.6.1.2.1.1"
+	}
+	if !strings.HasPrefix(rootOID, ".") {
+		rootOID = "." + rootOID
+	}
+	maxRows := req.MaxRows
+	if maxRows <= 0 || maxRows > 2000 {
+		maxRows = 500
+	}
+
+	client, err := s.dialDeviceSNMP(devID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("erro SNMP connect: %v", err))
+		return
+	}
+	defer client.Conn.Close()
+
+	type walkRow struct {
+		OID   string `json:"oid"`
+		Type  string `json:"type"`
+		Value string `json:"value"`
+	}
+	results := make([]walkRow, 0)
+	walkErr := client.BulkWalk(rootOID, func(pdu gosnmp.SnmpPDU) error {
+		if len(results) >= maxRows {
+			return fmt.Errorf("limit_reached")
+		}
+		var valStr, typeStr string
+		switch pdu.Type {
+		case gosnmp.OctetString:
+			typeStr = "String"
+			if b, ok := pdu.Value.([]byte); ok {
+				valStr = strings.TrimSpace(string(b))
+			} else {
+				valStr = fmt.Sprint(pdu.Value)
+			}
+		case gosnmp.Integer:
+			typeStr = "Integer"
+			valStr = gosnmp.ToBigInt(pdu.Value).String()
+		case gosnmp.Counter32, gosnmp.Counter64:
+			typeStr = "Counter"
+			valStr = gosnmp.ToBigInt(pdu.Value).String()
+		case gosnmp.Gauge32, gosnmp.Uinteger32:
+			typeStr = "Gauge"
+			valStr = gosnmp.ToBigInt(pdu.Value).String()
+		case gosnmp.TimeTicks:
+			typeStr = "TimeTicks"
+			valStr = gosnmp.ToBigInt(pdu.Value).String()
+		case gosnmp.ObjectIdentifier:
+			typeStr = "OID"
+			valStr = fmt.Sprint(pdu.Value)
+		case gosnmp.IPAddress:
+			typeStr = "IP"
+			valStr = fmt.Sprint(pdu.Value)
+		default:
+			typeStr = fmt.Sprintf("%v", pdu.Type)
+			valStr = fmt.Sprint(pdu.Value)
+		}
+		results = append(results, walkRow{
+			OID:   pdu.Name,
+			Type:  typeStr,
+			Value: valStr,
+		})
+		return nil
+	})
+	if walkErr != nil && walkErr.Error() != "limit_reached" && len(results) == 0 {
+		_ = client.Walk(rootOID, func(pdu gosnmp.SnmpPDU) error {
+			if len(results) >= maxRows {
+				return fmt.Errorf("limit_reached")
+			}
+			results = append(results, walkRow{
+				OID:   pdu.Name,
+				Type:  fmt.Sprintf("%v", pdu.Type),
+				Value: fmt.Sprint(pdu.Value),
+			})
+			return nil
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"oid":       rootOID,
+		"truncated": len(results) >= maxRows,
+		"rows":      results,
+	})
 }
 
 func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) {

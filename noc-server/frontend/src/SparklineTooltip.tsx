@@ -7,6 +7,7 @@ interface Props {
   x: number
   y: number
   childrenLinks?: { label: string; rx: number; tx: number }[]
+  probeLabels?: { name: string; value: string; status: string }[]
 }
 
 function buildPoints(vals: number[], w: number, h: number, minVal: number, maxVal: number): string {
@@ -31,7 +32,7 @@ function fmtVal(type: 'link' | 'device' | 'lag', v: number): string {
   return `${Math.round(v)} bps`
 }
 
-export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props) {
+export function SparklineTooltip({ type, id, title, x, y, childrenLinks, probeLabels }: Props) {
   const [rx, setRx] = useState<number[]>([])
   const [tx, setTx] = useState<number[]>([])
   const [rtt, setRtt] = useState<number[]>([])
@@ -131,6 +132,20 @@ export function SparklineTooltip({ type, id, title, x, y, childrenLinks }: Props
             <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginTop: 2 }}>
               <span style={{ color: 'var(--noc-muted, #94a3b8)' }}>{cl.label}</span>
               <span style={{ color: '#38bdf8' }}>↓{fmtVal('link', cl.rx)} ↑{fmtVal('link', cl.tx)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {type === 'device' && probeLabels && probeLabels.length > 0 && (
+        <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--noc-border, #334155)', fontSize: 10 }}>
+          <div style={{ color: 'var(--noc-muted, #94a3b8)', fontSize: 9.5, marginBottom: 3, fontWeight: 600 }}>Serviços / Probes SNMP</div>
+          {probeLabels.map((pl, idx) => (
+            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 2 }}>
+              <span style={{ color: 'var(--noc-text, #e2e8f0)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ color: pl.status === 'down' ? '#ef4444' : '#22c55e', fontSize: 8 }}>●</span>
+                {pl.name}
+              </span>
+              <span style={{ color: pl.status === 'down' ? '#fca5a5' : '#38bdf8', fontFamily: 'monospace', fontWeight: 600 }}>{pl.value}</span>
             </div>
           ))}
         </div>

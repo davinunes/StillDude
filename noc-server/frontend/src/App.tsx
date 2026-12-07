@@ -17,6 +17,8 @@ import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
+import { ProbesModal } from './ProbesModal'
+import { SnmpWalkModal } from './SnmpWalkModal'
 import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
 import { LoginModal, AuthUser } from './LoginModal'
 import { UsersModal } from './UsersModal'
@@ -60,6 +62,7 @@ interface Device {
   ssh_port?: number
   winbox_port?: number
   web_port?: number
+  probe_labels?: { name: string; value: string; status: string }[]
 }
 
 interface MapNode {
@@ -238,7 +241,9 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; node: MapNode } | null>(null)
   const [linkCtx, setLinkCtx] = useState<{ x: number; y: number; link: Link } | null>(null)
   const [canvasCtx, setCanvasCtx] = useState<{ screenX: number; screenY: number; mapX: number; mapY: number } | null>(null)
-  const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[] } | null>(null)
+  const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[]; probeLabels?: { name: string; value: string; status: string }[] } | null>(null)
+  const [showProbesModal, setShowProbesModal] = useState(false)
+  const [snmpWalkTarget, setSnmpWalkTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
   const [showDevicesModal, setShowDevicesModal] = useState(false)
   const [showOutagesModal, setShowOutagesModal] = useState(false)
@@ -1379,6 +1384,7 @@ export default function App() {
           onOpenOutages={() => setShowOutagesModal(true)}
           onOpenDeviceTypes={() => setShowDeviceTypes(true)}
           onOpenTools={() => setShowTools(true)}
+          onOpenProbes={() => setShowProbesModal(true)}
           onOpenSettings={() => setShowSettings(true)}
           onHoverMap={scheduleSubmapPreview}
           stats={
@@ -2876,7 +2882,7 @@ export default function App() {
                   }}
                   onMouseEnter={(e) => {
                     if (n.device_id != null) {
-                      setHoverItem({ type: 'device', id: n.device_id, title: n.device?.name || 'Device', x: e.clientX, y: e.clientY })
+                      setHoverItem({ type: 'device', id: n.device_id, title: n.device?.name || 'Device', x: e.clientX, y: e.clientY, probeLabels: n.device?.probe_labels })
                     }
                   }}
                   onMouseLeave={() => setHoverItem(null)}
@@ -3004,6 +3010,16 @@ export default function App() {
                   }}
                 >
                   Propriedades & Cofre
+                </div>
+                <div
+                  style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c4b5fd' }}
+                  onClick={() => {
+                    const d = ctxMenu.node.device!
+                    setCtxMenu(null)
+                    setSnmpWalkTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                  }}
+                >
+                  🔎 SNMP Walk (OID → Serviço)
                 </div>
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
@@ -3399,7 +3415,7 @@ export default function App() {
       )}
 
       {hoverItem && !ctxMenu && !linkCtx && !canvasCtx && (
-        <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} childrenLinks={hoverItem.childrenLinks} />
+        <SparklineTooltip type={hoverItem.type} id={hoverItem.id} title={hoverItem.title} x={hoverItem.x} y={hoverItem.y} childrenLinks={hoverItem.childrenLinks} probeLabels={hoverItem.probeLabels} />
       )}
       {hoverSubmap && !hoverItem && !ctxMenu && !linkCtx && !canvasCtx && (
         <SubmapPreviewTooltip mapId={hoverSubmap.mapId} title={hoverSubmap.title} x={hoverSubmap.x} y={hoverSubmap.y} />
@@ -3469,6 +3485,7 @@ export default function App() {
               onOpenSSH={(id, name) => setSshTarget({ id, name })}
               onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
               onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
+              onOpenSnmpWalk={(id, name, ip) => setSnmpWalkTarget({ id, name, ip })}
             />
           )}
           {selectedLink != null && (
@@ -3931,6 +3948,21 @@ export default function App() {
         <UsersModal currentUser={currentUser} tenants={tenants} onClose={() => setShowUsersModal(false)} />
       )}
       {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
+      {showProbesModal && (
+        <ProbesModal
+          onClose={() => setShowProbesModal(false)}
+          onChanged={reloadCurrentTopo}
+        />
+      )}
+      {snmpWalkTarget && (
+        <SnmpWalkModal
+          deviceId={snmpWalkTarget.id}
+          deviceName={snmpWalkTarget.name}
+          deviceIp={snmpWalkTarget.ip}
+          onClose={() => setSnmpWalkTarget(null)}
+          onServiceCreated={reloadCurrentTopo}
+        />
+      )}
       {soundToast && (
         <div
           style={{
