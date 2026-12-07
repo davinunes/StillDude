@@ -216,10 +216,27 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 		})
 	}
 
-	// Frontend embutido (SPA fallback)
-	if staticFS != nil {
-		r.Handle("/*", staticFS)
-	}
+	// Proxy reverso HTTP/HTTPS/WebSocket nativo para acesso web a equipamentos internos
+	r.With(s.requireAuth).HandleFunc("/_dp/{deviceID}", s.handleDeviceWebProxy)
+	r.With(s.requireAuth).HandleFunc("/_dp/{deviceID}/*", s.handleDeviceWebProxy)
+
+	// Frontend embutido (SPA fallback + Referer fallback para equipamentos via /_dp/{id}/)
+	r.HandleFunc("/*", func(w http.ResponseWriter, req *http.Request) {
+		p := req.URL.Path
+		if !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/assets/") && !strings.HasPrefix(p, "/winbox-web/") && !strings.HasPrefix(p, "/browser-web/") && !strings.HasPrefix(p, "/_dp/") {
+			if devID, ok := extractDeviceProxyIDFromReferer(req.Header.Get("Referer")); ok {
+				s.requireAuth(http.HandlerFunc(func(rw http.ResponseWriter, rq *http.Request) {
+					s.serveDeviceWebProxy(rw, rq, devID, false)
+				})).ServeHTTP(w, req)
+				return
+			}
+		}
+		if staticFS != nil {
+			staticFS.ServeHTTP(w, req)
+			return
+		}
+		http.NotFound(w, req)
+	})
 
 	return r
 }

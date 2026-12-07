@@ -3095,6 +3095,15 @@ export default function App() {
                   </div>
                 )}
                 <a
+                  href={`/_dp/${ctxMenu.node.device.id}/`}
+                  target="_blank"
+                  rel="noopener"
+                  style={{ display: 'block', padding: '6px 10px', color: '#6ee7b7', textDecoration: 'none', fontWeight: 600 }}
+                  onClick={() => setCtxMenu(null)}
+                >
+                  🌐 Web (Proxy Nativo)
+                </a>
+                <a
                   href={`winbox://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.winbox_port || 8291}`}
                   style={{ display: 'block', padding: '6px 10px', color: '#e2e8f0', textDecoration: 'none' }}
                   onClick={() => setCtxMenu(null)}

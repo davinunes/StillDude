@@ -348,6 +348,15 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
             🌐 Web (Sidecar)
           </button>
         )}
+        <a
+          href={`/_dp/${dev.id}/`}
+          target="_blank"
+          rel="noopener"
+          title="Abrir interface Web do equipamento via Proxy Reverso nativo do servidor"
+          style={{ background: '#064e3b', color: '#6ee7b7', border: '1px solid #059669', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none', fontWeight: 600 }}
+        >
+          🌐 Web (Proxy)
+        </a>
         <a href={`winbox://${dev.primary_ip}:${dev.winbox_port || 8291}`} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           Winbox Local
         </a>
