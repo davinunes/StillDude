@@ -2673,7 +2673,11 @@ export default function App() {
 
               if (n.node_kind === 'network') {
                 const label = (n.custom_label || 'Network').split(/\r?\n/)[0].slice(0, 32)
-                const boxW = Math.max(82, label.length * 6.8 + 18)
+                const subnets = (n.notes || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+                const previewSubnets = subnets.slice(0, 3)
+                const maxSubLen = previewSubnets.reduce((m, s) => Math.max(m, s.length), 0)
+                const boxW = Math.max(88, label.length * 6.8 + 18, maxSubLen * 5.8 + 18)
+                const boxH = subnets.length > 0 ? 24 + previewSubnets.length * 11 + (subnets.length > 3 ? 11 : 4) : 28
                 const isSel = selectedNodeId === n.id || isMultiSel
                 return (
                   <g
@@ -2706,19 +2710,37 @@ export default function App() {
                       setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                     }}
                   >
+                    <title>{[label, ...subnets].join('\n')}</title>
                     <rect
                       x={-boxW / 2}
-                      y={-14}
+                      y={-boxH / 2}
                       width={boxW}
-                      height={28}
-                      rx={14}
+                      height={boxH}
+                      rx={12}
                       fill={t.networkFill}
                       stroke={isSel ? t.text : '#06b6d4'}
                       strokeWidth={isSel ? 2.5 : 1.6}
                     />
-                    <text y={4} textAnchor="middle" fill={t.networkText} fontSize={10.5} fontWeight={600}>
+                    <text y={subnets.length > 0 ? -boxH / 2 + 15 : 4} textAnchor="middle" fill={t.networkText} fontSize={10.5} fontWeight={600}>
                       {label}
                     </text>
+                    {previewSubnets.map((sn, idx) => (
+                      <text
+                        key={`${sn}-${idx}`}
+                        y={-boxH / 2 + 27 + idx * 11}
+                        textAnchor="middle"
+                        fill="#67e8f9"
+                        fontSize={9}
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {sn.slice(0, 28)}
+                      </text>
+                    ))}
+                    {subnets.length > 3 && (
+                      <text y={-boxH / 2 + 27 + 3 * 11} textAnchor="middle" fill="#94a3b8" fontSize={8.5}>
+                        +{subnets.length - 3} rede(s)
+                      </text>
+                    )}
                   </g>
                 )
               }

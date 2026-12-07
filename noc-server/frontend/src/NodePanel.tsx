@@ -57,6 +57,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
   const [model, setModel] = useState(node.model || '')
   const [serialNumber, setSerialNumber] = useState(node.serial_number || '')
   const [notes, setNotes] = useState(node.notes || '')
+  const [newSubnet, setNewSubnet] = useState('')
   const [nodeLat, setNodeLat] = useState<string>(node.latitude != null ? String(node.latitude) : '')
   const [nodeLng, setNodeLng] = useState<string>(node.longitude != null ? String(node.longitude) : '')
   const [deviceTypes, setDeviceTypes] = useState<{ slug: string; label: string }[]>([])
@@ -106,7 +107,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           vendor: node.node_kind === 'hub' ? vendor : '',
           model: node.node_kind === 'hub' ? model : '',
           serial_number: node.node_kind === 'hub' ? serialNumber : '',
-          notes: node.node_kind === 'hub' ? notes : '',
+          notes: node.node_kind === 'hub' || node.node_kind === 'network' ? notes : '',
           latitude: node.node_kind === 'hub' && nLatVal != null && !Number.isNaN(nLatVal) ? nLatVal : null,
           longitude: node.node_kind === 'hub' && nLngVal != null && !Number.isNaN(nLngVal) ? nLngVal : null
         })
@@ -298,6 +299,82 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
 
       <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 10, marginBottom: 4 }}>Badge (opcional)</label>
       <input style={inputStyle} value={badge} onChange={(e) => setBadge(e.target.value)} placeholder="ex: NET, CORE, VIP" />
+
+      {node.node_kind === 'network' && (() => {
+        const subnets = notes.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+        const addSubnet = () => {
+          const val = newSubnet.trim()
+          if (!val) return
+          const next = [...subnets, val].join('\n')
+          setNotes(next)
+          setNewSubnet('')
+        }
+        return (
+          <div style={{ marginTop: 10, padding: 10, borderRadius: 7, border: '1px solid var(--noc-border, #1e293b)', background: 'rgba(15, 23, 42, 0.45)' }}>
+            <strong style={{ display: 'block', fontSize: 11.5, color: '#22d3ee', marginBottom: 6 }}>
+              🌐 Redes / Sub-redes ({subnets.length})
+            </strong>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+              <input
+                style={{ ...inputStyle, flex: 1, fontFamily: 'JetBrains Mono, monospace' }}
+                value={newSubnet}
+                onChange={(e) => setNewSubnet(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addSubnet()
+                  }
+                }}
+                placeholder="ex: 10.0.0.0/24 ou 192.168.10.0/24"
+              />
+              <button
+                type="button"
+                onClick={addSubnet}
+                style={{ background: '#0891b2', color: '#fff', border: 'none', borderRadius: 6, padding: '0 10px', cursor: 'pointer', fontWeight: 600 }}
+              >
+                +
+              </button>
+            </div>
+            {subnets.length === 0 ? (
+              <div style={{ fontSize: 10.5, color: '#64748b' }}>Nenhuma sub-rede cadastrada ainda.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 150, overflowY: 'auto' }}>
+                {subnets.map((sn, idx) => (
+                  <div
+                    key={`${sn}-${idx}`}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '4px 8px',
+                      borderRadius: 5,
+                      background: 'var(--noc-input, #0f172a)',
+                      border: '1px solid var(--noc-border, #334155)',
+                      fontFamily: 'JetBrains Mono, monospace',
+                      fontSize: 11,
+                      color: '#67e8f9'
+                    }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sn}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = subnets.filter((_, i) => i !== idx).join('\n')
+                        setNotes(next)
+                      }}
+                      title="Remover sub-rede"
+                      style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })()}
 
       {(node.node_kind === 'static' || node.node_kind === 'hub') && (
         <>
