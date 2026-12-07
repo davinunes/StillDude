@@ -296,6 +296,7 @@ export default function App() {
   const [snmpWalkTarget, setSnmpWalkTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [bgpScanTarget, setBgpScanTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [mapAlertsTarget, setMapAlertsTarget] = useState<{ id: number; name: string } | null>(null)
+  const [showMapConfigMenu, setShowMapConfigMenu] = useState(false)
   const [showAlerts, setShowAlerts] = useState(false)
   const [showDevicesModal, setShowDevicesModal] = useState(false)
   const [showOutagesModal, setShowOutagesModal] = useState(false)
@@ -1826,6 +1827,159 @@ export default function App() {
               + Camada
             </button>
           )}
+          {activeMapId != null && (() => {
+            const curMap = maps.find((m) => m.id === activeMapId)
+            if (!curMap) return null
+            const curTenant = tenants.find((tn) => tn.id === curMap.tenant_id)
+            return (
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', marginLeft: 4, paddingLeft: 8, borderLeft: `1px solid ${t.border}` }}>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setShowMapConfigMenu((v) => !v)
+                  }}
+                  title="Configurações deste mapa (Renomear, Tenant, Alertas, Coordenadas, Excluir)"
+                  style={{
+                    background: showMapConfigMenu ? 'rgba(56,189,248,0.16)' : 'transparent',
+                    color: '#38bdf8',
+                    border: `1px solid ${showMapConfigMenu ? '#38bdf8' : t.border}`,
+                    borderRadius: 5,
+                    padding: '2px 8px',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4
+                  }}
+                >
+                  {curTenant && <span style={{ width: 7, height: 7, borderRadius: '50%', background: curTenant.color || '#38bdf8' }} />}
+                  ⚙ Config do Mapa ▾
+                </button>
+                {showMapConfigMenu && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      marginTop: 6,
+                      width: 240,
+                      background: t.panelBg,
+                      border: `1px solid ${t.border}`,
+                      borderRadius: 8,
+                      padding: 10,
+                      zIndex: 120,
+                      boxShadow: '0 12px 28px rgba(0,0,0,0.45)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                      fontSize: 11.5
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: 11.5, borderBottom: `1px solid ${t.border}`, paddingBottom: 5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      🗺 {curMap.name}
+                    </div>
+                    <button
+                      onClick={() => {
+                        setShowMapConfigMenu(false)
+                        const newName = window.prompt('Novo nome do mapa:', curMap.name)
+                        if (!newName || !newName.trim() || newName.trim() === curMap.name) return
+                        fetch(`/api/maps/${curMap.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ name: newName.trim() })
+                        }).then(() => {
+                          loadMaps()
+                          reloadCurrentTopo()
+                        })
+                      }}
+                      style={{ textAlign: 'left', background: 'var(--noc-input, #0f172a)', color: t.text, border: `1px solid ${t.border}`, borderRadius: 5, padding: '5px 8px', cursor: 'pointer' }}
+                    >
+                      ✎ Renomear Mapa
+                    </button>
+                    {tenants.length > 0 && (
+                      <div>
+                        <div style={{ fontSize: 10, color: t.muted, marginBottom: 3 }}>🏢 Tenant (Cor / Grupo):</div>
+                        <select
+                          value={curMap.tenant_id ?? ''}
+                          onChange={(e) => {
+                            const tid = e.target.value ? Number(e.target.value) : null
+                            fetch(`/api/maps/${curMap.id}`, {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify(tid == null ? { clear_tenant: true } : { tenant_id: tid })
+                            }).then(() => loadMaps())
+                          }}
+                          style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: t.text, border: `1px solid ${t.border}`, borderRadius: 5, padding: '4px 6px', fontSize: 11 }}
+                        >
+                          <option value="">Geral (Sem Tenant)</option>
+                          {tenants.map((ten) => (
+                            <option key={ten.id} value={ten.id}>{ten.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <button
+                      onClick={() => {
+                        setShowMapConfigMenu(false)
+                        const cur = curMap.latitude != null && curMap.longitude != null ? `${curMap.latitude}, ${curMap.longitude}` : ''
+                        const raw = window.prompt(`Coordenadas (Decimal, DMS ou Link Google Maps) de "${curMap.name}":`, cur)
+                        if (raw == null) return
+                        const pair = parseCoordPair(raw)
+                        if (!pair) {
+                          window.alert('Formato de coordenadas não reconhecido. Exemplos: -15.7938, -47.8827')
+                          return
+                        }
+                        fetch(`/api/maps/${curMap.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ latitude: pair.lat, longitude: pair.lng })
+                        }).then(() => loadMaps())
+                      }}
+                      style={{ textAlign: 'left', background: 'var(--noc-input, #0f172a)', color: curMap.latitude != null ? '#38bdf8' : t.text, border: `1px solid ${t.border}`, borderRadius: 5, padding: '5px 8px', cursor: 'pointer' }}
+                    >
+                      📍 {curMap.latitude != null && curMap.longitude != null ? `${curMap.latitude.toFixed(4)}, ${curMap.longitude.toFixed(4)}` : 'Definir Coordenadas'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowMapConfigMenu(false)
+                        setMapAlertsTarget({ id: curMap.id, name: curMap.name })
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        background: 'var(--noc-input, #0f172a)',
+                        color: curMap.alert_mode === 'disabled' ? '#fca5a5' : curMap.alert_mode === 'custom' ? '#d8b4fe' : t.text,
+                        border: `1px solid ${t.border}`,
+                        borderRadius: 5,
+                        padding: '5px 8px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      🔔 Alertas: {curMap.alert_mode === 'disabled' ? 'Desativado' : curMap.alert_mode === 'custom' ? 'Personalizado' : 'Herdar Global'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowMapConfigMenu(false)
+                        if (!window.confirm(`Excluir o mapa "${curMap.name}"? Todos os nós/links posicionados nele serão removidos (os equipamentos continuam globais).`)) return
+                        fetch(`/api/maps/${curMap.id}`, { method: 'DELETE' })
+                          .then((r) => {
+                            if (!r.ok) throw new Error()
+                            const next = maps.find((x) => x.id !== curMap.id)
+                            setActiveMapId(next ? next.id : null)
+                            loadMaps()
+                          })
+                          .catch(() => window.alert('Erro ao excluir mapa'))
+                      }}
+                      style={{ textAlign: 'left', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 5, padding: '5px 8px', cursor: 'pointer', fontWeight: 600 }}
+                    >
+                      🗑 Excluir Mapa
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
         </div>
         {geoMode && topo ? (
           <GeoMapView
