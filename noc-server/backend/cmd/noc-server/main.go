@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"embed"
 	"encoding/pem"
+	"flag"
 	"io/fs"
 	"log"
 	"math/big"
@@ -30,6 +31,11 @@ import (
 var embeddedFrontend embed.FS
 
 func main() {
+	rekeyMode := flag.Bool("rekey", false, "Rotaciona a NOC_MASTER_KEY recriptografando segredos em noc.db e encerra")
+	oldKeyFlag := flag.String("old-key", "", "Chave mestra atual (opcional: usa NOC_MASTER_KEY do ambiente se omitida)")
+	newKeyFlag := flag.String("new-key", "", "Nova chave mestra a ser aplicada")
+	flag.Parse()
+
 	dataDir := getEnv("NOC_DATA_DIR", "/data")
 	listenAddr := getEnv("NOC_LISTEN_ADDR", ":8080")
 	masterKey := getEnv("NOC_MASTER_KEY", "dev-change-this-master-key-in-prod")
@@ -39,6 +45,32 @@ func main() {
 		log.Fatalf("[FATAL] falha ao inicializar bancos SQLite: %v", err)
 	}
 	defer store.Close()
+
+	if *rekeyMode {
+		oldK := *oldKeyFlag
+		if oldK == "" {
+			oldK = masterKey
+		}
+		if *newKeyFlag == "" {
+			log.Fatalf("[FATAL] informe -new-key=\"NOVA_CHAVE\" ao usar -rekey")
+		}
+		oldCipher, err := vault.NewCipher(oldK)
+		if err != nil {
+			log.Fatalf("[FATAL] chave antiga inválida: %v", err)
+		}
+		newCipher, err := vault.NewCipher(*newKeyFlag)
+		if err != nil {
+			log.Fatalf("[FATAL] nova chave inválida: %v", err)
+		}
+		sum, err := db.RekeyNocDB(store.Noc, oldCipher, newCipher)
+		if err != nil {
+			log.Fatalf("[FATAL] falha na rotação de chave: %v", err)
+		}
+		log.Printf("[REKEY] Sucesso! Recriptografados: %d credenciais, %d chaves SSH, %d perfis SNMP, %d canais de alerta.",
+			sum.Credentials, sum.SSHKeys, sum.SNMPProfiles, sum.Notifications)
+		log.Printf("[REKEY] Agora atualize NOC_MASTER_KEY para a nova chave no docker-compose.yml e execute: docker compose up -d")
+		return
+	}
 
 	cipher, err := vault.NewCipher(masterKey)
 	if err != nil {
