@@ -41,6 +41,8 @@ type linkTarget struct {
 	masterDeviceID int64
 	ifIndex        int
 	ifName         string
+	linkType       string
+	devType        string
 	ddmEnabled     bool
 	ddmVendor      string
 	isDstDDMOnly   bool
@@ -307,7 +309,7 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 
 func (m *Manager) pollLinks(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
-		SELECT c.id, c.master_device_id, c.src_if_index, COALESCE(c.src_if_name, ''), c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'), 0,
+		SELECT c.id, c.master_device_id, c.src_if_index, COALESCE(c.src_if_name, ''), COALESCE(c.link_type, 'fiber'), LOWER(COALESCE(d.device_type, '')), c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'), 0,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM cables c
@@ -315,7 +317,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
 		WHERE c.master_device_id IS NOT NULL AND c.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
-		SELECT c.id, c.slave_device_id, c.dst_if_index, COALESCE(c.dst_if_name, ''), c.dst_ddm_enabled, COALESCE(c.dst_ddm_vendor, 'auto'), 1,
+		SELECT c.id, c.slave_device_id, c.dst_if_index, COALESCE(c.dst_if_name, ''), COALESCE(c.link_type, 'fiber'), LOWER(COALESCE(d.device_type, '')), c.dst_ddm_enabled, COALESCE(c.dst_ddm_vendor, 'auto'), 1,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM cables c
@@ -323,7 +325,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
 		WHERE c.dst_ddm_enabled = 1 AND c.slave_device_id IS NOT NULL AND (c.dst_if_index > 0 OR TRIM(COALESCE(c.dst_if_name, '')) != '') AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
-		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 0, 'auto', 0,
+		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 'lag', LOWER(COALESCE(d.device_type, '')), 0, 'auto', 0,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM lags lg
@@ -344,7 +346,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		var ip, status, version string
 		var commEnc []byte
 		var port int
-		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &ddmInt, &lt.ddmVendor, &dstOnlyInt, &ip, &status, &version, &commEnc, &port); err != nil {
+		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &lt.linkType, &lt.devType, &ddmInt, &lt.ddmVendor, &dstOnlyInt, &ip, &status, &version, &commEnc, &port); err != nil {
 			continue
 		}
 		lt.ddmEnabled = ddmInt == 1
@@ -471,7 +473,14 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 					continue
 				}
 			}
-			if rxDbm, txDbm, ok := readDDM(lt); ok {
+			var rxDbm, txDbm *float64
+			var ok bool
+			if lt.linkType == "pon" && lt.devType == "olt" {
+				_, rxDbm, txDbm, ok = pollFiberhomeOnuPON(client, lt.ifIndex)
+			} else {
+				rxDbm, txDbm, ok = readDDM(lt)
+			}
+			if ok {
 				_, _ = m.store.Noc.Exec(`UPDATE cables SET dst_rx_dbm = ?, dst_tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
 				if saveDDMMetrics {
 					nowTs := time.Now().Unix()
@@ -480,6 +489,69 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 					}
 					if txDbm != nil {
 						_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_dst_tx_dbm', ?, ?, ?)`, lt.linkID, nowTs, *txDbm)
+					}
+				}
+			}
+			continue
+		}
+
+		// Cabo PON ligado a OLT (ONU selecionada como interface): coleta onuStatus + potência óptica Fiberhome + tráfego se houver ifTable
+		if lt.linkID > 0 && lt.linkType == "pon" && lt.devType == "olt" {
+			operStatus, rxDbm, txDbm, _ := pollFiberhomeOnuPON(client, lt.ifIndex)
+			if operStatus == "" {
+				operStatus = "unknown"
+			}
+			now := time.Now()
+			ts := now.Unix()
+
+			var rxBps, txBps float64
+			var hasTraffic bool
+			in64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.6.%d", lt.ifIndex)
+			out64OID := fmt.Sprintf(".1.3.6.1.2.1.31.1.1.1.10.%d", lt.ifIndex)
+			tpkt, terr := client.Get([]string{in64OID, out64OID})
+			is64 := true
+			if terr == nil && (tpkt == nil || len(tpkt.Variables) < 2 || tpkt.Variables[0].Type == gosnmp.NoSuchObject || tpkt.Variables[0].Type == gosnmp.NoSuchInstance) {
+				in32OID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.10.%d", lt.ifIndex)
+				out32OID := fmt.Sprintf(".1.3.6.1.2.1.2.2.1.16.%d", lt.ifIndex)
+				tpkt, terr = client.Get([]string{in32OID, out32OID})
+				is64 = false
+			}
+			if terr == nil && tpkt != nil && len(tpkt.Variables) >= 2 {
+				if inOctets, okIn := pduToUint64(tpkt.Variables[0]); okIn {
+					if outOctets, okOut := pduToUint64(tpkt.Variables[1]); okOut {
+						m.mu.Lock()
+						prev, hasPrev := m.prevCounters[lt.linkID]
+						m.prevCounters[lt.linkID] = counterSnap{inOctets: inOctets, outOctets: outOctets, is64: is64, ts: now}
+						m.mu.Unlock()
+						if hasPrev {
+							dt := now.Sub(prev.ts).Seconds()
+							if dt > 0.5 {
+								rxBps = calcBps(prev.inOctets, inOctets, dt, prev.is64 && is64)
+								txBps = calcBps(prev.outOctets, outOctets, dt, prev.is64 && is64)
+								hasTraffic = true
+							}
+						}
+					}
+				}
+			}
+
+			if hasTraffic {
+				_, _ = m.store.Noc.Exec(`UPDATE cables SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`, rxBps, txBps, operStatus, lt.linkID)
+				_, _ = m.store.Metrics.Exec(
+					`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx', ?, ?, ?), ('link_tx', ?, ?, ?)`,
+					lt.linkID, ts, rxBps, lt.linkID, ts, txBps,
+				)
+			} else {
+				_, _ = m.store.Noc.Exec(`UPDATE cables SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
+			}
+			if rxDbm != nil || txDbm != nil {
+				_, _ = m.store.Noc.Exec(`UPDATE cables SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
+				if saveDDMMetrics {
+					if rxDbm != nil {
+						_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx_dbm', ?, ?, ?)`, lt.linkID, ts, *rxDbm)
+					}
+					if txDbm != nil {
+						_, _ = m.store.Metrics.Exec(`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_tx_dbm', ?, ?, ?)`, lt.linkID, ts, *txDbm)
 					}
 				}
 			}
@@ -761,4 +833,43 @@ func pollLinkDDM(client *gosnmp.GoSNMP, lt linkTarget, entMap map[string]int) (*
 	}
 
 	return nil, nil, false
+}
+
+// pollFiberhomeOnuPON consulta status (authOnuListTable.11) e potência óptica (onuPonInfoTable.6/.7)
+// da FIBERHOME-OLT-COMMON-MIB para um cabo PON cujo índice é o onuIndex.
+func pollFiberhomeOnuPON(client *gosnmp.GoSNMP, onuIndex int) (string, *float64, *float64, bool) {
+	if onuIndex <= 0 {
+		return "", nil, nil, false
+	}
+	statusOID := fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.10.1.1.11.%d", onuIndex)
+	rxOID := fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.6.%d", onuIndex)
+	txOID := fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.7.%d", onuIndex)
+
+	pkt, err := client.Get([]string{statusOID, rxOID, txOID})
+	if err != nil || pkt == nil || len(pkt.Variables) == 0 {
+		return "", nil, nil, false
+	}
+
+	var operStatus string
+	if pkt.Variables[0].Type != gosnmp.NoSuchObject && pkt.Variables[0].Type != gosnmp.NoSuchInstance {
+		st := gosnmp.ToBigInt(pkt.Variables[0].Value).Int64()
+		if st == 1 {
+			operStatus = "up"
+		} else {
+			operStatus = "down"
+		}
+	}
+
+	var rxPtr, txPtr *float64
+	if len(pkt.Variables) > 1 && pkt.Variables[1].Type == gosnmp.Integer {
+		if v, ok := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[1].Value).Int64()); ok {
+			rxPtr = &v
+		}
+	}
+	if len(pkt.Variables) > 2 && pkt.Variables[2].Type == gosnmp.Integer {
+		if v, ok := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[2].Value).Int64()); ok {
+			txPtr = &v
+		}
+	}
+	return operStatus, rxPtr, txPtr, (rxPtr != nil || txPtr != nil || operStatus != "")
 }
