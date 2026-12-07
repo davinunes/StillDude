@@ -200,6 +200,53 @@ export default function App() {
   const [topo, setTopo] = useState<Topology | null>(null)
   const [pan, setPan] = useState({ x: 80, y: 80 })
   const [zoom, setZoom] = useState(1)
+  const canvasMainRef = useRef<HTMLElement | null>(null)
+  const fitMapToViewport = (
+    nodes: { x: number; y: number }[],
+    groups?: { x: number; y: number; width: number; height: number }[]
+  ) => {
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const n of nodes) {
+      const nx = n.x * SPREAD
+      const ny = n.y * SPREAD
+      if (nx - 70 < minX) minX = nx - 70
+      if (ny - 60 < minY) minY = ny - 60
+      if (nx + 70 > maxX) maxX = nx + 70
+      if (ny + 75 > maxY) maxY = ny + 75
+    }
+    if (groups) {
+      for (const g of groups) {
+        const gx1 = g.x * SPREAD
+        const gy1 = g.y * SPREAD
+        const gx2 = (g.x + g.width) * SPREAD
+        const gy2 = (g.y + g.height) * SPREAD
+        if (gx1 < minX) minX = gx1
+        if (gy1 < minY) minY = gy1
+        if (gx2 > maxX) maxX = gx2
+        if (gy2 > maxY) maxY = gy2
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return
+    const rect = canvasMainRef.current?.getBoundingClientRect()
+    const viewW = rect && rect.width > 100 ? rect.width : Math.max(400, window.innerWidth - 260)
+    const viewH = rect && rect.height > 100 ? rect.height : Math.max(300, window.innerHeight - 64)
+    const bboxW = Math.max(140, maxX - minX)
+    const bboxH = Math.max(140, maxY - minY)
+    const padX = Math.min(80, viewW * 0.08)
+    const padY = Math.min(80, viewH * 0.08)
+    const fitZoom = Math.min((viewW - padX * 2) / bboxW, (viewH - padY * 2) / bboxH)
+    const nextZoom = Math.min(1.35, Math.max(0.15, fitZoom))
+    const cx = (minX + maxX) / 2
+    const cy = (minY + maxY) / 2
+    setZoom(nextZoom)
+    setPan({
+      x: viewW / 2 - cx * nextZoom,
+      y: viewH / 2 - cy * nextZoom
+    })
+  }
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<string | null>(null)
   const [selectedDevId, setSelectedDevId] = useState<number | null>(null)
@@ -522,12 +569,7 @@ export default function App() {
 
           setTopo(data)
           if (centerView && data.nodes && data.nodes.length > 0) {
-            const xs = data.nodes.map((n) => n.x)
-            const ys = data.nodes.map((n) => n.y)
-            const minX = Math.min(...xs) * SPREAD
-            const minY = Math.min(...ys) * SPREAD
-            setPan({ x: 120 - minX, y: 120 - minY })
-            setZoom(1)
+            fitMapToViewport(data.nodes, data.groups)
           }
         })
         .catch(() => {})
@@ -1403,6 +1445,7 @@ export default function App() {
           }
         />
         <main
+          ref={canvasMainRef}
           style={{
             flex: 1,
             position: 'relative',
@@ -3378,11 +3421,8 @@ export default function App() {
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#94a3b8', borderTop: '1px solid #1e293b', marginTop: 2 }}
             onClick={() => {
               setCanvasCtx(null)
-              if (topo && topo.nodes.length > 0) {
-                const minX = Math.min(...topo.nodes.map((n) => n.x)) * SPREAD
-                const minY = Math.min(...topo.nodes.map((n) => n.y)) * SPREAD
-                setPan({ x: 120 - minX, y: 120 - minY })
-                setZoom(1)
+              if (topo && (topo.nodes.length > 0 || (topo.groups && topo.groups.length > 0))) {
+                fitMapToViewport(topo.nodes, topo.groups)
               }
             }}
           >
