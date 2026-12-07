@@ -124,11 +124,18 @@ CREATE TABLE IF NOT EXISTS map_nodes (
     device_id       INTEGER REFERENCES devices(id) ON DELETE CASCADE,
     target_map_id   INTEGER REFERENCES maps(id) ON DELETE CASCADE,
     group_id        INTEGER REFERENCES map_groups(id) ON DELETE SET NULL,
+    layer_id        INTEGER,
     x               REAL NOT NULL DEFAULT 0,
     y               REAL NOT NULL DEFAULT 0,
     custom_label    TEXT DEFAULT '',
     badge           TEXT DEFAULT '', -- ex: NEW, CORE, BORDA
-    device_type     TEXT DEFAULT ''
+    device_type     TEXT DEFAULT '',
+    vendor          TEXT DEFAULT '',
+    model           TEXT DEFAULT '',
+    serial_number   TEXT DEFAULT '',
+    notes           TEXT DEFAULT '',
+    latitude        REAL,
+    longitude       REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_map_nodes_map ON map_nodes(map_id);

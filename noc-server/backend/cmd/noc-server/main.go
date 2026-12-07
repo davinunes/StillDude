@@ -2,12 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"embed"
+	"encoding/pem"
 	"io/fs"
 	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -47,20 +56,43 @@ func main() {
 	mgr := poller.NewManager(store, cipher)
 	go mgr.Start(pollerCtx)
 
+	router := srv.Router(staticHandler)
 	httpServer := &http.Server{
 		Addr:              listenAddr,
-		Handler:           srv.Router(staticHandler),
+		Handler:           router,
 		ReadHeaderTimeout: 15 * time.Second,
 		WriteTimeout:      5 * time.Minute,
 		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {
-		log.Printf("[NOC-SERVER] escutando em %s (dados em %s)", listenAddr, dataDir)
+		log.Printf("[NOC-SERVER] HTTP escutando em %s (dados em %s)", listenAddr, dataDir)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[FATAL] erro HTTP: %v", err)
 		}
 	}()
+
+	var httpsServer *http.Server
+	if tlsAddr := os.Getenv("NOC_TLS_ADDR"); tlsAddr != "" {
+		certPath, keyPath, err := ensureSelfSignedTLS(dataDir)
+		if err != nil {
+			log.Printf("[WARN] falha ao preparar TLS em %s: %v", tlsAddr, err)
+		} else {
+			httpsServer = &http.Server{
+				Addr:              tlsAddr,
+				Handler:           router,
+				ReadHeaderTimeout: 15 * time.Second,
+				WriteTimeout:      5 * time.Minute,
+				IdleTimeout:       120 * time.Second,
+			}
+			go func() {
+				log.Printf("[NOC-SERVER] HTTPS escutando em %s", tlsAddr)
+				if err := httpsServer.ListenAndServeTLS(certPath, keyPath); err != nil && err != http.ErrServerClosed {
+					log.Printf("[WARN] erro HTTPS: %v", err)
+				}
+			}()
+		}
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -71,6 +103,56 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)
+	if httpsServer != nil {
+		_ = httpsServer.Shutdown(ctx)
+	}
+}
+
+func ensureSelfSignedTLS(dataDir string) (string, string, error) {
+	certPath := filepath.Join(dataDir, "tls-cert.pem")
+	keyPath := filepath.Join(dataDir, "tls-key.pem")
+	if _, err := os.Stat(certPath); err == nil {
+		if _, kerr := os.Stat(keyPath); kerr == nil {
+			return certPath, keyPath, nil
+		}
+	}
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	tmpl := x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "StillDude NOC"},
+		NotBefore:    time.Now().Add(-1 * time.Hour),
+		NotAfter:     time.Now().Add(10 * 365 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:     []string{"localhost", "stilldude"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		return "", "", err
+	}
+	cf, err := os.OpenFile(certPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return "", "", err
+	}
+	_ = pem.Encode(cf, &pem.Block{Type: "CERTIFICATE", Bytes: der})
+	_ = cf.Close()
+
+	kb, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		return "", "", err
+	}
+	kf, err := os.OpenFile(keyPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", "", err
+	}
+	_ = pem.Encode(kf, &pem.Block{Type: "EC PRIVATE KEY", Bytes: kb})
+	_ = kf.Close()
+	return certPath, keyPath, nil
 }
 
 func getEnv(key, fallback string) string {
