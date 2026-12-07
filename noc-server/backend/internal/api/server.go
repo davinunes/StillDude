@@ -82,6 +82,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/maps/{mapID}/alerts", s.handleGetMapAlerts)
 			r.Get("/ssh-keys", s.handleListSSHKeys)
 			r.Get("/probes", s.handleListProbes)
+			r.Get("/service-templates", s.handleListServiceTemplates)
+			r.Get("/service-templates/{tplID}/export", s.handleExportServiceTemplate)
 			r.Get("/notes", s.handleListNotes)
 			r.Get("/settings", s.handleGetSettings)
 			r.Get("/capabilities", s.handleGetCapabilities)
@@ -111,6 +113,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Delete("/devices/{deviceID}", s.handleDeleteDevice)
 				r.Post("/snmp-profiles", s.handleCreateSNMPProfile)
 				r.Post("/devices/{deviceID}/probes", s.handleAddDeviceProbe)
+				r.Post("/service-templates/{tplID}/apply/{deviceID}", s.handleApplyServiceTemplateToDevice)
 				r.Patch("/device-probes/{dpID}", s.handleUpdateDeviceProbe)
 				r.Delete("/device-probes/{dpID}", s.handleDeleteDeviceProbe)
 
@@ -164,6 +167,11 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/probes", s.handleCreateProbe)
 				r.Put("/probes/{probeID}", s.handleUpdateProbe)
 				r.Delete("/probes/{probeID}", s.handleDeleteProbe)
+				r.Post("/service-templates", s.handleCreateServiceTemplate)
+				r.Put("/service-templates/{tplID}", s.handleUpdateServiceTemplate)
+				r.Delete("/service-templates/{tplID}", s.handleDeleteServiceTemplate)
+				r.Post("/service-templates/{tplID}/apply-matching", s.handleApplyServiceTemplateMatching)
+				r.Post("/service-templates/import", s.handleImportServiceTemplate)
 				r.Put("/settings", s.handleUpdateSettings)
 				r.Post("/device-types", s.handleCreateDeviceType)
 				r.Put("/device-types/{slug}", s.handleUpdateDeviceType)
@@ -2789,23 +2797,36 @@ func (s *Server) handleDeviceSNMPWalk(w http.ResponseWriter, r *http.Request) {
 	defer client.Conn.Close()
 
 	type walkRow struct {
-		OID   string `json:"oid"`
-		Type  string `json:"type"`
-		Value string `json:"value"`
+		OID      string `json:"oid"`
+		Type     string `json:"type"`
+		Value    string `json:"value"`
+		RawValue string `json:"raw_value"`
 	}
-	results := make([]walkRow, 0)
-	walkErr := client.BulkWalk(rootOID, func(pdu gosnmp.SnmpPDU) error {
-		if len(results) >= maxRows {
-			return fmt.Errorf("limit_reached")
-		}
+	formatPDU := func(pdu gosnmp.SnmpPDU) walkRow {
 		var valStr, typeStr string
+		rawStr := fmt.Sprint(pdu.Value)
 		switch pdu.Type {
 		case gosnmp.OctetString:
 			typeStr = "String"
 			if b, ok := pdu.Value.([]byte); ok {
-				valStr = strings.TrimSpace(string(b))
+				printable := true
+				for _, ch := range b {
+					if (ch < 32 || ch > 126) && ch != '\t' && ch != '\r' && ch != '\n' {
+						printable = false
+						break
+					}
+				}
+				if printable {
+					valStr = strings.TrimSpace(string(b))
+				} else {
+					parts := make([]string, len(b))
+					for i, ch := range b {
+						parts[i] = fmt.Sprintf("%02x", ch)
+					}
+					valStr = strings.Join(parts, ":")
+				}
 			} else {
-				valStr = fmt.Sprint(pdu.Value)
+				valStr = rawStr
 			}
 		case gosnmp.Integer:
 			typeStr = "Integer"
@@ -2821,19 +2842,27 @@ func (s *Server) handleDeviceSNMPWalk(w http.ResponseWriter, r *http.Request) {
 			valStr = gosnmp.ToBigInt(pdu.Value).String()
 		case gosnmp.ObjectIdentifier:
 			typeStr = "OID"
-			valStr = fmt.Sprint(pdu.Value)
+			valStr = rawStr
 		case gosnmp.IPAddress:
 			typeStr = "IP"
-			valStr = fmt.Sprint(pdu.Value)
+			valStr = rawStr
 		default:
 			typeStr = fmt.Sprintf("%v", pdu.Type)
-			valStr = fmt.Sprint(pdu.Value)
+			valStr = rawStr
 		}
-		results = append(results, walkRow{
-			OID:   pdu.Name,
-			Type:  typeStr,
-			Value: valStr,
-		})
+		return walkRow{
+			OID:      pdu.Name,
+			Type:     typeStr,
+			Value:    valStr,
+			RawValue: rawStr,
+		}
+	}
+	results := make([]walkRow, 0)
+	walkErr := client.BulkWalk(rootOID, func(pdu gosnmp.SnmpPDU) error {
+		if len(results) >= maxRows {
+			return fmt.Errorf("limit_reached")
+		}
+		results = append(results, formatPDU(pdu))
 		return nil
 	})
 	if walkErr != nil && walkErr.Error() != "limit_reached" && len(results) == 0 {
@@ -2841,11 +2870,7 @@ func (s *Server) handleDeviceSNMPWalk(w http.ResponseWriter, r *http.Request) {
 			if len(results) >= maxRows {
 				return fmt.Errorf("limit_reached")
 			}
-			results = append(results, walkRow{
-				OID:   pdu.Name,
-				Type:  fmt.Sprintf("%v", pdu.Type),
-				Value: fmt.Sprint(pdu.Value),
-			})
+			results = append(results, formatPDU(pdu))
 			return nil
 		})
 	}

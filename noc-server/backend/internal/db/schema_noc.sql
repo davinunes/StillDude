@@ -251,6 +251,23 @@ CREATE TABLE IF NOT EXISTS device_probes (
     UNIQUE(device_id, probe_id)
 );
 
+CREATE TABLE IF NOT EXISTS service_templates (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL UNIQUE,
+    description  TEXT NOT NULL DEFAULT '',
+    device_type  TEXT NOT NULL DEFAULT '',
+    vendor_match TEXT NOT NULL DEFAULT '',
+    model_match  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS service_template_probes (
+    template_id    INTEGER NOT NULL REFERENCES service_templates(id) ON DELETE CASCADE,
+    probe_id       INTEGER NOT NULL REFERENCES probes(id) ON DELETE CASCADE,
+    interval_s     INTEGER NOT NULL DEFAULT 0,
+    fail_threshold INTEGER NOT NULL DEFAULT 3,
+    PRIMARY KEY (template_id, probe_id)
+);
+
 -- ============================================================================
 -- 7. REGRAS DE ALARME & WEBHOOKS HTTP (Telegram, Discord, etc.)
 -- ============================================================================

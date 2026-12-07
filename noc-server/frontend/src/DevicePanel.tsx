@@ -160,6 +160,8 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
   const [allProbes, setAllProbes] = useState<ProbeCatalog[]>([])
   const [devProbes, setDevProbes] = useState<DeviceProbe[]>([])
   const [selectedProbeId, setSelectedProbeId] = useState<number | ''>('')
+  const [serviceTemplates, setServiceTemplates] = useState<{ id: number; name: string; probe_ids: number[] }[]>([])
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | ''>('')
   const [channelsList, setChannelsList] = useState<{ id: number; name: string; channel_type: string; enabled: boolean }[]>([])
   const [alertChannelIds, setAlertChannelIds] = useState<number[]>([])
   const [hasPass, setHasPass] = useState(false)
@@ -191,6 +193,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
     fetch('/api/device-types').then((r) => r.json()).then((d) => setDevTypesList(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/tools').then((r) => r.json()).then((d) => setToolsList(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/probes').then((r) => r.json()).then((d) => setAllProbes(d || [])).catch(() => {})
+    fetch('/api/service-templates').then((r) => r.json()).then((d) => setServiceTemplates(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/channels').then((r) => r.json()).then((d) => setChannelsList(Array.isArray(d) ? d : [])).catch(() => {})
     loadDevProbes()
     fetch(`/api/devices/${deviceId}`)
@@ -528,6 +531,32 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
       </CollapsibleSection>
 
       <CollapsibleSection title="🧪 Serviços / Probes" color="#38bdf8" badge={String(devProbes.length)} defaultOpen={true}>
+        {serviceTemplates.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+            <select style={{ ...inputStyle, flex: 1 }} value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value ? Number(e.target.value) : '')}>
+              <option value="">Aplicar template...</option>
+              {serviceTemplates.map((t) => (
+                <option key={t.id} value={t.id}>📦 {t.name} ({t.probe_ids.length})</option>
+              ))}
+            </select>
+            <button
+              disabled={!selectedTemplateId}
+              onClick={() => {
+                if (!selectedTemplateId) return
+                fetch(`/api/service-templates/${selectedTemplateId}/apply/${dev.id}`, { method: 'POST' })
+                  .then((r) => r.json())
+                  .then((res) => {
+                    setSelectedTemplateId('')
+                    loadDevProbes()
+                    setMsg(`Template aplicado (+${res.added_probes ?? 0} serviço(s))`)
+                  })
+              }}
+              style={{ background: '#6d28d9', color: '#fff', border: 'none', borderRadius: 6, padding: '0 10px', cursor: 'pointer', fontWeight: 600, fontSize: 11 }}
+            >
+              Aplicar
+            </button>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
           <select style={{ ...inputStyle, flex: 1 }} value={selectedProbeId} onChange={(e) => setSelectedProbeId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">Adicionar serviço...</option>

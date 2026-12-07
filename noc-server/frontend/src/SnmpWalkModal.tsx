@@ -4,6 +4,7 @@ interface WalkRow {
   oid: string
   type: string
   value: string
+  raw_value?: string
 }
 
 interface Props {
@@ -40,6 +41,7 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
   const [loading, setLoading] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [rawMode, setRawMode] = useState(false)
   const [convertingRow, setConvertingRow] = useState<WalkRow | null>(null)
   const [svcName, setSvcName] = useState('')
   const [svcOp, setSvcOp] = useState('exists')
@@ -122,7 +124,7 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
 
   const q = search.trim().toLowerCase()
   const filtered = q
-    ? rows.filter((r) => `${r.oid} ${r.type} ${r.value}`.toLowerCase().includes(q))
+    ? rows.filter((r) => `${r.oid} ${r.type} ${r.value} ${r.raw_value || ''}`.toLowerCase().includes(q))
     : rows
 
   return (
@@ -207,6 +209,24 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
             placeholder="Buscar nos resultados (OID ou valor)..."
             style={{ ...inputStyle, flex: '1 1 200px' }}
           />
+          <button
+            type="button"
+            onClick={() => setRawMode((v) => !v)}
+            title="Alternar exibição entre texto ASCII legível e valor bruto"
+            style={{
+              background: rawMode ? '#3b0764' : 'var(--noc-input, #0f172a)',
+              color: rawMode ? '#e9d5ff' : '#93c5fd',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 10px',
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            {rawMode ? '🔢 Bruto' : '🔤 ASCII'}
+          </button>
         </div>
 
         {errMsg && <div style={{ color: '#f87171', fontSize: 11.5, marginBottom: 6 }}>{errMsg}</div>}
@@ -273,7 +293,9 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
                   <tr key={`${r.oid}-${idx}`} style={{ borderBottom: '1px solid var(--noc-border, #1e293b)' }}>
                     <td style={{ padding: '5px 10px', fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#93c5fd' }}>{r.oid}</td>
                     <td style={{ padding: '5px 10px', color: '#94a3b8', whiteSpace: 'nowrap' }}>{r.type}</td>
-                    <td style={{ padding: '5px 10px', wordBreak: 'break-word', maxWidth: 340 }}>{r.value}</td>
+                    <td style={{ padding: '5px 10px', wordBreak: 'break-word', maxWidth: 340, fontFamily: rawMode ? 'JetBrains Mono, monospace' : undefined }}>
+                      {rawMode ? (r.raw_value ?? r.value) : r.value}
+                    </td>
                     <td style={{ padding: '5px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <button
                         onClick={() => openConvert(r)}
