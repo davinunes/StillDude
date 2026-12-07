@@ -94,6 +94,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 			r.Post("/devices/{deviceID}/snmp-walk", s.handleDeviceSNMPWalk)
 			r.Post("/devices/{deviceID}/bgp-scan", s.handleDeviceBGPScan)
+			r.Post("/devices/{deviceID}/onu-scan", s.handleDeviceONUScan)
 			r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
 			r.With(s.requireVaultAccess).Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
 			r.Post("/devices/{deviceID}/browser-launch", s.handleBrowserLaunch)

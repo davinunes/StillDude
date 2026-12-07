@@ -47,6 +47,7 @@ interface DeviceOpt {
   id: number
   name: string
   primary_ip: string
+  device_type?: string
 }
 
 interface DiscoveredIf {
@@ -62,6 +63,7 @@ interface Props {
   dstDeviceId?: number | null
   onClose: () => void
   onChanged: () => void
+  onOpenOnuScan?: (devId: number, devName: string, ip: string) => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -75,7 +77,7 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
-export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }: Props) {
+export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, onOpenOnuScan }: Props) {
   const [ifName, setIfName] = useState(link.src_if_name)
   const [srcIfLabel, setSrcIfLabel] = useState(link.src_if_label || '')
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
@@ -488,11 +490,38 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged }
           <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Tipo de Meio</label>
           <select style={inputStyle} value={linkType} onChange={(e) => setLinkType(e.target.value)}>
             <option value="fiber">Fibra Óptica</option>
+            <option value="pon">PON (GPON / EPON)</option>
             <option value="utp">Ethernet (UTP)</option>
             <option value="wireless">Wireless / Rádio</option>
           </select>
         </div>
       </div>
+
+      {linkType === 'pon' && onOpenOnuScan && (() => {
+        const candIds = [masterDevId, srcDeviceId || 0, slaveDevId, dstDeviceId || 0].filter((id) => id > 0)
+        const oltDev = devices.find((d) => candIds.includes(d.id) && (d.device_type || '').toLowerCase() === 'olt')
+        if (!oltDev) return null
+        return (
+          <button
+            type="button"
+            onClick={() => onOpenOnuScan(oltDev.id, oltDev.name, oltDev.primary_ip)}
+            style={{
+              marginTop: 8,
+              width: '100%',
+              background: '#083344',
+              color: '#67e8f9',
+              border: '1px solid #0891b2',
+              borderRadius: 6,
+              padding: '6px 10px',
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            📡 Buscar ONUs na OLT ({oltDev.name} · Fiberhome)
+          </button>
+        )
+      })()}
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, cursor: 'pointer' }}>

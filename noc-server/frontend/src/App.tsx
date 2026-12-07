@@ -20,6 +20,7 @@ import { ToolsModal } from './ToolsModal'
 import { ProbesModal } from './ProbesModal'
 import { SnmpWalkModal } from './SnmpWalkModal'
 import { BgpPeersModal } from './BgpPeersModal'
+import { OnuScanModal } from './OnuScanModal'
 import { MapAlertsModal } from './MapAlertsModal'
 import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
 import { LoginModal, AuthUser } from './LoginModal'
@@ -295,6 +296,7 @@ export default function App() {
   const [showProbesModal, setShowProbesModal] = useState(false)
   const [snmpWalkTarget, setSnmpWalkTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [bgpScanTarget, setBgpScanTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [onuScanTarget, setOnuScanTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [mapAlertsTarget, setMapAlertsTarget] = useState<{ id: number; name: string } | null>(null)
   const [showMapConfigMenu, setShowMapConfigMenu] = useState(false)
   const [showAlerts, setShowAlerts] = useState(false)
@@ -3271,6 +3273,18 @@ export default function App() {
                     🤝 Scan Peers BGP
                   </div>
                 )}
+                {(ctxMenu.node.device.device_type || '').toLowerCase() === 'olt' && (
+                  <div
+                    style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#22d3ee' }}
+                    onClick={() => {
+                      const d = ctxMenu.node.device!
+                      setCtxMenu(null)
+                      setOnuScanTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                    }}
+                  >
+                    📡 Buscar ONUs (PON)
+                  </div>
+                )}
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
                   onClick={() => {
@@ -3768,6 +3782,7 @@ export default function App() {
               onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
               onOpenSnmpWalk={(id, name, ip) => setSnmpWalkTarget({ id, name, ip })}
               onOpenBgpScan={(id, name, ip) => setBgpScanTarget({ id, name, ip })}
+              onOpenOnuScan={(id, name, ip) => setOnuScanTarget({ id, name, ip })}
             />
           )}
           {selectedLink != null && (
@@ -3805,6 +3820,7 @@ export default function App() {
               })()}
               onClose={() => setSelectedLinkId(null)}
               onChanged={reloadCurrentTopo}
+              onOpenOnuScan={(id, name, ip) => setOnuScanTarget({ id, name, ip })}
             />
           )}
           {selectedLag != null && (
@@ -4251,6 +4267,15 @@ export default function App() {
           deviceName={bgpScanTarget.name}
           deviceIp={bgpScanTarget.ip}
           onClose={() => setBgpScanTarget(null)}
+          onCreated={reloadCurrentTopo}
+        />
+      )}
+      {onuScanTarget && (
+        <OnuScanModal
+          deviceId={onuScanTarget.id}
+          deviceName={onuScanTarget.name}
+          deviceIp={onuScanTarget.ip}
+          onClose={() => setOnuScanTarget(null)}
           onCreated={reloadCurrentTopo}
         />
       )}
