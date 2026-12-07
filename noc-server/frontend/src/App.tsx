@@ -1403,6 +1403,19 @@ export default function App() {
               reloadCurrentTopo()
             })
           }}
+          onDeleteMap={(m) => {
+            if (!window.confirm(`Excluir o mapa "${m.name}"? Todos os nós/links posicionados nele serão removidos (os equipamentos continuam globais).`)) return
+            fetch(`/api/maps/${m.id}`, { method: 'DELETE' })
+              .then((r) => {
+                if (!r.ok) throw new Error()
+                if (activeMapId === m.id) {
+                  const next = maps.find((x) => x.id !== m.id)
+                  setActiveMapId(next ? next.id : null)
+                }
+                loadMaps()
+              })
+              .catch(() => window.alert('Erro ao excluir mapa'))
+          }}
           onOpenTenants={() => setShowTenants(true)}
           onAssignMapTenant={(mapId, tenantId) => {
             fetch(`/api/maps/${mapId}`, {

@@ -344,6 +344,7 @@ CREATE TABLE IF NOT EXISTS tenants (
     name        TEXT NOT NULL UNIQUE,
     description TEXT DEFAULT '',
     color       TEXT NOT NULL DEFAULT '#38bdf8',
+    parent_id   INTEGER REFERENCES tenants(id) ON DELETE SET NULL,
     created_at  INTEGER NOT NULL
 );
 

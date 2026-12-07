@@ -104,6 +104,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 
 				r.Post("/maps", s.handleCreateMap)
 				r.Patch("/maps/{mapID}", s.handleUpdateMap)
+				r.Delete("/maps/{mapID}", s.handleDeleteMap)
 				r.Put("/maps/{mapID}/alerts", s.handleSetMapAlerts)
 				r.Post("/maps/{mapID}/layers", s.handleCreateLayer)
 				r.Patch("/layers/{layerID}", s.handleUpdateLayer)
@@ -153,6 +154,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Delete("/users/{userID}", s.handleDeleteUser)
 
 				r.Post("/tenants", s.handleCreateTenant)
+				r.Put("/tenants/{tenantID}", s.handleUpdateTenant)
 				r.Put("/tenants/{tenantID}/maps", s.handleSetTenantMaps)
 				r.Delete("/tenants/{tenantID}", s.handleDeleteTenant)
 
@@ -466,6 +468,23 @@ func (s *Server) handleUpdateMap(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.Noc.Exec(`UPDATE maps SET tenant_id = NULL, updated_at = ? WHERE id = ?`, time.Now().Unix(), mapID)
 	} else if req.TenantID != nil {
 		_, _ = s.store.Noc.Exec(`UPDATE maps SET tenant_id = ?, updated_at = ? WHERE id = ?`, *req.TenantID, time.Now().Unix(), mapID)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil || mapID <= 0 {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	if !s.canAccessMap(r.Context(), mapID, true) {
+		writeErr(w, http.StatusForbidden, "sem permissão de escrita neste mapa")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`DELETE FROM maps WHERE id = ?`, mapID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -4271,7 +4290,7 @@ func (s *Server) handleDeleteDeviceType(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())
-	rows, err := s.store.Noc.Query(`SELECT id, name, description, color FROM tenants ORDER BY name ASC`)
+	rows, err := s.store.Noc.Query(`SELECT id, name, description, color, parent_id FROM tenants ORDER BY name ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -4280,7 +4299,12 @@ func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
 	out := make([]models.Tenant, 0)
 	for rows.Next() {
 		var t models.Tenant
-		if rows.Scan(&t.ID, &t.Name, &t.Description, &t.Color) == nil {
+		var parentID sql.NullInt64
+		if rows.Scan(&t.ID, &t.Name, &t.Description, &t.Color, &parentID) == nil {
+			if parentID.Valid {
+				v := parentID.Int64
+				t.ParentID = &v
+			}
 			if u != nil && !u.IsSuperuser {
 				if _, ok := u.Permissions[t.ID]; !ok {
 					continue
@@ -4297,6 +4321,7 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		Color       string `json:"color"`
+		ParentID    *int64 `json:"parent_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		writeErr(w, http.StatusBadRequest, "name é obrigatório")
@@ -4305,16 +4330,51 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 	if req.Color == "" {
 		req.Color = "#38bdf8"
 	}
+	if req.ParentID != nil && *req.ParentID <= 0 {
+		req.ParentID = nil
+	}
 	res, err := s.store.Noc.Exec(
-		`INSERT INTO tenants (name, description, color, created_at) VALUES (?, ?, ?, ?)`,
-		strings.TrimSpace(req.Name), req.Description, req.Color, time.Now().Unix(),
+		`INSERT INTO tenants (name, description, color, parent_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+		strings.TrimSpace(req.Name), req.Description, req.Color, req.ParentID, time.Now().Unix(),
 	)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	id, _ := res.LastInsertId()
-	writeJSON(w, http.StatusCreated, models.Tenant{ID: id, Name: strings.TrimSpace(req.Name), Description: req.Description, Color: req.Color})
+	writeJSON(w, http.StatusCreated, models.Tenant{ID: id, Name: strings.TrimSpace(req.Name), Description: req.Description, Color: req.Color, ParentID: req.ParentID})
+}
+
+func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "tenantID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "tenantID inválido")
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Color       string `json:"color"`
+		ParentID    *int64 `json:"parent_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, http.StatusBadRequest, "name é obrigatório")
+		return
+	}
+	if req.Color == "" {
+		req.Color = "#38bdf8"
+	}
+	if req.ParentID != nil && (*req.ParentID <= 0 || *req.ParentID == id) {
+		req.ParentID = nil
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE tenants SET name = ?, description = ?, color = ?, parent_id = ? WHERE id = ?`,
+		strings.TrimSpace(req.Name), req.Description, req.Color, req.ParentID, id,
+	); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ export interface TenantItem {
   name: string
   description: string
   color: string
+  parent_id?: number | null
 }
 
 interface MapRef {
@@ -30,6 +31,7 @@ interface Props {
   onSelectMap: (id: number) => void
   onCreateMap: () => void
   onRenameMap: (map: MapRef) => void
+  onDeleteMap: (map: MapRef) => void
   onOpenTenants: () => void
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onEditMapCoords: (map: MapRef) => void
@@ -57,6 +59,7 @@ export function Sidebar({
   onSelectMap,
   onCreateMap,
   onRenameMap,
+  onDeleteMap,
   onOpenTenants,
   onAssignMapTenant,
   onEditMapCoords,
@@ -224,16 +227,28 @@ export function Sidebar({
             </span>
           )}
           {active && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                onRenameMap(m)
-              }}
-              title="Renomear mapa"
-              style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, padding: '0 2px', flexShrink: 0 }}
-            >
-              ✎
-            </button>
+            <>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onRenameMap(m)
+                }}
+                title="Renomear mapa"
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, padding: '0 2px', flexShrink: 0 }}
+              >
+                ✎
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDeleteMap(m)
+                }}
+                title="Excluir mapa"
+                style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 11, padding: '0 2px', flexShrink: 0 }}
+              >
+                🗑
+              </button>
+            </>
           )}
         </span>
       </div>
@@ -322,52 +337,80 @@ export function Sidebar({
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
-        {tenants.map((ten) => {
-          const tMaps = filteredMaps.filter((m) => m.tenant_id === ten.id)
-          const key = `t_${ten.id}`
-          const isCollapsed = !filter.trim() && Boolean(collapsedTenants[key])
-          const tDown = tMaps.reduce((acc, m) => acc + (m.down_count || 0), 0)
-          return (
-            <div key={ten.id} style={{ marginBottom: 6 }}>
-              <button
-                type="button"
-                onClick={() => toggleTenantGroup(key)}
-                style={{
-                  width: '100%',
-                  background: 'transparent',
-                  border: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 6,
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  color: ten.color || '#38bdf8',
-                  padding: '4px 4px',
-                  textTransform: 'uppercase',
-                  cursor: 'pointer',
-                  borderRadius: 5,
-                  textAlign: 'left'
-                }}
-                title={isCollapsed ? 'Expandir tenant' : 'Recolher tenant'}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
-                  <span style={{ fontSize: 9, opacity: 0.8 }}>{isCollapsed ? '▸' : '▾'}</span>
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: ten.color || '#38bdf8', flexShrink: 0 }} />
-                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {ten.name} ({tMaps.length})
+        {(() => {
+          const visited = new Set<number>()
+          const countDownRec = (tid: number, seen = new Set<number>()): number => {
+            if (seen.has(tid)) return 0
+            seen.add(tid)
+            const direct = filteredMaps.filter((m) => m.tenant_id === tid).reduce((acc, m) => acc + (m.down_count || 0), 0)
+            const children = tenants.filter((t) => t.parent_id === tid)
+            return direct + children.reduce((acc, ch) => acc + countDownRec(ch.id, seen), 0)
+          }
+          const countMapsRec = (tid: number, seen = new Set<number>()): number => {
+            if (seen.has(tid)) return 0
+            seen.add(tid)
+            const direct = filteredMaps.filter((m) => m.tenant_id === tid).length
+            const children = tenants.filter((t) => t.parent_id === tid)
+            return direct + children.reduce((acc, ch) => acc + countMapsRec(ch.id, seen), 0)
+          }
+          const renderTenantNode = (ten: TenantItem, depth: number): React.ReactNode => {
+            if (visited.has(ten.id)) return null
+            visited.add(ten.id)
+            const tMaps = filteredMaps.filter((m) => m.tenant_id === ten.id)
+            const childTenants = tenants.filter((t) => t.parent_id === ten.id)
+            const key = `t_${ten.id}`
+            const isCollapsed = !filter.trim() && Boolean(collapsedTenants[key])
+            const tDown = countDownRec(ten.id)
+            const totalMaps = countMapsRec(ten.id)
+            return (
+              <div key={ten.id} style={{ marginBottom: 4, paddingLeft: depth > 0 ? 10 : 0 }}>
+                <button
+                  type="button"
+                  onClick={() => toggleTenantGroup(key)}
+                  style={{
+                    width: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    color: ten.color || '#38bdf8',
+                    padding: '4px 4px',
+                    textTransform: 'uppercase',
+                    cursor: 'pointer',
+                    borderRadius: 5,
+                    textAlign: 'left'
+                  }}
+                  title={isCollapsed ? 'Expandir tenant' : 'Recolher tenant'}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                    <span style={{ fontSize: 9, opacity: 0.8 }}>{isCollapsed ? '▸' : '▾'}</span>
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: ten.color || '#38bdf8', flexShrink: 0 }} />
+                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {ten.name} ({totalMaps})
+                    </span>
                   </span>
-                </span>
-                {tDown > 0 && (
-                  <span style={{ background: '#ef4444', color: '#fff', borderRadius: 10, padding: '0 5px', fontSize: 9, fontWeight: 700, lineHeight: '14px', flexShrink: 0 }}>
-                    {tDown}
-                  </span>
+                  {tDown > 0 && (
+                    <span style={{ background: '#ef4444', color: '#fff', borderRadius: 10, padding: '0 5px', fontSize: 9, fontWeight: 700, lineHeight: '14px', flexShrink: 0 }}>
+                      {tDown}
+                    </span>
+                  )}
+                </button>
+                {!isCollapsed && (
+                  <>
+                    {tMaps.map(renderMapRow)}
+                    {childTenants.map((ch) => renderTenantNode(ch, depth + 1))}
+                  </>
                 )}
-              </button>
-              {!isCollapsed && tMaps.map(renderMapRow)}
-            </div>
-          )
-        })}
+              </div>
+            )
+          }
+          const roots = tenants.filter((t) => !t.parent_id || !tenants.some((p) => p.id === t.parent_id))
+          return roots.map((r) => renderTenantNode(r, 0))
+        })()}
 
         {tenants.length > 0 && generalMaps.length > 0 ? (() => {
           const isCollapsed = !filter.trim() && Boolean(collapsedTenants['general'])

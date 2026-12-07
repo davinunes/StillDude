@@ -46,6 +46,7 @@ type Tenant struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Color       string `json:"color"`
+	ParentID    *int64 `json:"parent_id"`
 }
 
 // MapLayer representa uma camada visual dentro de um mapa (ex: Física, Lógica).
