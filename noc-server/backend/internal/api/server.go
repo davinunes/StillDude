@@ -79,6 +79,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/metrics/sparkline", s.handleSparkline)
 			r.Get("/metrics/series", s.handleMetricSeries)
 			r.Get("/channels", s.handleListChannels)
+			r.Get("/maps/{mapID}/alerts", s.handleGetMapAlerts)
 			r.Get("/ssh-keys", s.handleListSSHKeys)
 			r.Get("/probes", s.handleListProbes)
 			r.Get("/notes", s.handleListNotes)
@@ -99,6 +100,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 
 				r.Post("/maps", s.handleCreateMap)
 				r.Patch("/maps/{mapID}", s.handleUpdateMap)
+				r.Put("/maps/{mapID}/alerts", s.handleSetMapAlerts)
 				r.Post("/maps/{mapID}/layers", s.handleCreateLayer)
 				r.Patch("/layers/{layerID}", s.handleUpdateLayer)
 				r.Delete("/layers/{layerID}", s.handleDeleteLayer)
@@ -156,6 +158,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Delete("/channels/{channelID}", s.handleDeleteChannel)
 				r.Post("/channels/{channelID}/test", s.handleTestChannel)
 				r.Patch("/channels/{channelID}/toggle", s.handleToggleChannel)
+				r.Patch("/channels/{channelID}/toggle-global", s.handleToggleChannelGlobal)
 				r.Post("/ssh-keys", s.handleCreateSSHKey)
 				r.Delete("/ssh-keys/{keyID}", s.handleDeleteSSHKey)
 				r.Post("/probes", s.handleCreateProbe)
@@ -355,6 +358,7 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())
 	rows, err := s.store.Noc.Query(`
 		SELECT m.id, m.name, m.description, m.parent_map_id, m.tenant_id, m.latitude, m.longitude, m.viewport_x, m.viewport_y, m.viewport_zoom,
+		       COALESCE(NULLIF(m.alert_mode, ''), 'inherit'),
 		       (SELECT COUNT(DISTINCT mn.device_id) FROM map_nodes mn WHERE mn.map_id = m.id AND mn.device_id IS NOT NULL) AS device_count,
 		       (SELECT COUNT(DISTINCT d.id) FROM map_nodes mn JOIN devices d ON d.id = mn.device_id WHERE mn.map_id = m.id AND d.status = 'down' AND d.enabled = 1) AS down_count
 		FROM maps m ORDER BY m.id ASC`)
@@ -367,7 +371,7 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 	maps := make([]models.Map, 0)
 	for rows.Next() {
 		var m models.Map
-		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.Latitude, &m.Longitude, &m.ViewportX, &m.ViewportY, &m.ViewportZoom, &m.DeviceCount, &m.DownCount); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Description, &m.ParentMapID, &m.TenantID, &m.Latitude, &m.Longitude, &m.ViewportX, &m.ViewportY, &m.ViewportZoom, &m.AlertMode, &m.DeviceCount, &m.DownCount); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -437,6 +441,69 @@ func (s *Server) handleUpdateMap(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.Noc.Exec(`UPDATE maps SET tenant_id = ?, updated_at = ? WHERE id = ?`, *req.TenantID, time.Now().Unix(), mapID)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGetMapAlerts(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil || mapID <= 0 {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	if !s.canAccessMap(r.Context(), mapID, false) {
+		writeErr(w, http.StatusForbidden, "sem permissão para visualizar este mapa")
+		return
+	}
+	var mode string
+	if err := s.store.Noc.QueryRow(`SELECT COALESCE(NULLIF(alert_mode, ''), 'inherit') FROM maps WHERE id = ?`, mapID).Scan(&mode); err != nil {
+		writeErr(w, http.StatusNotFound, "mapa não encontrado")
+		return
+	}
+	ids := make([]int64, 0)
+	if rows, rerr := s.store.Noc.Query(`SELECT channel_id FROM map_alert_channels WHERE map_id = ? ORDER BY channel_id`, mapID); rerr == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var cid int64
+			if rows.Scan(&cid) == nil {
+				ids = append(ids, cid)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alert_mode": mode, "channel_ids": ids})
+}
+
+func (s *Server) handleSetMapAlerts(w http.ResponseWriter, r *http.Request) {
+	mapID, err := strconv.ParseInt(chi.URLParam(r, "mapID"), 10, 64)
+	if err != nil || mapID <= 0 {
+		writeErr(w, http.StatusBadRequest, "mapID inválido")
+		return
+	}
+	if !s.canAccessMap(r.Context(), mapID, true) {
+		writeErr(w, http.StatusForbidden, "sem permissão de escrita neste mapa")
+		return
+	}
+	var req struct {
+		AlertMode  string  `json:"alert_mode"`
+		ChannelIDs []int64 `json:"channel_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	if req.AlertMode != "inherit" && req.AlertMode != "custom" && req.AlertMode != "disabled" {
+		req.AlertMode = "inherit"
+	}
+	_, err = s.store.Noc.Exec(`UPDATE maps SET alert_mode = ?, updated_at = ? WHERE id = ?`, req.AlertMode, time.Now().Unix(), mapID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM map_alert_channels WHERE map_id = ?`, mapID)
+	if req.AlertMode == "custom" {
+		for _, cid := range req.ChannelIDs {
+			_, _ = s.store.Noc.Exec(`INSERT OR IGNORE INTO map_alert_channels (map_id, channel_id) VALUES (?, ?)`, mapID, cid)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alert_mode": req.AlertMode})
 }
 
 func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
@@ -1407,11 +1474,11 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	var enabledInt, webHTTPSInt int
 	err = s.store.Noc.QueryRow(`
 		SELECT id, name, primary_ip, device_type, vendor, model, serial_number, location, notes,
-		       snmp_profile_id, tenant_id, latitude, longitude, poll_interval_s, COALESCE(NULLIF(fail_threshold, 0), 3), enabled, ssh_port, winbox_port, web_port, web_https,
+		       snmp_profile_id, tenant_id, latitude, longitude, poll_interval_s, COALESCE(NULLIF(fail_threshold, 0), 3), enabled, COALESCE(NULLIF(alert_mode, ''), 'inherit'), ssh_port, winbox_port, web_port, web_https,
 		       status, last_seen_at, latency_ms, packet_loss
 		FROM devices WHERE id = ?`, devID,
 	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location, &d.Notes,
-		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &enabledInt, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
+		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &enabledInt, &d.AlertMode, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
 		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
@@ -1462,14 +1529,26 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		keyIDVal = nil
 	}
 
+	alertChannelIDs := make([]int64, 0)
+	if aRows, aerr := s.store.Noc.Query(`SELECT channel_id FROM device_alert_channels WHERE device_id = ? ORDER BY channel_id`, devID); aerr == nil {
+		defer aRows.Close()
+		for aRows.Next() {
+			var cid int64
+			if aRows.Scan(&cid) == nil {
+				alertChannelIDs = append(alertChannelIDs, cid)
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"device":           d,
-		"username":         username,
-		"has_password":     hasPass,
-		"has_ssh_key":      hasKey,
-		"ssh_key_id":       keyIDVal,
-		"vault_restricted": !vaultAllowed,
-		"maps":             mapNames,
+		"device":            d,
+		"username":          username,
+		"has_password":      hasPass,
+		"has_ssh_key":       hasKey,
+		"ssh_key_id":        keyIDVal,
+		"vault_restricted":  !vaultAllowed,
+		"maps":              mapNames,
+		"alert_channel_ids": alertChannelIDs,
 	})
 }
 
@@ -1494,8 +1573,10 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		TenantID      *int64   `json:"tenant_id"`
 		Latitude      *float64 `json:"latitude"`
 		Longitude     *float64 `json:"longitude"`
-		Enabled       *bool    `json:"enabled"`
-		SSHPort       int    `json:"ssh_port"`
+		Enabled         *bool    `json:"enabled"`
+		AlertMode       string   `json:"alert_mode"`
+		AlertChannelIDs []int64  `json:"alert_channel_ids"`
+		SSHPort         int      `json:"ssh_port"`
 		WinboxPort    int    `json:"winbox_port"`
 		WebPort       int    `json:"web_port"`
 		WebHTTPS      bool   `json:"web_https"`
@@ -1533,17 +1614,39 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		webHTTPSInt = 1
 	}
 
-	_, err = s.store.Noc.Exec(`
-		UPDATE devices
-		SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
-		    poll_interval_s = ?, fail_threshold = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
-		WHERE id = ?`,
-		req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
-		req.PollIntervalS, req.FailThreshold, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
-	)
+	if req.AlertMode != "inherit" && req.AlertMode != "custom" && req.AlertMode != "disabled" {
+		req.AlertMode = ""
+	}
+	if req.AlertMode != "" {
+		_, err = s.store.Noc.Exec(`
+			UPDATE devices
+			SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
+			    poll_interval_s = ?, fail_threshold = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, alert_mode = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
+			WHERE id = ?`,
+			req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
+			req.PollIntervalS, req.FailThreshold, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.AlertMode, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
+		)
+	} else {
+		_, err = s.store.Noc.Exec(`
+			UPDATE devices
+			SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
+			    poll_interval_s = ?, fail_threshold = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
+			WHERE id = ?`,
+			req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
+			req.PollIntervalS, req.FailThreshold, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
+		)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.AlertMode != "" {
+		_, _ = s.store.Noc.Exec(`DELETE FROM device_alert_channels WHERE device_id = ?`, devID)
+		if req.AlertMode == "custom" {
+			for _, cid := range req.AlertChannelIDs {
+				_, _ = s.store.Noc.Exec(`INSERT OR IGNORE INTO device_alert_channels (device_id, channel_id) VALUES (?, ?)`, devID, cid)
+			}
+		}
 	}
 
 	if s.canUseVault(r.Context()) && (req.Username != "" || req.Password != "" || req.SSHKey != "" || req.SSHKeyID != nil) {
@@ -2299,7 +2402,7 @@ func (s *Server) handleCreateSNMPProfile(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.Noc.Query(`SELECT id, name, channel_type, method, body_template, enabled FROM notification_channels ORDER BY id DESC`)
+	rows, err := s.store.Noc.Query(`SELECT id, name, channel_type, method, body_template, enabled, COALESCE(is_global, 1) FROM notification_channels ORDER BY id DESC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -2307,9 +2410,9 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	out := make([]map[string]any, 0)
 	for rows.Next() {
-		var id, en int64
+		var id, en, isGlob int64
 		var name, cType, method, body string
-		if rows.Scan(&id, &name, &cType, &method, &body, &en) == nil {
+		if rows.Scan(&id, &name, &cType, &method, &body, &en, &isGlob) == nil {
 			out = append(out, map[string]any{
 				"id":            id,
 				"name":          name,
@@ -2317,6 +2420,7 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 				"method":        method,
 				"body_template": body,
 				"enabled":       en == 1,
+				"is_global":     isGlob == 1,
 			})
 		}
 	}
@@ -2329,6 +2433,7 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		ChannelType  string `json:"channel_type"`
 		URL          string `json:"url"`
 		BodyTemplate string `json:"body_template"`
+		IsGlobal     *bool  `json:"is_global"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" || req.URL == "" {
 		writeErr(w, http.StatusBadRequest, "name e url são obrigatórios")
@@ -2340,14 +2445,18 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	if req.BodyTemplate == "" {
 		req.BodyTemplate = `{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","message":"{{.Message}}"}`
 	}
+	isGlob := 1
+	if req.IsGlobal != nil && !*req.IsGlobal {
+		isGlob = 0
+	}
 	urlEnc, err := s.cipher.Encrypt([]byte(req.URL))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "erro ao criptografar URL")
 		return
 	}
 	res, err := s.store.Noc.Exec(
-		`INSERT INTO notification_channels (name, channel_type, url_enc, method, body_template, enabled) VALUES (?, ?, ?, 'POST', ?, 1)`,
-		req.Name, req.ChannelType, urlEnc, req.BodyTemplate,
+		`INSERT INTO notification_channels (name, channel_type, url_enc, method, body_template, enabled, is_global) VALUES (?, ?, ?, 'POST', ?, 1, ?)`,
+		req.Name, req.ChannelType, urlEnc, req.BodyTemplate, isGlob,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -2368,6 +2477,7 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		ChannelType  string `json:"channel_type"`
 		URL          string `json:"url"`
 		BodyTemplate string `json:"body_template"`
+		IsGlobal     *bool  `json:"is_global"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		writeErr(w, http.StatusBadRequest, "name é obrigatório")
@@ -2399,6 +2509,13 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+	}
+	if req.IsGlobal != nil {
+		isGlob := 0
+		if *req.IsGlobal {
+			isGlob = 1
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE notification_channels SET is_global = ? WHERE id = ?`, isGlob, id)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -3369,6 +3486,16 @@ func (s *Server) handleToggleChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = s.store.Noc.Exec(`UPDATE notification_channels SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?`, id)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleToggleChannelGlobal(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "channelID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "channelID inválido")
+		return
+	}
+	_, _ = s.store.Noc.Exec(`UPDATE notification_channels SET is_global = CASE WHEN COALESCE(is_global, 1) = 1 THEN 0 ELSE 1 END WHERE id = ?`, id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

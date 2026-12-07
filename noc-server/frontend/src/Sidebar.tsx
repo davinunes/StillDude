@@ -15,6 +15,7 @@ interface MapRef {
   longitude?: number | null
   device_count?: number
   down_count?: number
+  alert_mode?: 'inherit' | 'custom' | 'disabled'
 }
 
 interface Props {
@@ -32,6 +33,7 @@ interface Props {
   onOpenTenants: () => void
   onAssignMapTenant: (mapId: number, tenantId: number | null) => void
   onEditMapCoords: (map: MapRef) => void
+  onEditMapAlerts: (map: MapRef) => void
   onOpenAlerts: () => void
   onOpenDevices: () => void
   onOpenOutages: () => void
@@ -58,6 +60,7 @@ export function Sidebar({
   onOpenTenants,
   onAssignMapTenant,
   onEditMapCoords,
+  onEditMapAlerts,
   onOpenAlerts,
   onOpenDevices,
   onOpenOutages,
@@ -364,6 +367,23 @@ export function Sidebar({
             📍 {activeMap.latitude != null && activeMap.longitude != null
               ? `${activeMap.latitude.toFixed(4)}, ${activeMap.longitude.toFixed(4)}`
               : 'Definir Lat/Lng do Mapa'}
+          </button>
+          <button
+            onClick={() => onEditMapAlerts(activeMap)}
+            style={{
+              width: '100%',
+              marginTop: 5,
+              textAlign: 'left',
+              background: 'var(--noc-input, #0f172a)',
+              color: activeMap.alert_mode === 'disabled' ? '#fca5a5' : activeMap.alert_mode === 'custom' ? '#d8b4fe' : 'var(--noc-muted, #94a3b8)',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 5,
+              padding: '4px 6px',
+              fontSize: 10.5,
+              cursor: 'pointer'
+            }}
+          >
+            🔔 Alertas: {activeMap.alert_mode === 'disabled' ? 'Desativado' : activeMap.alert_mode === 'custom' ? 'Personalizado' : 'Herdar Global'}
           </button>
         </div>
       )}

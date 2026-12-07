@@ -20,6 +20,7 @@ interface DeviceDetail {
   poll_interval_s: number
   fail_threshold?: number
   enabled: boolean
+  alert_mode?: 'inherit' | 'custom' | 'disabled'
   ssh_port: number
   winbox_port: number
   web_port: number
@@ -108,6 +109,8 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
   const [allProbes, setAllProbes] = useState<ProbeCatalog[]>([])
   const [devProbes, setDevProbes] = useState<DeviceProbe[]>([])
   const [selectedProbeId, setSelectedProbeId] = useState<number | ''>('')
+  const [channelsList, setChannelsList] = useState<{ id: number; name: string; channel_type: string; enabled: boolean }[]>([])
+  const [alertChannelIds, setAlertChannelIds] = useState<number[]>([])
   const [hasPass, setHasPass] = useState(false)
   const [hasKey, setHasKey] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -137,6 +140,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
     fetch('/api/device-types').then((r) => r.json()).then((d) => setDevTypesList(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/tools').then((r) => r.json()).then((d) => setToolsList(Array.isArray(d) ? d : [])).catch(() => {})
     fetch('/api/probes').then((r) => r.json()).then((d) => setAllProbes(d || [])).catch(() => {})
+    fetch('/api/channels').then((r) => r.json()).then((d) => setChannelsList(Array.isArray(d) ? d : [])).catch(() => {})
     loadDevProbes()
     fetch(`/api/devices/${deviceId}`)
       .then((r) => r.json())
@@ -147,6 +151,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         setHasKey(Boolean(res.has_ssh_key))
         setSshKeyId(res.ssh_key_id || 0)
         setMaps(res.maps || [])
+        setAlertChannelIds(Array.isArray(res.alert_channel_ids) ? res.alert_channel_ids : [])
       })
       .catch(() => setMsg('Erro ao carregar device'))
   }, [deviceId])
@@ -167,6 +172,8 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...dev,
+        alert_mode: dev.alert_mode || 'inherit',
+        alert_channel_ids: dev.alert_mode === 'custom' ? alertChannelIds : [],
         username,
         password,
         ssh_key: sshKey,
@@ -564,6 +571,44 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
 
       <label style={labelStyle}>Notas / Detalhes Técnicos</label>
       <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
+
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+        <strong style={{ fontSize: 12, color: '#fbbf24' }}>🔔 Notificações & Alertas</strong>
+        <label style={labelStyle}>Regra de Disparo deste Dispositivo</label>
+        <select
+          style={inputStyle}
+          value={dev.alert_mode || 'inherit'}
+          onChange={(e) => setDev({ ...dev, alert_mode: e.target.value as 'inherit' | 'custom' | 'disabled' })}
+        >
+          <option value="inherit">🗺 Herdar dos Mapas / Global (Padrão)</option>
+          <option value="custom">🎯 Personalizado (escolher canais abaixo)</option>
+          <option value="disabled">🔕 Silenciado (Não disparar alertas)</option>
+        </select>
+        {(dev.alert_mode || 'inherit') === 'custom' && (
+          <div style={{ background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: 8, marginTop: 6, maxHeight: 150, overflowY: 'auto' }}>
+            {channelsList.length === 0 ? (
+              <div style={{ fontSize: 11, color: '#64748b' }}>Nenhum canal cadastrado em Alertas Globais.</div>
+            ) : (
+              channelsList.map((ch) => (
+                <label key={ch.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', fontSize: 11, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={alertChannelIds.includes(ch.id)}
+                    onChange={() =>
+                      setAlertChannelIds((prev) =>
+                        prev.includes(ch.id) ? prev.filter((x) => x !== ch.id) : [...prev, ch.id]
+                      )
+                    }
+                  />
+                  <span>{ch.name}</span>
+                  <span style={{ fontSize: 9.5, color: '#64748b' }}>({ch.channel_type.toUpperCase()})</span>
+                  {!ch.enabled && <span style={{ fontSize: 9, color: '#fca5a5' }}>[PAUSADO]</span>}
+                </label>
+              ))
+            )}
+          </div>
+        )}
+      </div>
 
       <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
         <strong style={{ fontSize: 12, color: '#38bdf8' }}>Serviços / Probes (por Dispositivo)</strong>

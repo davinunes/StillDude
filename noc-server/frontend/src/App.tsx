@@ -19,6 +19,7 @@ import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { ProbesModal } from './ProbesModal'
 import { SnmpWalkModal } from './SnmpWalkModal'
+import { MapAlertsModal } from './MapAlertsModal'
 import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
 import { LoginModal, AuthUser } from './LoginModal'
 import { UsersModal } from './UsersModal'
@@ -40,6 +41,7 @@ interface NocMap {
   longitude?: number | null
   device_count?: number
   down_count?: number
+  alert_mode?: 'inherit' | 'custom' | 'disabled'
 }
 
 interface MapLayer {
@@ -244,6 +246,7 @@ export default function App() {
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[]; probeLabels?: { name: string; value: string; status: string }[] } | null>(null)
   const [showProbesModal, setShowProbesModal] = useState(false)
   const [snmpWalkTarget, setSnmpWalkTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [mapAlertsTarget, setMapAlertsTarget] = useState<{ id: number; name: string } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
   const [showDevicesModal, setShowDevicesModal] = useState(false)
   const [showOutagesModal, setShowOutagesModal] = useState(false)
@@ -1379,6 +1382,7 @@ export default function App() {
               body: JSON.stringify({ latitude: pair.lat, longitude: pair.lng })
             }).then(() => loadMaps())
           }}
+          onEditMapAlerts={(m) => setMapAlertsTarget({ id: m.id, name: m.name })}
           onOpenAlerts={() => setShowAlerts(true)}
           onOpenDevices={() => setShowDevicesModal(true)}
           onOpenOutages={() => setShowOutagesModal(true)}
@@ -3961,6 +3965,17 @@ export default function App() {
           deviceIp={snmpWalkTarget.ip}
           onClose={() => setSnmpWalkTarget(null)}
           onServiceCreated={reloadCurrentTopo}
+        />
+      )}
+      {mapAlertsTarget && (
+        <MapAlertsModal
+          mapId={mapAlertsTarget.id}
+          mapName={mapAlertsTarget.name}
+          onClose={() => setMapAlertsTarget(null)}
+          onSaved={() => {
+            loadMaps()
+            reloadCurrentTopo()
+          }}
         />
       )}
       {soundToast && (

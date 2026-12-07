@@ -59,9 +59,113 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	return out
 }
 
+// resolveAlertChannels resolve os IDs de canais ativos que devem disparar para o dispositivo,
+// seguindo a precedência: Device (mais específico) -> Mapas (união dos mapas onde o device está) -> Global.
+func (m *Manager) resolveAlertChannels(deviceID int64) map[int64]bool {
+	allowed := make(map[int64]bool)
+
+	var devMode string
+	if err := m.store.Noc.QueryRow(`SELECT COALESCE(NULLIF(alert_mode, ''), 'inherit') FROM devices WHERE id = ?`, deviceID).Scan(&devMode); err != nil {
+		return allowed
+	}
+
+	switch devMode {
+	case "disabled":
+		return allowed
+	case "custom":
+		rows, err := m.store.Noc.Query(`
+			SELECT dc.channel_id
+			FROM device_alert_channels dc
+			JOIN notification_channels nc ON nc.id = dc.channel_id
+			WHERE dc.device_id = ? AND nc.enabled = 1`, deviceID)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var cid int64
+				if rows.Scan(&cid) == nil {
+					allowed[cid] = true
+				}
+			}
+		}
+		return allowed
+	}
+
+	// devMode == "inherit": verifica os mapas onde o device aparece (devices são globais).
+	type mapMode struct {
+		id   int64
+		mode string
+	}
+	var devMaps []mapMode
+	if mRows, err := m.store.Noc.Query(`
+		SELECT DISTINCT m.id, COALESCE(NULLIF(m.alert_mode, ''), 'inherit')
+		FROM map_nodes mn
+		JOIN maps m ON m.id = mn.map_id
+		WHERE mn.device_id = ?`, deviceID); err == nil {
+		for mRows.Next() {
+			var mm mapMode
+			if mRows.Scan(&mm.id, &mm.mode) == nil {
+				devMaps = append(devMaps, mm)
+			}
+		}
+		_ = mRows.Close()
+	}
+
+	addGlobal := func() {
+		gRows, err := m.store.Noc.Query(`SELECT id FROM notification_channels WHERE enabled = 1 AND COALESCE(is_global, 1) = 1`)
+		if err == nil {
+			defer gRows.Close()
+			for gRows.Next() {
+				var cid int64
+				if gRows.Scan(&cid) == nil {
+					allowed[cid] = true
+				}
+			}
+		}
+	}
+
+	if len(devMaps) == 0 {
+		addGlobal()
+		return allowed
+	}
+
+	needGlobal := false
+	for _, mm := range devMaps {
+		switch mm.mode {
+		case "disabled":
+			// Desativado neste mapa; outro mapa ativo ainda pode acionar o device.
+		case "custom":
+			cRows, err := m.store.Noc.Query(`
+				SELECT mc.channel_id
+				FROM map_alert_channels mc
+				JOIN notification_channels nc ON nc.id = mc.channel_id
+				WHERE mc.map_id = ? AND nc.enabled = 1`, mm.id)
+			if err == nil {
+				for cRows.Next() {
+					var cid int64
+					if cRows.Scan(&cid) == nil {
+						allowed[cid] = true
+					}
+				}
+				_ = cRows.Close()
+			}
+		default: // "inherit"
+			needGlobal = true
+		}
+	}
+	if needGlobal {
+		addGlobal()
+	}
+	return allowed
+}
+
 func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg string) {
 	var devName, devIP, notes string
 	if err := m.store.Noc.QueryRow(`SELECT name, primary_ip, notes FROM devices WHERE id = ?`, deviceID).Scan(&devName, &devIP, &notes); err != nil {
+		return
+	}
+
+	allowed := m.resolveAlertChannels(deviceID)
+	if len(allowed) == 0 {
 		return
 	}
 
@@ -80,6 +184,9 @@ func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg s
 		var cType, method, body string
 		var urlEnc []byte
 		if rows.Scan(&id, &cType, &urlEnc, &method, &body) != nil {
+			continue
+		}
+		if !allowed[id] {
 			continue
 		}
 		dec, derr := m.cipher.Decrypt(urlEnc)

@@ -6,6 +6,7 @@ interface Channel {
   channel_type: string
   body_template: string
   enabled: boolean
+  is_global?: boolean
 }
 
 interface Props {
@@ -23,6 +24,7 @@ export function AlertsModal({ onClose }: Props) {
   const [tgText, setTgText] = useState(defaultTgText)
   const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
   const [editingId, setEditingId] = useState<number | null>(null)
+  const [isGlobal, setIsGlobal] = useState(true)
   const [msg, setMsg] = useState<string | null>(null)
 
   const load = () => {
@@ -35,6 +37,7 @@ export function AlertsModal({ onClose }: Props) {
     setName('')
     setUrl('')
     setChatId('')
+    setIsGlobal(true)
     setTgText(defaultTgText)
     setBody('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
   }
@@ -43,6 +46,7 @@ export function AlertsModal({ onClose }: Props) {
     setEditingId(ch.id)
     setName(ch.name)
     setUrl('')
+    setIsGlobal(ch.is_global !== false)
     const t = ch.channel_type === 'telegram' ? 'telegram' : 'webhook'
     setCType(t)
     if (t === 'telegram') {
@@ -76,7 +80,7 @@ export function AlertsModal({ onClose }: Props) {
     fetch(endpoint, {
       method,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim(), channel_type: cType, url: url.trim(), body_template: finalBody })
+      body: JSON.stringify({ name: name.trim(), channel_type: cType, url: url.trim(), body_template: finalBody, is_global: isGlobal })
     })
       .then((r) => {
         if (!r.ok) throw new Error()
@@ -132,9 +136,14 @@ export function AlertsModal({ onClose }: Props) {
           <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 6, boxSizing: 'border-box', fontFamily: 'monospace' }} />
         )}
 
-        <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 10, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 8, lineHeight: 1.5 }}>
           Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.ProbeName}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
         </div>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 11.5, cursor: 'pointer', color: '#e2e8f0' }}>
+          <input type="checkbox" checked={isGlobal} onChange={(e) => setIsGlobal(e.target.checked)} />
+          <span>🌐 Disparo Global padrão <span style={{ color: '#94a3b8', fontSize: 10.5 }}>(desmarque para usar apenas em Mapas/Devices específicos)</span></span>
+        </label>
 
         <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
           <button onClick={submit} style={{ flex: 1, background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer' }}>
@@ -159,10 +168,20 @@ export function AlertsModal({ onClose }: Props) {
                   <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, marginLeft: 4, background: ch.enabled ? '#14532d' : '#1e293b', color: ch.enabled ? '#86efac' : '#94a3b8' }}>
                     {ch.enabled ? 'ATIVO' : 'INATIVO'}
                   </span>
+                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, marginLeft: 4, background: ch.is_global !== false ? '#0c4a6e' : '#3b0764', color: ch.is_global !== false ? '#7dd3fc' : '#d8b4fe' }}>
+                    {ch.is_global !== false ? '🌐 GLOBAL' : '🎯 SÓ VINCULADO'}
+                  </span>
                 </div>
                 <div style={{ fontSize: 10, color: '#64748b' }}>{ch.channel_type.toUpperCase()}</div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <button
+                  onClick={() => fetch(`/api/channels/${ch.id}/toggle-global`, { method: 'PATCH' }).then(load)}
+                  title="Alternar se este canal dispara no Global padrão ou apenas quando vinculado a Mapa/Device"
+                  style={{ background: '#1e293b', color: '#7dd3fc', border: '1px solid #334155', borderRadius: 5, padding: '4px 7px', fontSize: 10.5, cursor: 'pointer' }}
+                >
+                  {ch.is_global !== false ? 'Restringir' : 'Tornar Global'}
+                </button>
                 <button
                   onClick={() => startEdit(ch)}
                   style={{ background: '#1e293b', color: '#c4b5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}

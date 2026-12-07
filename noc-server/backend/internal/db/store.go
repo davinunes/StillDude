@@ -84,6 +84,11 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN fail_threshold INTEGER NOT NULL DEFAULT 3`)
 	_, _ = nocDB.Exec(`ALTER TABLE device_probes ADD COLUMN interval_s INTEGER NOT NULL DEFAULT 0`)
 	_, _ = nocDB.Exec(`ALTER TABLE device_probes ADD COLUMN fail_threshold INTEGER NOT NULL DEFAULT 3`)
+	_, _ = nocDB.Exec(`ALTER TABLE notification_channels ADD COLUMN is_global INTEGER NOT NULL DEFAULT 1`)
+	_, _ = nocDB.Exec(`ALTER TABLE maps ADD COLUMN alert_mode TEXT NOT NULL DEFAULT 'inherit'`)
+	_, _ = nocDB.Exec(`ALTER TABLE devices ADD COLUMN alert_mode TEXT NOT NULL DEFAULT 'inherit'`)
+	_, _ = nocDB.Exec(`CREATE TABLE IF NOT EXISTS map_alert_channels (map_id INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE, channel_id INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE, PRIMARY KEY (map_id, channel_id))`)
+	_, _ = nocDB.Exec(`CREATE TABLE IF NOT EXISTS device_alert_channels (device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE, channel_id INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE, PRIMARY KEY (device_id, channel_id))`)
 	// Migração automática e idempotente: promove links legados para cabos globais mantendo os mesmos IDs (preserva metrics.db)
 	_, _ = nocDB.Exec(`INSERT OR IGNORE INTO cables (id, master_device_id, slave_device_id, src_if_index, src_if_name, dst_if_name, link_type, speed_mbps, ddm_enabled, ddm_vendor, rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at)
 		SELECT id, master_device_id, slave_device_id, src_if_index, COALESCE(src_if_name, ''), COALESCE(dst_if_name, ''), link_type, speed_mbps, ddm_enabled, COALESCE(ddm_vendor, 'auto'), rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at

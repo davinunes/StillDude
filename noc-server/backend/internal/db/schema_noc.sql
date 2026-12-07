@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS devices (
     snmp_profile_id INTEGER REFERENCES snmp_profiles(id) ON DELETE SET NULL,
     poll_interval_s INTEGER NOT NULL DEFAULT 10,
     enabled         INTEGER NOT NULL DEFAULT 1,
+    alert_mode      TEXT NOT NULL DEFAULT 'inherit', -- inherit | custom | disabled
 
     -- Portas de acesso rápido / ferramentas
     ssh_port        INTEGER NOT NULL DEFAULT 22,
@@ -101,6 +102,7 @@ CREATE TABLE IF NOT EXISTS maps (
     viewport_x      REAL NOT NULL DEFAULT 0,
     viewport_y      REAL NOT NULL DEFAULT 0,
     viewport_zoom   REAL NOT NULL DEFAULT 1.0,
+    alert_mode      TEXT NOT NULL DEFAULT 'inherit', -- inherit | custom | disabled
     legacy_dude_id  INTEGER,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
@@ -260,7 +262,20 @@ CREATE TABLE IF NOT EXISTS notification_channels (
     method          TEXT NOT NULL DEFAULT 'POST',
     headers_json    TEXT NOT NULL DEFAULT '{}',
     body_template   TEXT NOT NULL DEFAULT '{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","message":"{{.Message}}"}',
-    enabled         INTEGER NOT NULL DEFAULT 1
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    is_global       INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS map_alert_channels (
+    map_id      INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+    channel_id  INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+    PRIMARY KEY (map_id, channel_id)
+);
+
+CREATE TABLE IF NOT EXISTS device_alert_channels (
+    device_id   INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    channel_id  INTEGER NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+    PRIMARY KEY (device_id, channel_id)
 );
 
 CREATE TABLE IF NOT EXISTS alert_rules (

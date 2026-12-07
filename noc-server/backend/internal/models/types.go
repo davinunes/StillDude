@@ -25,6 +25,7 @@ type Device struct {
 	PollIntervalS int      `json:"poll_interval_s"`
 	FailThreshold int      `json:"fail_threshold"`
 	Enabled       bool     `json:"enabled"`
+	AlertMode     string   `json:"alert_mode"`
 	SSHPort       int      `json:"ssh_port"`
 	WinboxPort    int      `json:"winbox_port"`
 	WebPort       int      `json:"web_port"`
@@ -68,6 +69,7 @@ type Map struct {
 	ViewportX    float64 `json:"viewport_x"`
 	ViewportY    float64 `json:"viewport_y"`
 	ViewportZoom float64 `json:"viewport_zoom"`
+	AlertMode    string  `json:"alert_mode"`
 	DeviceCount  int     `json:"device_count"`
 	DownCount    int     `json:"down_count"`
 }
