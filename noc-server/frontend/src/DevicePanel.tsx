@@ -72,6 +72,7 @@ interface Props {
   onOpenWinbox?: (devId: number, devName: string, ip: string) => void
   onOpenBrowser?: (devId: number, devName: string, ip: string) => void
   onOpenSnmpWalk?: (devId: number, devName: string, ip: string) => void
+  onOpenBgpScan?: (devId: number, devName: string, ip: string) => void
 }
 
 const inputStyle: React.CSSProperties = {
@@ -144,7 +145,7 @@ function CollapsibleSection({
   )
 }
 
-export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk }: Props) {
+export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk, onOpenBgpScan }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
@@ -334,6 +335,14 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
             style={{ background: '#1e1b4b', color: '#c4b5fd', border: '1px solid #4338ca', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
           >
             🔎 SNMP Walk
+          </button>
+        )}
+        {onOpenBgpScan && (dev.device_type || '').toLowerCase() === 'router' && (
+          <button
+            onClick={() => onOpenBgpScan(dev.id, dev.name, dev.primary_ip)}
+            style={{ background: '#0f172a', color: '#38bdf8', border: '1px solid #0284c7', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
+          >
+            🤝 Peers BGP
           </button>
         )}
         {canAccessVault && (

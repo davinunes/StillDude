@@ -93,6 +93,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/outages", s.handleListOutages)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 			r.Post("/devices/{deviceID}/snmp-walk", s.handleDeviceSNMPWalk)
+			r.Post("/devices/{deviceID}/bgp-scan", s.handleDeviceBGPScan)
 			r.Post("/devices/{deviceID}/tools/{toolID}/run", s.handleRunDeviceTool)
 			r.With(s.requireVaultAccess).Post("/devices/{deviceID}/winbox-launch", s.handleWinboxLaunch)
 			r.Post("/devices/{deviceID}/browser-launch", s.handleBrowserLaunch)
@@ -2880,6 +2881,135 @@ func (s *Server) handleDeviceSNMPWalk(w http.ResponseWriter, r *http.Request) {
 		"truncated": len(results) >= maxRows,
 		"rows":      results,
 	})
+}
+
+func (s *Server) handleDeviceBGPScan(w http.ResponseWriter, r *http.Request) {
+	devID, err := strconv.ParseInt(chi.URLParam(r, "deviceID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deviceID inválido")
+		return
+	}
+	client, err := s.dialDeviceSNMP(devID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("erro SNMP connect: %v", err))
+		return
+	}
+	defer client.Conn.Close()
+
+	type bgpPeer struct {
+		PeerIP     string `json:"peer_ip"`
+		RemoteAS   int64  `json:"remote_as"`
+		State      int64  `json:"state"`
+		StateLabel string `json:"state_label"`
+		UptimeS    int64  `json:"uptime_s"`
+		OID        string `json:"oid"`
+	}
+
+	stateName := func(st int64) string {
+		switch st {
+		case 1:
+			return "Idle"
+		case 2:
+			return "Connect"
+		case 3:
+			return "Active"
+		case 4:
+			return "OpenSent"
+		case 5:
+			return "OpenConfirm"
+		case 6:
+			return "Established"
+		default:
+			return fmt.Sprintf("Unknown(%d)", st)
+		}
+	}
+
+	extractPeerIP := func(oid string) string {
+		parts := strings.Split(strings.TrimPrefix(oid, "."), ".")
+		if len(parts) < 4 {
+			return ""
+		}
+		last4 := parts[len(parts)-4:]
+		for _, p := range last4 {
+			if n, cerr := strconv.Atoi(p); cerr != nil || n < 0 || n > 255 {
+				return ""
+			}
+		}
+		return strings.Join(last4, ".")
+	}
+
+	peers := make(map[string]*bgpPeer)
+	getPeer := func(ip string) *bgpPeer {
+		if p, ok := peers[ip]; ok {
+			return p
+		}
+		p := &bgpPeer{
+			PeerIP: ip,
+			OID:    ".1.3.6.1.2.1.15.3.1.2." + ip,
+		}
+		peers[ip] = p
+		return p
+	}
+
+	walkWithFallback := func(oid string, fn gosnmp.WalkFunc) {
+		count := 0
+		wrapped := func(pdu gosnmp.SnmpPDU) error {
+			count++
+			return fn(pdu)
+		}
+		if client.Version != gosnmp.Version1 {
+			if err := client.BulkWalk(oid, wrapped); err == nil && count > 0 {
+				return
+			}
+		}
+		_ = client.Walk(oid, fn)
+	}
+
+	// bgpPeerState (.1.3.6.1.2.1.15.3.1.2.<peerIP>)
+	walkWithFallback(".1.3.6.1.2.1.15.3.1.2", func(pdu gosnmp.SnmpPDU) error {
+		ip := extractPeerIP(pdu.Name)
+		if ip == "" {
+			return nil
+		}
+		st := gosnmp.ToBigInt(pdu.Value).Int64()
+		p := getPeer(ip)
+		p.State = st
+		p.StateLabel = stateName(st)
+		return nil
+	})
+
+	// bgpPeerRemoteAs (.1.3.6.1.2.1.15.3.1.9.<peerIP>)
+	walkWithFallback(".1.3.6.1.2.1.15.3.1.9", func(pdu gosnmp.SnmpPDU) error {
+		ip := extractPeerIP(pdu.Name)
+		if ip == "" {
+			return nil
+		}
+		if p, ok := peers[ip]; ok {
+			p.RemoteAS = gosnmp.ToBigInt(pdu.Value).Int64()
+		}
+		return nil
+	})
+
+	// bgpPeerFsmEstablishedTime (.1.3.6.1.2.1.15.3.1.16.<peerIP>)
+	walkWithFallback(".1.3.6.1.2.1.15.3.1.16", func(pdu gosnmp.SnmpPDU) error {
+		ip := extractPeerIP(pdu.Name)
+		if ip == "" {
+			return nil
+		}
+		if p, ok := peers[ip]; ok {
+			p.UptimeS = gosnmp.ToBigInt(pdu.Value).Int64()
+		}
+		return nil
+	})
+
+	out := make([]bgpPeer, 0, len(peers))
+	for _, p := range peers {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].PeerIP < out[j].PeerIP
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"peers": out})
 }
 
 func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) {

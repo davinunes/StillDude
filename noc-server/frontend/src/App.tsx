@@ -19,6 +19,7 @@ import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { ProbesModal } from './ProbesModal'
 import { SnmpWalkModal } from './SnmpWalkModal'
+import { BgpPeersModal } from './BgpPeersModal'
 import { MapAlertsModal } from './MapAlertsModal'
 import { MergeDevicesModal, MergeDeviceItem } from './MergeDevicesModal'
 import { LoginModal, AuthUser } from './LoginModal'
@@ -293,6 +294,7 @@ export default function App() {
   const [hoverItem, setHoverItem] = useState<{ type: 'link' | 'device' | 'lag'; id: number; title: string; x: number; y: number; childrenLinks?: { label: string; rx: number; tx: number }[]; probeLabels?: { name: string; value: string; status: string }[] } | null>(null)
   const [showProbesModal, setShowProbesModal] = useState(false)
   const [snmpWalkTarget, setSnmpWalkTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [bgpScanTarget, setBgpScanTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [mapAlertsTarget, setMapAlertsTarget] = useState<{ id: number; name: string } | null>(null)
   const [showAlerts, setShowAlerts] = useState(false)
   const [showDevicesModal, setShowDevicesModal] = useState(false)
@@ -3068,6 +3070,18 @@ export default function App() {
                 >
                   🔎 SNMP Walk (OID → Serviço)
                 </div>
+                {(ctxMenu.node.device.device_type || '').toLowerCase() === 'router' && (
+                  <div
+                    style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#38bdf8' }}
+                    onClick={() => {
+                      const d = ctxMenu.node.device!
+                      setCtxMenu(null)
+                      setBgpScanTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                    }}
+                  >
+                    🤝 Scan Peers BGP
+                  </div>
+                )}
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5 }}
                   onClick={() => {
@@ -3539,6 +3553,7 @@ export default function App() {
               onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
               onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
               onOpenSnmpWalk={(id, name, ip) => setSnmpWalkTarget({ id, name, ip })}
+              onOpenBgpScan={(id, name, ip) => setBgpScanTarget({ id, name, ip })}
             />
           )}
           {selectedLink != null && (
@@ -4014,6 +4029,15 @@ export default function App() {
           deviceIp={snmpWalkTarget.ip}
           onClose={() => setSnmpWalkTarget(null)}
           onServiceCreated={reloadCurrentTopo}
+        />
+      )}
+      {bgpScanTarget && (
+        <BgpPeersModal
+          deviceId={bgpScanTarget.id}
+          deviceName={bgpScanTarget.name}
+          deviceIp={bgpScanTarget.ip}
+          onClose={() => setBgpScanTarget(null)}
+          onCreated={reloadCurrentTopo}
         />
       )}
       {mapAlertsTarget && (
