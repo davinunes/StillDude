@@ -72,6 +72,25 @@ export function Sidebar({
   stats
 }: Props) {
   const [filter, setFilter] = useState('')
+  const [collapsedTenants, setCollapsedTenants] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('noc_collapsed_tenants') || '{}') || {}
+    } catch {
+      return {}
+    }
+  })
+
+  const toggleTenantGroup = (key: string) => {
+    setCollapsedTenants((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      try {
+        localStorage.setItem('noc_collapsed_tenants', JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }
 
   const filteredMaps = filter.trim()
     ? maps.filter((m) => m.name.toLowerCase().includes(filter.trim().toLowerCase()))
@@ -305,23 +324,91 @@ export function Sidebar({
       <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
         {tenants.map((ten) => {
           const tMaps = filteredMaps.filter((m) => m.tenant_id === ten.id)
+          const key = `t_${ten.id}`
+          const isCollapsed = !filter.trim() && Boolean(collapsedTenants[key])
+          const tDown = tMaps.reduce((acc, m) => acc + (m.down_count || 0), 0)
           return (
-            <div key={ten.id} style={{ marginBottom: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, fontWeight: 700, color: ten.color || '#38bdf8', padding: '3px 4px', textTransform: 'uppercase' }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: ten.color || '#38bdf8' }} />
-                {ten.name} ({tMaps.length})
-              </div>
-              {tMaps.map(renderMapRow)}
+            <div key={ten.id} style={{ marginBottom: 6 }}>
+              <button
+                type="button"
+                onClick={() => toggleTenantGroup(key)}
+                style={{
+                  width: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  color: ten.color || '#38bdf8',
+                  padding: '4px 4px',
+                  textTransform: 'uppercase',
+                  cursor: 'pointer',
+                  borderRadius: 5,
+                  textAlign: 'left'
+                }}
+                title={isCollapsed ? 'Expandir tenant' : 'Recolher tenant'}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                  <span style={{ fontSize: 9, opacity: 0.8 }}>{isCollapsed ? '▸' : '▾'}</span>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: ten.color || '#38bdf8', flexShrink: 0 }} />
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {ten.name} ({tMaps.length})
+                  </span>
+                </span>
+                {tDown > 0 && (
+                  <span style={{ background: '#ef4444', color: '#fff', borderRadius: 10, padding: '0 5px', fontSize: 9, fontWeight: 700, lineHeight: '14px', flexShrink: 0 }}>
+                    {tDown}
+                  </span>
+                )}
+              </button>
+              {!isCollapsed && tMaps.map(renderMapRow)}
             </div>
           )
         })}
 
-        {tenants.length > 0 && generalMaps.length > 0 && (
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--noc-muted, #94a3b8)', padding: '3px 4px', textTransform: 'uppercase' }}>
-            Geral ({generalMaps.length})
-          </div>
-        )}
-        {generalMaps.map(renderMapRow)}
+        {tenants.length > 0 && generalMaps.length > 0 ? (() => {
+          const isCollapsed = !filter.trim() && Boolean(collapsedTenants['general'])
+          const gDown = generalMaps.reduce((acc, m) => acc + (m.down_count || 0), 0)
+          return (
+            <div style={{ marginBottom: 6 }}>
+              <button
+                type="button"
+                onClick={() => toggleTenantGroup('general')}
+                style={{
+                  width: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  color: 'var(--noc-muted, #94a3b8)',
+                  padding: '4px 4px',
+                  textTransform: 'uppercase',
+                  cursor: 'pointer',
+                  borderRadius: 5,
+                  textAlign: 'left'
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 9, opacity: 0.8 }}>{isCollapsed ? '▸' : '▾'}</span>
+                  <span>Geral ({generalMaps.length})</span>
+                </span>
+                {gDown > 0 && (
+                  <span style={{ background: '#ef4444', color: '#fff', borderRadius: 10, padding: '0 5px', fontSize: 9, fontWeight: 700, lineHeight: '14px' }}>
+                    {gDown}
+                  </span>
+                )}
+              </button>
+              {!isCollapsed && generalMaps.map(renderMapRow)}
+            </div>
+          )
+        })() : generalMaps.map(renderMapRow)}
       </div>
 
       {activeMap && (

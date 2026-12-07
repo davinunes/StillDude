@@ -47,6 +47,8 @@ const inputStyle: React.CSSProperties = {
 }
 
 export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChanged, onOpenMap }: Props) {
+  const [coordsOpen, setCoordsOpen] = useState(false)
+  const [hubInvOpen, setHubInvOpen] = useState(false)
   const [label, setLabel] = useState(node.custom_label || '')
   const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
   const [badge, setBadge] = useState(node.badge || '')
@@ -188,92 +190,104 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           </select>
           {targetMapId && (
             <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude Mapa</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    style={inputStyle}
-                    value={mapLat}
-                    onPaste={(e) => {
-                      const txt = e.clipboardData.getData('text')
-                      const pair = parseCoordPair(txt)
-                      if (pair) {
-                        e.preventDefault()
-                        setMapLat(String(pair.lat))
-                        setMapLng(String(pair.lng))
-                      } else {
-                        const single = parseSingleCoord(txt)
-                        if (single != null) {
-                          e.preventDefault()
-                          setMapLat(String(single))
-                        }
-                      }
-                    }}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      const pair = parseCoordPair(v)
-                      if (pair) {
-                        setMapLat(String(pair.lat))
-                        setMapLng(String(pair.lng))
-                      } else {
-                        setMapLat(v)
-                      }
-                    }}
-                    onBlur={() => {
-                      const single = parseSingleCoord(mapLat)
-                      if (single != null) setMapLat(String(single))
-                    }}
-                    placeholder="-15.79 ou cole o par"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Longitude Mapa</label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    style={inputStyle}
-                    value={mapLng}
-                    onPaste={(e) => {
-                      const txt = e.clipboardData.getData('text')
-                      const pair = parseCoordPair(txt)
-                      if (pair) {
-                        e.preventDefault()
-                        setMapLat(String(pair.lat))
-                        setMapLng(String(pair.lng))
-                      } else {
-                        const single = parseSingleCoord(txt)
-                        if (single != null) {
-                          e.preventDefault()
-                          setMapLng(String(single))
-                        }
-                      }
-                    }}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      const pair = parseCoordPair(v)
-                      if (pair) {
-                        setMapLat(String(pair.lat))
-                        setMapLng(String(pair.lng))
-                      } else {
-                        setMapLng(v)
-                      }
-                    }}
-                    onBlur={() => {
-                      const single = parseSingleCoord(mapLng)
-                      if (single != null) setMapLng(String(single))
-                    }}
-                    placeholder="-47.88 ou cole o par"
-                  />
-                </div>
-              </div>
               <button
                 onClick={() => onOpenMap(Number(targetMapId))}
-                style={{ width: '100%', background: '#312e81', color: '#c7d2fe', border: '1px solid #4f46e5', borderRadius: 6, padding: '6px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', marginBottom: 10 }}
+                style={{ width: '100%', background: '#312e81', color: '#c7d2fe', border: '1px solid #4f46e5', borderRadius: 6, padding: '6px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', marginBottom: 8 }}
               >
                 Abrir Submapa →
               </button>
+              <div style={{ marginBottom: 10, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 6, background: 'rgba(15, 23, 42, 0.35)' }}>
+                <button
+                  type="button"
+                  onClick={() => setCoordsOpen((v) => !v)}
+                  style={{ width: '100%', background: 'transparent', border: 'none', padding: '6px 8px', display: 'flex', alignItems: 'center', gap: 6, color: '#94a3b8', fontSize: 11, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
+                >
+                  <span style={{ fontSize: 9 }}>{coordsOpen ? '▾' : '▸'}</span>
+                  📍 Coordenadas do Submapa
+                </button>
+                {coordsOpen && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, padding: '4px 8px 8px 8px', borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude Mapa</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        style={inputStyle}
+                        value={mapLat}
+                        onPaste={(e) => {
+                          const txt = e.clipboardData.getData('text')
+                          const pair = parseCoordPair(txt)
+                          if (pair) {
+                            e.preventDefault()
+                            setMapLat(String(pair.lat))
+                            setMapLng(String(pair.lng))
+                          } else {
+                            const single = parseSingleCoord(txt)
+                            if (single != null) {
+                              e.preventDefault()
+                              setMapLat(String(single))
+                            }
+                          }
+                        }}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          const pair = parseCoordPair(v)
+                          if (pair) {
+                            setMapLat(String(pair.lat))
+                            setMapLng(String(pair.lng))
+                          } else {
+                            setMapLat(v)
+                          }
+                        }}
+                        onBlur={() => {
+                          const single = parseSingleCoord(mapLat)
+                          if (single != null) setMapLat(String(single))
+                        }}
+                        placeholder="-15.79 ou cole o par"
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Longitude Mapa</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        style={inputStyle}
+                        value={mapLng}
+                        onPaste={(e) => {
+                          const txt = e.clipboardData.getData('text')
+                          const pair = parseCoordPair(txt)
+                          if (pair) {
+                            e.preventDefault()
+                            setMapLat(String(pair.lat))
+                            setMapLng(String(pair.lng))
+                          } else {
+                            const single = parseSingleCoord(txt)
+                            if (single != null) {
+                              e.preventDefault()
+                              setMapLng(String(single))
+                            }
+                          }
+                        }}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          const pair = parseCoordPair(v)
+                          if (pair) {
+                            setMapLat(String(pair.lat))
+                            setMapLng(String(pair.lng))
+                          } else {
+                            setMapLng(v)
+                          }
+                        }}
+                        onBlur={() => {
+                          const single = parseSingleCoord(mapLng)
+                          if (single != null) setMapLng(String(single))
+                        }}
+                        placeholder="-47.88 ou cole o par"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </>
@@ -300,9 +314,18 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
       )}
 
       {node.node_kind === 'hub' && (
-        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-          <strong style={{ fontSize: 11.5, color: '#38bdf8' }}>Inventário & Anotações (Passivo)</strong>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
+        <div style={{ marginTop: 10, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 6, background: 'rgba(15, 23, 42, 0.35)' }}>
+          <button
+            type="button"
+            onClick={() => setHubInvOpen((v) => !v)}
+            style={{ width: '100%', background: 'transparent', border: 'none', padding: '7px 8px', display: 'flex', alignItems: 'center', gap: 6, color: '#38bdf8', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
+          >
+            <span style={{ fontSize: 9, color: '#94a3b8' }}>{hubInvOpen ? '▾' : '▸'}</span>
+            🏷 Inventário & Anotações (Passivo)
+          </button>
+          {hubInvOpen && (
+            <div style={{ padding: '4px 8px 8px 8px', borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 4 }}>
             <div>
               <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Marca / Fabricante</label>
               <input style={inputStyle} value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="ex: TP-Link, Furukawa" />
@@ -400,6 +423,8 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
             Cabos conectados: <strong style={{ color: '#e2e8f0' }}>{connectedLinksCount}</strong>{' '}
             {connectedLinksCount === 2 ? '(P2P — funde ao remover)' : connectedLinksCount > 2 ? '(PTMP — remove cabos ao excluir)' : ''}
           </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -93,6 +93,57 @@ const labelStyle: React.CSSProperties = {
   marginTop: 8
 }
 
+function CollapsibleSection({
+  title,
+  color = '#38bdf8',
+  badge,
+  defaultOpen = false,
+  children
+}: {
+  title: string
+  color?: string
+  badge?: string
+  defaultOpen?: boolean
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div style={{ marginTop: 10, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 7, background: 'rgba(15, 23, 42, 0.35)' }}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          width: '100%',
+          background: 'transparent',
+          border: 'none',
+          padding: '7px 10px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          cursor: 'pointer',
+          textAlign: 'left'
+        }}
+      >
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700, color }}>
+          <span style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>{open ? '▾' : '▸'}</span>
+          {title}
+        </span>
+        {badge && (
+          <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 10, background: 'var(--noc-input, #0f172a)', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)' }}>
+            {badge}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div style={{ padding: '2px 10px 10px 10px', borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [maps, setMaps] = useState<string[]>([])
@@ -364,255 +415,111 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         </div>
       )}
 
-      <label style={labelStyle}>Nome</label>
-      <input style={inputStyle} value={dev.name} onChange={(e) => setDev({ ...dev, name: e.target.value })} />
+      <CollapsibleSection title="📋 Identificação & Rede" color="#38bdf8" defaultOpen={true}>
+        <label style={labelStyle}>Nome</label>
+        <input style={inputStyle} value={dev.name} onChange={(e) => setDev({ ...dev, name: e.target.value })} />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <div>
-          <label style={labelStyle}>IP Principal</label>
-          <input style={inputStyle} value={dev.primary_ip} onChange={(e) => setDev({ ...dev, primary_ip: e.target.value })} />
-        </div>
-        <div>
-          <label style={labelStyle}>Tipo</label>
-          <select style={inputStyle} value={dev.device_type} onChange={(e) => setDev({ ...dev, device_type: e.target.value })}>
-            {devTypesList.length > 0 ? (
-              devTypesList.map((dt) => (
-                <option key={dt.slug} value={dt.slug}>{dt.label}</option>
-              ))
-            ) : (
-              <>
-                <option value="router">Router</option>
-                <option value="switch">Switch</option>
-                <option value="olt">OLT</option>
-                <option value="server">Server</option>
-                <option value="wireless">Rádio / AP</option>
-              </>
-            )}
-          </select>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <div>
-          <label style={labelStyle}>Fabricante</label>
-          <input style={inputStyle} value={dev.vendor} onChange={(e) => setDev({ ...dev, vendor: e.target.value })} />
-        </div>
-        <div>
-          <label style={labelStyle}>Modelo</label>
-          <input style={inputStyle} value={dev.model} onChange={(e) => setDev({ ...dev, model: e.target.value })} />
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <div>
-          <label style={labelStyle}>Nº de Série</label>
-          <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
-        </div>
-        <div>
-          <label style={labelStyle}>Localização / POP</label>
-          <input style={inputStyle} value={dev.location || ''} onChange={(e) => setDev({ ...dev, location: e.target.value })} placeholder="Rack / POP..." />
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <div>
-          <label style={labelStyle}>Latitude</label>
-          <input
-            type="text"
-            inputMode="decimal"
-            style={inputStyle}
-            value={dev.latitude ?? ''}
-            onPaste={(e) => {
-              const txt = e.clipboardData.getData('text')
-              const pair = parseCoordPair(txt)
-              if (pair) {
-                e.preventDefault()
-                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
-              } else {
-                const single = parseSingleCoord(txt)
-                if (single != null) {
-                  e.preventDefault()
-                  setDev({ ...dev, latitude: single })
-                }
-              }
-            }}
-            onChange={(e) => {
-              const v = e.target.value
-              if (v === '') { setDev({ ...dev, latitude: null }); return }
-              const pair = parseCoordPair(v)
-              if (pair) {
-                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
-                return
-              }
-              const n = Number(v.replace(',', '.'))
-              if (!Number.isNaN(n)) setDev({ ...dev, latitude: n })
-            }}
-            placeholder="-15.7938 ou cole o par"
-          />
-        </div>
-        <div>
-          <label style={labelStyle}>Longitude</label>
-          <input
-            type="text"
-            inputMode="decimal"
-            style={inputStyle}
-            value={dev.longitude ?? ''}
-            onPaste={(e) => {
-              const txt = e.clipboardData.getData('text')
-              const pair = parseCoordPair(txt)
-              if (pair) {
-                e.preventDefault()
-                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
-              } else {
-                const single = parseSingleCoord(txt)
-                if (single != null) {
-                  e.preventDefault()
-                  setDev({ ...dev, longitude: single })
-                }
-              }
-            }}
-            onChange={(e) => {
-              const v = e.target.value
-              if (v === '') { setDev({ ...dev, longitude: null }); return }
-              const pair = parseCoordPair(v)
-              if (pair) {
-                setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
-                return
-              }
-              const n = Number(v.replace(',', '.'))
-              if (!Number.isNaN(n)) setDev({ ...dev, longitude: n })
-            }}
-            placeholder="-47.8827 ou cole o par"
-          />
-        </div>
-      </div>
-      {dev.latitude != null && dev.longitude != null && (
-        <a
-          href={`https://www.google.com/maps?q=${dev.latitude},${dev.longitude}`}
-          target="_blank"
-          rel="noreferrer"
-          style={{ display: 'inline-block', marginTop: 4, fontSize: 10.5, color: '#38bdf8', textDecoration: 'none' }}
-        >
-          📍 Abrir no Google Maps
-        </a>
-      )}
-
-      <div style={{ display: 'flex', gap: 14, marginTop: 8, fontSize: 11 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-          <input type="checkbox" checked={dev.enabled ?? true} onChange={(e) => setDev({ ...dev, enabled: e.target.checked })} />
-          Monitoramento ativo
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-          <input type="checkbox" checked={dev.web_https ?? false} onChange={(e) => setDev({ ...dev, web_https: e.target.checked })} />
-          Web HTTPS
-        </label>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: 6 }}>
-        <div><label style={labelStyle}>Poll (s)</label><input type="number" min={1} style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} /></div>
-        <div><label style={labelStyle}>Falhas DOWN</label><input type="number" min={1} style={inputStyle} value={dev.fail_threshold ?? 3} onChange={(e) => setDev({ ...dev, fail_threshold: Number(e.target.value) })} /></div>
-        <div><label style={labelStyle}>SSH</label><input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} /></div>
-        <div><label style={labelStyle}>Winbox</label><input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} /></div>
-        <div><label style={labelStyle}>Web</label><input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} /></div>
-      </div>
-
-      <label style={labelStyle}>Perfil SNMP (Coleta Tráfego & Interfaces)</label>
-      <div style={{ display: 'flex', gap: 6 }}>
-        <select
-          style={{ ...inputStyle, flex: 1 }}
-          value={dev.snmp_profile_id ?? 0}
-          onChange={(e) => {
-            const v = Number(e.target.value)
-            setDev({ ...dev, snmp_profile_id: v > 0 ? v : null })
-          }}
-        >
-          <option value={0}>Padrão (v2c • public:161)</option>
-          {snmpProfiles.map((sp) => (
-            <option key={sp.id} value={sp.id}>
-              {sp.name} ({sp.version} • {sp.community || '***'}:{sp.port})
-            </option>
-          ))}
-        </select>
-        <button
-          title="Criar novo perfil SNMP"
-          onClick={() => {
-            const pName = window.prompt('Nome do perfil SNMP (ex: Huawei-Prod):')
-            if (!pName || !pName.trim()) return
-            const comm = window.prompt('Community SNMP:', 'public') || 'public'
-            const ver = window.prompt('Versão (v1 ou v2c):', 'v2c') || 'v2c'
-            fetch('/api/snmp-profiles', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: pName.trim(), community: comm.trim(), version: ver.trim(), port: 161 })
-            })
-              .then((r) => r.json())
-              .then((created) => {
-                loadSnmpProfiles()
-                if (created.id) setDev({ ...dev, snmp_profile_id: created.id })
-              })
-          }}
-          style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '0 10px', cursor: 'pointer', fontWeight: 600 }}
-        >
-          +
-        </button>
-      </div>
-
-      <label style={labelStyle}>Tenant / Cliente (Opcional)</label>
-      <select
-        style={inputStyle}
-        value={dev.tenant_id ?? 0}
-        onChange={(e) => setDev({ ...dev, tenant_id: Number(e.target.value) || null })}
-      >
-        <option value={0}>Geral (Compartilhado)</option>
-        {tenantsList.map((ten) => (
-          <option key={ten.id} value={ten.id}>{ten.name}</option>
-        ))}
-      </select>
-
-      <label style={labelStyle}>Notas / Detalhes Técnicos</label>
-      <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
-
-      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-        <strong style={{ fontSize: 12, color: '#fbbf24' }}>🔔 Notificações & Alertas</strong>
-        <label style={labelStyle}>Regra de Disparo deste Dispositivo</label>
-        <select
-          style={inputStyle}
-          value={dev.alert_mode || 'inherit'}
-          onChange={(e) => setDev({ ...dev, alert_mode: e.target.value as 'inherit' | 'custom' | 'disabled' })}
-        >
-          <option value="inherit">🗺 Herdar dos Mapas / Global (Padrão)</option>
-          <option value="custom">🎯 Personalizado (escolher canais abaixo)</option>
-          <option value="disabled">🔕 Silenciado (Não disparar alertas)</option>
-        </select>
-        {(dev.alert_mode || 'inherit') === 'custom' && (
-          <div style={{ background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: 8, marginTop: 6, maxHeight: 150, overflowY: 'auto' }}>
-            {channelsList.length === 0 ? (
-              <div style={{ fontSize: 11, color: '#64748b' }}>Nenhum canal cadastrado em Alertas Globais.</div>
-            ) : (
-              channelsList.map((ch) => (
-                <label key={ch.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', fontSize: 11, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={alertChannelIds.includes(ch.id)}
-                    onChange={() =>
-                      setAlertChannelIds((prev) =>
-                        prev.includes(ch.id) ? prev.filter((x) => x !== ch.id) : [...prev, ch.id]
-                      )
-                    }
-                  />
-                  <span>{ch.name}</span>
-                  <span style={{ fontSize: 9.5, color: '#64748b' }}>({ch.channel_type.toUpperCase()})</span>
-                  {!ch.enabled && <span style={{ fontSize: 9, color: '#fca5a5' }}>[PAUSADO]</span>}
-                </label>
-              ))
-            )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div>
+            <label style={labelStyle}>IP Principal</label>
+            <input style={inputStyle} value={dev.primary_ip} onChange={(e) => setDev({ ...dev, primary_ip: e.target.value })} />
           </div>
-        )}
-      </div>
+          <div>
+            <label style={labelStyle}>Tipo</label>
+            <select style={inputStyle} value={dev.device_type} onChange={(e) => setDev({ ...dev, device_type: e.target.value })}>
+              {devTypesList.length > 0 ? (
+                devTypesList.map((dt) => (
+                  <option key={dt.slug} value={dt.slug}>{dt.label}</option>
+                ))
+              ) : (
+                <>
+                  <option value="router">Router</option>
+                  <option value="switch">Switch</option>
+                  <option value="olt">OLT</option>
+                  <option value="server">Server</option>
+                  <option value="wireless">Rádio / AP</option>
+                </>
+              )}
+            </select>
+          </div>
+        </div>
 
-      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-        <strong style={{ fontSize: 12, color: '#38bdf8' }}>Serviços / Probes (por Dispositivo)</strong>
-        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div>
+            <label style={labelStyle}>Fabricante</label>
+            <input style={inputStyle} value={dev.vendor} onChange={(e) => setDev({ ...dev, vendor: e.target.value })} />
+          </div>
+          <div>
+            <label style={labelStyle}>Modelo</label>
+            <input style={inputStyle} value={dev.model} onChange={(e) => setDev({ ...dev, model: e.target.value })} />
+          </div>
+        </div>
+
+        <label style={labelStyle}>Notas / Detalhes Técnicos</label>
+        <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
+      </CollapsibleSection>
+
+      <CollapsibleSection title="📡 Monitoramento & SNMP" color="#34d399" badge={dev.enabled ? 'Ativo' : 'Pausado'} defaultOpen={true}>
+        <div style={{ display: 'flex', gap: 14, marginTop: 8, fontSize: 11 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={dev.enabled ?? true} onChange={(e) => setDev({ ...dev, enabled: e.target.checked })} />
+            Monitoramento ativo
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={dev.web_https ?? false} onChange={(e) => setDev({ ...dev, web_https: e.target.checked })} />
+            Web HTTPS
+          </label>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div><label style={labelStyle}>Poll (s)</label><input type="number" min={1} style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} /></div>
+          <div><label style={labelStyle}>Falhas DOWN</label><input type="number" min={1} style={inputStyle} value={dev.fail_threshold ?? 3} onChange={(e) => setDev({ ...dev, fail_threshold: Number(e.target.value) })} /></div>
+        </div>
+
+        <label style={labelStyle}>Perfil SNMP (Coleta Tráfego & Interfaces)</label>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <select
+            style={{ ...inputStyle, flex: 1 }}
+            value={dev.snmp_profile_id ?? 0}
+            onChange={(e) => {
+              const v = Number(e.target.value)
+              setDev({ ...dev, snmp_profile_id: v > 0 ? v : null })
+            }}
+          >
+            <option value={0}>Padrão (v2c • public:161)</option>
+            {snmpProfiles.map((sp) => (
+              <option key={sp.id} value={sp.id}>
+                {sp.name} ({sp.version} • {sp.community || '***'}:{sp.port})
+              </option>
+            ))}
+          </select>
+          <button
+            title="Criar novo perfil SNMP"
+            onClick={() => {
+              const pName = window.prompt('Nome do perfil SNMP (ex: Huawei-Prod):')
+              if (!pName || !pName.trim()) return
+              const comm = window.prompt('Community SNMP:', 'public') || 'public'
+              const ver = window.prompt('Versão (v1 ou v2c):', 'v2c') || 'v2c'
+              fetch('/api/snmp-profiles', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: pName.trim(), community: comm.trim(), version: ver.trim(), port: 161 })
+              })
+                .then((r) => r.json())
+                .then((created) => {
+                  loadSnmpProfiles()
+                  if (created.id) setDev({ ...dev, snmp_profile_id: created.id })
+                })
+            }}
+            style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '0 10px', cursor: 'pointer', fontWeight: 600 }}
+          >
+            +
+          </button>
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="🧪 Serviços / Probes" color="#38bdf8" badge={String(devProbes.length)} defaultOpen={true}>
+        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
           <select style={{ ...inputStyle, flex: 1 }} value={selectedProbeId} onChange={(e) => setSelectedProbeId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">Adicionar serviço...</option>
             {allProbes.map((p) => (
@@ -711,11 +618,171 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
             </div>
           )
         })}
-      </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="🏷 Hardware, Portas & Localização" color="#cbd5e1" defaultOpen={false}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div>
+            <label style={labelStyle}>Nº de Série</label>
+            <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
+          </div>
+          <div>
+            <label style={labelStyle}>Localização / POP</label>
+            <input style={inputStyle} value={dev.location || ''} onChange={(e) => setDev({ ...dev, location: e.target.value })} placeholder="Rack / POP..." />
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div>
+            <label style={labelStyle}>Latitude</label>
+            <input
+              type="text"
+              inputMode="decimal"
+              style={inputStyle}
+              value={dev.latitude ?? ''}
+              onPaste={(e) => {
+                const txt = e.clipboardData.getData('text')
+                const pair = parseCoordPair(txt)
+                if (pair) {
+                  e.preventDefault()
+                  setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+                } else {
+                  const single = parseSingleCoord(txt)
+                  if (single != null) {
+                    e.preventDefault()
+                    setDev({ ...dev, latitude: single })
+                  }
+                }
+              }}
+              onChange={(e) => {
+                const v = e.target.value
+                if (v === '') { setDev({ ...dev, latitude: null }); return }
+                const pair = parseCoordPair(v)
+                if (pair) {
+                  setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+                  return
+                }
+                const n = Number(v.replace(',', '.'))
+                if (!Number.isNaN(n)) setDev({ ...dev, latitude: n })
+              }}
+              placeholder="-15.7938 ou cole o par"
+            />
+          </div>
+          <div>
+            <label style={labelStyle}>Longitude</label>
+            <input
+              type="text"
+              inputMode="decimal"
+              style={inputStyle}
+              value={dev.longitude ?? ''}
+              onPaste={(e) => {
+                const txt = e.clipboardData.getData('text')
+                const pair = parseCoordPair(txt)
+                if (pair) {
+                  e.preventDefault()
+                  setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+                } else {
+                  const single = parseSingleCoord(txt)
+                  if (single != null) {
+                    e.preventDefault()
+                    setDev({ ...dev, longitude: single })
+                  }
+                }
+              }}
+              onChange={(e) => {
+                const v = e.target.value
+                if (v === '') { setDev({ ...dev, longitude: null }); return }
+                const pair = parseCoordPair(v)
+                if (pair) {
+                  setDev({ ...dev, latitude: pair.lat, longitude: pair.lng })
+                  return
+                }
+                const n = Number(v.replace(',', '.'))
+                if (!Number.isNaN(n)) setDev({ ...dev, longitude: n })
+              }}
+              placeholder="-47.8827 ou cole o par"
+            />
+          </div>
+        </div>
+        {dev.latitude != null && dev.longitude != null && (
+          <a
+            href={`https://www.google.com/maps?q=${dev.latitude},${dev.longitude}`}
+            target="_blank"
+            rel="noreferrer"
+            style={{ display: 'inline-block', marginTop: 4, fontSize: 10.5, color: '#38bdf8', textDecoration: 'none' }}
+          >
+            📍 Abrir no Google Maps
+          </a>
+        )}
+
+        <label style={labelStyle}>Tenant / Cliente (Opcional)</label>
+        <select
+          style={inputStyle}
+          value={dev.tenant_id ?? 0}
+          onChange={(e) => setDev({ ...dev, tenant_id: Number(e.target.value) || null })}
+        >
+          <option value={0}>Geral (Compartilhado)</option>
+          {tenantsList.map((ten) => (
+            <option key={ten.id} value={ten.id}>{ten.name}</option>
+          ))}
+        </select>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+          <div><label style={labelStyle}>Porta SSH</label><input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} /></div>
+          <div><label style={labelStyle}>Porta Winbox</label><input type="number" style={inputStyle} value={dev.winbox_port} onChange={(e) => setDev({ ...dev, winbox_port: Number(e.target.value) })} /></div>
+          <div><label style={labelStyle}>Porta Web</label><input type="number" style={inputStyle} value={dev.web_port} onChange={(e) => setDev({ ...dev, web_port: Number(e.target.value) })} /></div>
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="🔔 Notificações & Alertas"
+        color="#fbbf24"
+        badge={dev.alert_mode === 'disabled' ? 'Silenciado' : dev.alert_mode === 'custom' ? `Custom (${alertChannelIds.length})` : 'Herdar'}
+        defaultOpen={false}
+      >
+        <label style={labelStyle}>Regra de Disparo deste Dispositivo</label>
+        <select
+          style={inputStyle}
+          value={dev.alert_mode || 'inherit'}
+          onChange={(e) => setDev({ ...dev, alert_mode: e.target.value as 'inherit' | 'custom' | 'disabled' })}
+        >
+          <option value="inherit">🗺 Herdar dos Mapas / Global (Padrão)</option>
+          <option value="custom">🎯 Personalizado (escolher canais abaixo)</option>
+          <option value="disabled">🔕 Silenciado (Não disparar alertas)</option>
+        </select>
+        {(dev.alert_mode || 'inherit') === 'custom' && (
+          <div style={{ background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: 8, marginTop: 6, maxHeight: 150, overflowY: 'auto' }}>
+            {channelsList.length === 0 ? (
+              <div style={{ fontSize: 11, color: '#64748b' }}>Nenhum canal cadastrado em Alertas Globais.</div>
+            ) : (
+              channelsList.map((ch) => (
+                <label key={ch.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', fontSize: 11, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={alertChannelIds.includes(ch.id)}
+                    onChange={() =>
+                      setAlertChannelIds((prev) =>
+                        prev.includes(ch.id) ? prev.filter((x) => x !== ch.id) : [...prev, ch.id]
+                      )
+                    }
+                  />
+                  <span>{ch.name}</span>
+                  <span style={{ fontSize: 9.5, color: '#64748b' }}>({ch.channel_type.toUpperCase()})</span>
+                  {!ch.enabled && <span style={{ fontSize: 9, color: '#fca5a5' }}>[PAUSADO]</span>}
+                </label>
+              ))
+            )}
+          </div>
+        )}
+      </CollapsibleSection>
 
       {canAccessVault ? (
-        <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--noc-border, #1e293b)' }}>
-          <strong style={{ fontSize: 12, color: '#93c5fd' }}>Cofre Técnico (AES-256-GCM)</strong>
+        <CollapsibleSection
+          title="🔐 Cofre Técnico (AES-256-GCM)"
+          color="#93c5fd"
+          badge={hasPass || hasKey || sshKeyId > 0 ? 'Configurado' : undefined}
+          defaultOpen={false}
+        >
           <label style={labelStyle}>Usuário</label>
           <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" />
 
@@ -737,9 +804,9 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
               + Salvar esta chave no Cofre Global para reutilizar
             </button>
           )}
-        </div>
+        </CollapsibleSection>
       ) : (
-        <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 6, background: 'rgba(148, 163, 184, 0.08)', border: '1px solid var(--noc-border, #1e293b)', fontSize: 11, color: '#94a3b8' }}>
+        <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 6, background: 'rgba(148, 163, 184, 0.08)', border: '1px solid var(--noc-border, #1e293b)', fontSize: 11, color: '#94a3b8' }}>
           🔒 Acesso ao Cofre Técnico, SSH Web e WinBox Web restrito ao perfil.
         </div>
       )}
@@ -765,7 +832,9 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         {saving ? 'Salvando...' : 'Salvar Alterações'}
       </button>
 
-      <NotesBox entityType="device" entityId={dev.id} />
+      <CollapsibleSection title="📝 Notas & Histórico" color="#94a3b8" defaultOpen={false}>
+        <NotesBox entityType="device" entityId={dev.id} />
+      </CollapsibleSection>
     </aside>
   )
 }
