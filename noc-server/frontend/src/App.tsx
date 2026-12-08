@@ -440,6 +440,7 @@ export default function App() {
     sound_alerts: 'true'
   })
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
+  const [largeMode, setLargeMode] = useState<boolean>(() => localStorage.getItem('noc_large_mode') === '1')
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
   const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string; childrenLinks?: { id: number; label: string }[] } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
@@ -815,10 +816,32 @@ export default function App() {
     })
   }
   const t = THEMES[theme]
+  useEffect(() => {
+    if (!currentUser?.username) return
+    const key = `noc_large_mode:${currentUser.username}`
+    const saved = localStorage.getItem(key)
+    if (saved === '1' || saved === '0') {
+      setLargeMode(saved === '1')
+    } else {
+      setLargeMode(localStorage.getItem('noc_large_mode') === '1')
+    }
+  }, [currentUser?.username])
+
   const toggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
     localStorage.setItem('noc_theme', next)
+  }
+
+  const toggleLargeMode = () => {
+    setLargeMode((prev) => {
+      const next = !prev
+      localStorage.setItem('noc_large_mode', next ? '1' : '0')
+      if (currentUser?.username) {
+        localStorage.setItem(`noc_large_mode:${currentUser.username}`, next ? '1' : '0')
+      }
+      return next
+    })
   }
 
   const copySelectedNodes = (explicitNode?: MapNode): number => {
@@ -1229,6 +1252,22 @@ export default function App() {
             }}
           >
             {soundMuted ? '🔇' : '🔔'}
+          </button>
+          <button
+            onClick={toggleLargeMode}
+            title={largeMode ? 'Modo leitura ampliada ativo (clique para padrão)' : 'Ampliar fontes e ícones dos nós no mapa'}
+            style={{
+              background: largeMode ? 'rgba(56, 189, 248, 0.18)' : t.inputBg,
+              color: largeMode ? '#38bdf8' : t.text,
+              border: `1px solid ${largeMode ? '#38bdf8' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 8px',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
+          >
+            A+
           </button>
           <button
             onClick={toggleTheme}
@@ -2870,30 +2909,32 @@ export default function App() {
                     <title>
                       {hasDown ? `⚠️ ${downCount} dispositivo(s) DOWN em "${label}" · Duplo clique para abrir` : `Duplo clique para abrir: ${label}`}
                     </title>
-                    <path
-                      d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
-                      fill={hasDown ? 'rgba(239, 68, 68, 0.22)' : t.submapFill}
-                      stroke={isSel ? t.text : hasDown ? '#ef4444' : '#818cf8'}
-                      strokeWidth={isSel || hasDown ? 2.6 : 2}
-                      style={hasDown ? { filter: 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.92))' } : undefined}
-                    />
-                    {hasDown && (
-                      <g transform="translate(22, -13)" style={{ pointerEvents: 'none' }}>
-                        <circle r={8} fill="#ef4444" stroke="#0b1220" strokeWidth={1.5} />
-                        <text y={3} textAnchor="middle" fill="#fff" fontSize={8.5} fontWeight={700}>
-                          {downCount}
-                        </text>
-                      </g>
-                    )}
-                    {settings.show_badges === 'true' && n.badge && (
-                      <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
-                        <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
-                        <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
-                          {n.badge}
-                        </text>
-                      </g>
-                    )}
-                    <text y={24} textAnchor="middle" fill={t.submapText} fontSize={11} fontWeight={600}>
+                    <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                      <path
+                        d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
+                        fill={hasDown ? 'rgba(239, 68, 68, 0.22)' : t.submapFill}
+                        stroke={isSel ? t.text : hasDown ? '#ef4444' : '#818cf8'}
+                        strokeWidth={isSel || hasDown ? 2.6 : 2}
+                        style={hasDown ? { filter: 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.92))' } : undefined}
+                      />
+                      {hasDown && (
+                        <g transform="translate(22, -13)" style={{ pointerEvents: 'none' }}>
+                          <circle r={8} fill="#ef4444" stroke="#0b1220" strokeWidth={1.5} />
+                          <text y={3} textAnchor="middle" fill="#fff" fontSize={8.5} fontWeight={700}>
+                            {downCount}
+                          </text>
+                        </g>
+                      )}
+                      {settings.show_badges === 'true' && n.badge && (
+                        <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
+                          <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                          <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                            {n.badge}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                    <text y={largeMode ? 30 : 24} textAnchor="middle" fill={t.submapText} fontSize={largeMode ? 15.5 : 11} fontWeight={600}>
                       {label}
                     </text>
                   </g>
@@ -2905,8 +2946,9 @@ export default function App() {
                 const subnets = (n.notes || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
                 const previewSubnets = subnets.slice(0, 3)
                 const maxSubLen = previewSubnets.reduce((m, s) => Math.max(m, s.length), 0)
-                const boxW = Math.max(88, label.length * 6.8 + 18, maxSubLen * 5.8 + 18)
-                const boxH = subnets.length > 0 ? 24 + previewSubnets.length * 11 + (subnets.length > 3 ? 11 : 4) : 28
+                const boxW = Math.max(largeMode ? 116 : 88, label.length * (largeMode ? 9.5 : 6.8) + 22, maxSubLen * (largeMode ? 7.6 : 5.8) + 22)
+                const netLineH = largeMode ? 15 : 11
+                const boxH = subnets.length > 0 ? (largeMode ? 32 : 24) + previewSubnets.length * netLineH + (subnets.length > 3 ? netLineH : 6) : (largeMode ? 36 : 28)
                 const isSel = selectedNodeId === n.id || isMultiSel
                 return (
                   <g
@@ -2950,23 +2992,23 @@ export default function App() {
                       stroke={isSel ? t.text : '#06b6d4'}
                       strokeWidth={isSel ? 2.5 : 1.6}
                     />
-                    <text y={subnets.length > 0 ? -boxH / 2 + 15 : 4} textAnchor="middle" fill={t.networkText} fontSize={10.5} fontWeight={600}>
+                    <text y={subnets.length > 0 ? -boxH / 2 + (largeMode ? 20 : 15) : (largeMode ? 5 : 4)} textAnchor="middle" fill={t.networkText} fontSize={largeMode ? 15 : 10.5} fontWeight={600}>
                       {label}
                     </text>
                     {previewSubnets.map((sn, idx) => (
                       <text
                         key={`${sn}-${idx}`}
-                        y={-boxH / 2 + 27 + idx * 11}
+                        y={-boxH / 2 + (largeMode ? 36 : 27) + idx * netLineH}
                         textAnchor="middle"
                         fill="#67e8f9"
-                        fontSize={9}
+                        fontSize={largeMode ? 12 : 9}
                         fontFamily="JetBrains Mono, monospace"
                       >
                         {sn.slice(0, 28)}
                       </text>
                     ))}
                     {subnets.length > 3 && (
-                      <text y={-boxH / 2 + 27 + 3 * 11} textAnchor="middle" fill="#94a3b8" fontSize={8.5}>
+                      <text y={-boxH / 2 + (largeMode ? 36 : 27) + 3 * netLineH} textAnchor="middle" fill="#94a3b8" fontSize={largeMode ? 11 : 8.5}>
                         +{subnets.length - 3} rede(s)
                       </text>
                     )}
@@ -3007,41 +3049,43 @@ export default function App() {
                       setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                     }}
                   >
-                    {dt ? (
-                      shape === 'circle' ? (
-                        <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                      ) : shape === 'hexagon' ? (
-                        <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                      ) : shape === 'hexagon_h' ? (
-                        <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                      ) : shape === 'diamond' ? (
-                        <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                      {dt ? (
+                        shape === 'circle' ? (
+                          <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : shape === 'hexagon' ? (
+                          <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : shape === 'hexagon_h' ? (
+                          <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : shape === 'diamond' ? (
+                          <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        ) : (
+                          <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                        )
                       ) : (
-                        <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                      )
-                    ) : (
-                      <rect x={-20} y={-15} width={40} height={30} rx={7} fill="#1e293b" stroke={strokeCol} strokeWidth={strokeW} strokeDasharray="3 2" />
-                    )}
-                    {dt?.icon_image ? (
-                      <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
-                    ) : (
-                      <text y={5} textAnchor="middle" fill="#94a3b8" fontSize={14} fontWeight={700} style={{ pointerEvents: 'none' }}>
-                        ⇄
-                      </text>
-                    )}
-                    {settings.show_badges === 'true' && n.badge && (
-                      <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
-                        <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
-                        <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
-                          {n.badge}
+                        <rect x={-20} y={-15} width={40} height={30} rx={7} fill="#1e293b" stroke={strokeCol} strokeWidth={strokeW} strokeDasharray="3 2" />
+                      )}
+                      {dt?.icon_image ? (
+                        <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
+                      ) : (
+                        <text y={5} textAnchor="middle" fill="#94a3b8" fontSize={14} fontWeight={700} style={{ pointerEvents: 'none' }}>
+                          ⇄
                         </text>
-                      </g>
-                    )}
-                    <text y={dt ? 32 : 29} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={600}>
+                      )}
+                      {settings.show_badges === 'true' && n.badge && (
+                        <g transform="translate(0, -24)" style={{ pointerEvents: 'none' }}>
+                          <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                          <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                            {n.badge}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                    <text y={largeMode ? (dt ? 41 : 37) : (dt ? 32 : 29)} textAnchor="middle" fill={t.staticText} fontSize={largeMode ? 15 : 10.5} fontWeight={600}>
                       {label}
                     </text>
                     {subInfo && (
-                      <text y={dt ? 43 : 40} textAnchor="middle" fill={t.muted} fontSize={8.5}>
+                      <text y={largeMode ? (dt ? 56 : 52) : (dt ? 43 : 40)} textAnchor="middle" fill={t.muted} fontSize={largeMode ? 12 : 8.5}>
                         {subInfo.slice(0, 28)}
                       </text>
                     )}
@@ -3131,10 +3175,10 @@ export default function App() {
                     {label !== '' && (
                       <text
                         x={0}
-                        y={h / 2 + 14}
+                        y={h / 2 + (largeMode ? 18 : 14)}
                         textAnchor="middle"
                         fill={t.text}
-                        fontSize={11}
+                        fontSize={largeMode ? 15 : 11}
                         fontWeight={600}
                         style={{ pointerEvents: 'none' }}
                       >
@@ -3178,10 +3222,10 @@ export default function App() {
                 const lines = rawLines.some((l) => l.trim() !== '') ? rawLines : ['Static']
                 const label = lines[0].slice(0, 32)
                 const maxLineLen = Math.max(...lines.map((l) => l.length), 6)
-                const boxW = Math.max(76, maxLineLen * 6.5 + 18)
-                const lineH = 14
-                const boxH = Math.max(26, lines.length * lineH + 12)
-                const startY = -((lines.length - 1) * lineH) / 2 + 3.5
+                const boxW = Math.max(largeMode ? 102 : 76, maxLineLen * (largeMode ? 9 : 6.5) + 20)
+                const lineH = largeMode ? 19 : 14
+                const boxH = Math.max(largeMode ? 34 : 26, lines.length * lineH + 14)
+                const startY = -((lines.length - 1) * lineH) / 2 + (largeMode ? 5 : 3.5)
                 const isSel = selectedNodeId === n.id || isMultiSel
                 const dt = n.device_type ? deviceTypes.find((d) => d.slug === n.device_type) : undefined
                 const shape = dt?.shape || ''
@@ -3220,29 +3264,31 @@ export default function App() {
                   >
                     {dt ? (
                       <>
-                        {shape === 'rounded' ? (
-                          <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                        ) : shape === 'hexagon' ? (
-                          <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                        ) : shape === 'hexagon_h' ? (
-                          <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                        ) : shape === 'diamond' ? (
-                          <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                        ) : (
-                          <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                        )}
-                        {dt.icon_image && (
-                          <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
-                        )}
-                        {settings.show_badges === 'true' && n.badge && (
-                          <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>
-                            <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
-                            <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
-                              {n.badge}
-                            </text>
-                          </g>
-                        )}
-                        <text y={33} textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={600}>
+                        <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                          {shape === 'rounded' ? (
+                            <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                          ) : shape === 'hexagon' ? (
+                            <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                          ) : shape === 'hexagon_h' ? (
+                            <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                          ) : shape === 'diamond' ? (
+                            <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                          ) : (
+                            <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                          )}
+                          {dt.icon_image && (
+                            <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
+                          )}
+                          {settings.show_badges === 'true' && n.badge && (
+                            <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>
+                              <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                              <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                                {n.badge}
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                        <text y={largeMode ? 42 : 33} textAnchor="middle" fill={t.staticText} fontSize={largeMode ? 15 : 10.5} fontWeight={600}>
                           {label}
                         </text>
                       </>
@@ -3267,7 +3313,7 @@ export default function App() {
                             </text>
                           </g>
                         )}
-                        <text textAnchor="middle" fill={t.staticText} fontSize={10.5} fontWeight={500}>
+                        <text textAnchor="middle" fill={t.staticText} fontSize={largeMode ? 15 : 10.5} fontWeight={500}>
                           {lines.map((ln, idx) => (
                             <tspan key={idx} x={0} y={startY + idx * lineH}>
                               {ln || ' '}
@@ -3317,39 +3363,41 @@ export default function App() {
                     setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                   }}
                 >
-                  {shape === 'rounded' ? (
-                    <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                  ) : shape === 'hexagon' ? (
-                    <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                  ) : shape === 'hexagon_h' ? (
-                    <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                  ) : shape === 'diamond' ? (
-                    <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                  ) : (
-                    <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
-                  )}
-                  {dt?.icon_image && (
-                    <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
-                  )}
-                  {n.device?.status === 'up' && (
-                    <circle cx={14} cy={-14} r={4} fill="#22c55e" stroke={t.nodeFill} strokeWidth={1.2} />
-                  )}
-                  {settings.show_badges === 'true' && n.badge && (
-                    <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>
-                      <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
-                      <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
-                        {n.badge}
-                      </text>
-                    </g>
-                  )}
-                  <text y={33} textAnchor="middle" fill={t.text} fontSize={11} fontWeight={600}>
+                  <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                    {shape === 'rounded' ? (
+                      <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    ) : shape === 'hexagon' ? (
+                      <polygon points="0,-21 21,-11 21,11 0,21 -21,11 -21,-11" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    ) : shape === 'hexagon_h' ? (
+                      <polygon points="-23,0 -13,-18 13,-18 23,0 13,18 -13,18" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    ) : shape === 'diamond' ? (
+                      <polygon points="0,-21 21,0 0,21 -21,0" fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    ) : (
+                      <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
+                    )}
+                    {dt?.icon_image && (
+                      <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
+                    )}
+                    {n.device?.status === 'up' && (
+                      <circle cx={14} cy={-14} r={4} fill="#22c55e" stroke={t.nodeFill} strokeWidth={1.2} />
+                    )}
+                    {settings.show_badges === 'true' && n.badge && (
+                      <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>
+                        <rect x={-(n.badge.length * 4.5 + 8) / 2} y={-7} width={n.badge.length * 4.5 + 8} height={13} rx={4} fill="#762BEB" />
+                        <text y={2.5} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700}>
+                          {n.badge}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                  <text y={largeMode ? 42 : 33} textAnchor="middle" fill={t.text} fontSize={largeMode ? 16 : 11} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
-                  <text y={46} textAnchor="middle" fill={theme === 'dark' ? '#38bdf8' : '#0284c7'} fontSize={10}>
+                  <text y={largeMode ? 58 : 46} textAnchor="middle" fill={theme === 'dark' ? '#38bdf8' : '#0284c7'} fontSize={largeMode ? 13 : 10}>
                     {n.device?.primary_ip}
                   </text>
                   {n.device?.status === 'up' && (n.device?.latency_ms ?? 0) > 0 && (
-                    <text y={58} textAnchor="middle" fill="#22c55e" fontSize={9.5}>
+                    <text y={largeMode ? 73 : 58} textAnchor="middle" fill="#22c55e" fontSize={largeMode ? 12 : 9.5}>
                       {n.device!.latency_ms!.toFixed(1)} ms
                     </text>
                   )}
