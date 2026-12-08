@@ -87,6 +87,19 @@ type MapGroup struct {
 	Color  string  `json:"color"`
 }
 
+// ImageGalleryItem representa uma imagem armazenada na galeria para uso nos mapas.
+type ImageGalleryItem struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	MimeType   string `json:"mime_type"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	SizeBytes  int64  `json:"size_bytes"`
+	Compressed bool   `json:"compressed"`
+	CreatedAt  int64  `json:"created_at"`
+	URL        string `json:"url"`
+}
+
 // MapNode posiciona um Device, atalho de submapa (nuvem) ou elemento estático dentro de um mapa.
 type MapNode struct {
 	ID            int64   `json:"id"`
@@ -112,6 +125,12 @@ type MapNode struct {
 	Notes         string   `json:"notes,omitempty"`
 	Latitude      *float64 `json:"latitude,omitempty"`
 	Longitude     *float64 `json:"longitude,omitempty"`
+	ImageID       *int64   `json:"image_id,omitempty"`
+	ImageURL      string   `json:"image_url,omitempty"`
+	Width         float64  `json:"width,omitempty"`
+	Height        float64  `json:"height,omitempty"`
+	ShowBorder    bool     `json:"show_border"`
+	LockAspect    bool     `json:"lock_aspect"`
 	Device        *Device  `json:"device,omitempty"`
 }
 

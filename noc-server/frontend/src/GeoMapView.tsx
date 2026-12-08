@@ -5,7 +5,7 @@ import { DeviceTypeCfg } from './DeviceTypesModal'
 
 export interface GeoNode {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image'
   target_map_id?: number | null
   target_map_name?: string
   target_map_lat?: number | null

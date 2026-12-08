@@ -89,6 +89,8 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/settings", s.handleGetSettings)
 			r.Get("/capabilities", s.handleGetCapabilities)
 			r.Get("/device-types", s.handleListDeviceTypes)
+			r.Get("/gallery", s.handleListGallery)
+			r.Get("/gallery/{imageID}/raw", s.handleGetGalleryRaw)
 			r.Get("/tools", s.handleListTools)
 			r.Get("/outages", s.handleListOutages)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
@@ -124,7 +126,10 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/maps/{mapID}/nodes", s.handleAddMapNode)
 				r.Patch("/nodes/{nodeID}", s.handleUpdateMapNode)
 				r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
+				r.Patch("/nodes/{nodeID}/size", s.handleUpdateNodeSize)
 				r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
+				r.Post("/gallery", s.handleUploadGallery)
+				r.Delete("/gallery/{imageID}", s.handleDeleteGallery)
 				r.Post("/maps/{mapID}/groups", s.handleCreateGroup)
 				r.Patch("/groups/{groupID}", s.handleUpdateGroup)
 				r.Delete("/groups/{groupID}", s.handleDeleteGroup)
@@ -607,6 +612,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		       COALESCE((SELECT COUNT(DISTINCT d2.id) FROM map_nodes mn2 JOIN devices d2 ON d2.id = mn2.device_id WHERE mn2.map_id = mn.target_map_id AND d2.status = 'down' AND d2.enabled = 1), 0),
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
 		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''), mn.latitude, mn.longitude,
+		       mn.image_id, COALESCE(mn.width, 160), COALESCE(mn.height, 120), COALESCE(mn.show_border, 1), COALESCE(mn.lock_aspect, 1),
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
@@ -621,11 +627,18 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var devName, devIP, devType, devVendor, devModel, devStatus sql.NullString
 			var devLatMs, devLat, devLng sql.NullFloat64
 			var sshPort, winboxPort, webPort sql.NullInt64
+			var showBorderInt, lockAspectInt int
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
 				&n.TargetMapDeviceCount, &n.TargetMapDownCount,
 				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge, &n.DeviceType,
 				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes, &n.Latitude, &n.Longitude,
+				&n.ImageID, &n.Width, &n.Height, &showBorderInt, &lockAspectInt,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
+				n.ShowBorder = showBorderInt != 0
+				n.LockAspect = lockAspectInt != 0
+				if n.ImageID != nil && *n.ImageID > 0 {
+					n.ImageURL = fmt.Sprintf("/api/gallery/%d/raw", *n.ImageID)
+				}
 				if devID.Valid {
 					var latPtr, lngPtr *float64
 					if devLat.Valid {
@@ -869,6 +882,11 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		Notes        string   `json:"notes"`
 		Latitude     *float64 `json:"latitude"`
 		Longitude    *float64 `json:"longitude"`
+		ImageID      *int64   `json:"image_id"`
+		Width        float64  `json:"width"`
+		Height       float64  `json:"height"`
+		ShowBorder   *bool    `json:"show_border"`
+		LockAspect   *bool    `json:"lock_aspect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -882,6 +900,39 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		res, err := s.store.Noc.Exec(
 			`INSERT INTO map_nodes (map_id, node_kind, target_map_id, layer_id, x, y, custom_label, badge, device_type) VALUES (?, 'submap', ?, ?, ?, ?, ?, ?, ?)`,
 			mapID, *req.TargetMapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel), strings.TrimSpace(req.Badge), strings.TrimSpace(req.DeviceType),
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		id, _ := res.LastInsertId()
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+		return
+	}
+	if req.NodeKind == "image" {
+		if req.ImageID == nil || *req.ImageID <= 0 {
+			writeErr(w, http.StatusBadRequest, "image_id é obrigatório para nó de imagem")
+			return
+		}
+		wVal := req.Width
+		if wVal <= 0 {
+			wVal = 160
+		}
+		hVal := req.Height
+		if hVal <= 0 {
+			hVal = 120
+		}
+		showBorder := 1
+		if req.ShowBorder != nil && !*req.ShowBorder {
+			showBorder = 0
+		}
+		lockAspect := 1
+		if req.LockAspect != nil && !*req.LockAspect {
+			lockAspect = 0
+		}
+		res, err := s.store.Noc.Exec(
+			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, notes, image_id, width, height, show_border, lock_aspect) VALUES (?, 'image', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			mapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel), strings.TrimSpace(req.Notes), *req.ImageID, wVal, hVal, showBorder, lockAspect,
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -947,6 +998,33 @@ func (s *Server) handleUpdateNodePosition(w http.ResponseWriter, r *http.Request
 	}
 	_, err = s.store.Noc.Exec(`UPDATE map_nodes SET x = ?, y = ? WHERE id = ?`, req.X, req.Y, nodeID)
 	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Server) handleUpdateNodeSize(w http.ResponseWriter, r *http.Request) {
+	nodeID, err := strconv.ParseInt(chi.URLParam(r, "nodeID"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "nodeID inválido")
+		return
+	}
+	var req struct {
+		Width  float64 `json:"width"`
+		Height float64 `json:"height"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "payload inválido")
+		return
+	}
+	if req.Width < 16 {
+		req.Width = 16
+	}
+	if req.Height < 16 {
+		req.Height = 16
+	}
+	if _, err := s.store.Noc.Exec(`UPDATE map_nodes SET width = ?, height = ? WHERE id = ?`, req.Width, req.Height, nodeID); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -2613,24 +2691,36 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		CustomLabel  string `json:"custom_label"`
-		TargetMapID  *int64 `json:"target_map_id"`
-		Badge        string `json:"badge"`
-		DeviceType   string `json:"device_type"`
-		Vendor       string `json:"vendor"`
-		Model        string `json:"model"`
+		CustomLabel  string   `json:"custom_label"`
+		TargetMapID  *int64   `json:"target_map_id"`
+		Badge        string   `json:"badge"`
+		DeviceType   string   `json:"device_type"`
+		Vendor       string   `json:"vendor"`
+		Model        string   `json:"model"`
 		SerialNumber string   `json:"serial_number"`
 		Notes        string   `json:"notes"`
 		Latitude     *float64 `json:"latitude"`
 		Longitude    *float64 `json:"longitude"`
+		ImageID      *int64   `json:"image_id"`
+		Width        *float64 `json:"width"`
+		Height       *float64 `json:"height"`
+		ShowBorder   *bool    `json:"show_border"`
+		LockAspect   *bool    `json:"lock_aspect"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
 	if _, err := s.store.Noc.Exec(
-		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, notes = ?, latitude = ?, longitude = ? WHERE id = ?`,
-		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Notes, req.Latitude, req.Longitude, nodeID,
+		`UPDATE map_nodes SET custom_label = ?, target_map_id = ?, badge = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, notes = ?, latitude = ?, longitude = ?,
+		 image_id = COALESCE(?, image_id),
+		 width = COALESCE(?, width),
+		 height = COALESCE(?, height),
+		 show_border = COALESCE(?, show_border),
+		 lock_aspect = COALESCE(?, lock_aspect)
+		 WHERE id = ?`,
+		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Notes, req.Latitude, req.Longitude,
+		req.ImageID, req.Width, req.Height, req.ShowBorder, req.LockAspect, nodeID,
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -4643,4 +4733,134 @@ func (s *Server) handleRunDeviceTool(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, http.StatusBadRequest, "tipo de tool não suportado")
 	}
+}
+
+func (s *Server) handleListGallery(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.Noc.Query(`SELECT id, name, mime_type, width, height, size_bytes, compressed, created_at FROM image_gallery ORDER BY id DESC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	out := make([]models.ImageGalleryItem, 0)
+	for rows.Next() {
+		var it models.ImageGalleryItem
+		var compInt int
+		if rows.Scan(&it.ID, &it.Name, &it.MimeType, &it.Width, &it.Height, &it.SizeBytes, &compInt, &it.CreatedAt) == nil {
+			it.Compressed = compInt != 0
+			it.URL = fmt.Sprintf("/api/gallery/%d/raw", it.ID)
+			out = append(out, it)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetGalleryRaw(w http.ResponseWriter, r *http.Request) {
+	imgID, err := strconv.ParseInt(chi.URLParam(r, "imageID"), 10, 64)
+	if err != nil || imgID <= 0 {
+		writeErr(w, http.StatusBadRequest, "imageID inválido")
+		return
+	}
+	var mimeType string
+	var data []byte
+	if err := s.store.Noc.QueryRow(`SELECT mime_type, data FROM image_gallery WHERE id = ?`, imgID).Scan(&mimeType, &data); err != nil {
+		writeErr(w, http.StatusNotFound, "imagem não encontrada")
+		return
+	}
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleUploadGallery(w http.ResponseWriter, r *http.Request) {
+	// Permite uploads grandes (até 64 MiB) quando o usuário opta por não comprimir
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "erro ao ler upload (máx. 64 MB): "+err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "campo 'file' é obrigatório")
+		return
+	}
+	defer file.Close()
+
+	raw, err := io.ReadAll(file)
+	if err != nil || len(raw) == 0 {
+		writeErr(w, http.StatusBadRequest, "arquivo vazio ou ilegível")
+		return
+	}
+	mimeType := strings.TrimSpace(header.Header.Get("Content-Type"))
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		mimeType = http.DetectContentType(raw)
+	}
+	if !strings.HasPrefix(mimeType, "image/") {
+		lower := strings.ToLower(string(raw[:minInt(len(raw), 512)]))
+		if strings.Contains(lower, "<svg") {
+			mimeType = "image/svg+xml"
+		} else {
+			writeErr(w, http.StatusBadRequest, "apenas arquivos de imagem são permitidos ("+mimeType+")")
+			return
+		}
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		name = strings.TrimSpace(header.Filename)
+	}
+	if name == "" {
+		name = "imagem"
+	}
+	width, _ := strconv.Atoi(r.FormValue("width"))
+	height, _ := strconv.Atoi(r.FormValue("height"))
+	compressed := 0
+	if r.FormValue("compressed") == "1" || r.FormValue("compressed") == "true" {
+		compressed = 1
+	}
+	now := time.Now().Unix()
+	res, err := s.store.Noc.Exec(
+		`INSERT INTO image_gallery (name, mime_type, data, width, height, size_bytes, compressed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, mimeType, raw, width, height, int64(len(raw)), compressed, now,
+	)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, models.ImageGalleryItem{
+		ID:         id,
+		Name:       name,
+		MimeType:   mimeType,
+		Width:      width,
+		Height:     height,
+		SizeBytes:  int64(len(raw)),
+		Compressed: compressed != 0,
+		CreatedAt:  now,
+		URL:        fmt.Sprintf("/api/gallery/%d/raw", id),
+	})
+}
+
+func (s *Server) handleDeleteGallery(w http.ResponseWriter, r *http.Request) {
+	imgID, err := strconv.ParseInt(chi.URLParam(r, "imageID"), 10, 64)
+	if err != nil || imgID <= 0 {
+		writeErr(w, http.StatusBadRequest, "imageID inválido")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`DELETE FROM image_gallery WHERE id = ?`, imgID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

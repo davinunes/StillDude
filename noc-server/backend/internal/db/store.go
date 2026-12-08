@@ -92,6 +92,12 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`CREATE TABLE IF NOT EXISTS service_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', device_type TEXT NOT NULL DEFAULT '', vendor_match TEXT NOT NULL DEFAULT '', model_match TEXT NOT NULL DEFAULT '')`)
 	_, _ = nocDB.Exec(`CREATE TABLE IF NOT EXISTS service_template_probes (template_id INTEGER NOT NULL REFERENCES service_templates(id) ON DELETE CASCADE, probe_id INTEGER NOT NULL REFERENCES probes(id) ON DELETE CASCADE, interval_s INTEGER NOT NULL DEFAULT 0, fail_threshold INTEGER NOT NULL DEFAULT 3, PRIMARY KEY (template_id, probe_id))`)
 	_, _ = nocDB.Exec(`ALTER TABLE tenants ADD COLUMN parent_id INTEGER REFERENCES tenants(id) ON DELETE SET NULL`)
+	_, _ = nocDB.Exec(`CREATE TABLE IF NOT EXISTS image_gallery (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, mime_type TEXT NOT NULL, data BLOB NOT NULL, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER NOT NULL DEFAULT 0, compressed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN image_id INTEGER REFERENCES image_gallery(id) ON DELETE SET NULL`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN width REAL NOT NULL DEFAULT 160`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN height REAL NOT NULL DEFAULT 120`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN show_border INTEGER NOT NULL DEFAULT 1`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN lock_aspect INTEGER NOT NULL DEFAULT 1`)
 	// Migração automática e idempotente: promove links legados para cabos globais mantendo os mesmos IDs (preserva metrics.db)
 	_, _ = nocDB.Exec(`INSERT OR IGNORE INTO cables (id, master_device_id, slave_device_id, src_if_index, src_if_name, dst_if_name, link_type, speed_mbps, ddm_enabled, ddm_vendor, rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at)
 		SELECT id, master_device_id, slave_device_id, src_if_index, COALESCE(src_if_name, ''), COALESCE(dst_if_name, ''), link_type, speed_mbps, ddm_enabled, COALESCE(ddm_vendor, 'auto'), rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at

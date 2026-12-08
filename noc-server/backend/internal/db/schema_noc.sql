@@ -119,10 +119,22 @@ CREATE TABLE IF NOT EXISTS map_groups (
     color           TEXT NOT NULL DEFAULT '#3b82f6'
 );
 
+CREATE TABLE IF NOT EXISTS image_gallery (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    mime_type     TEXT NOT NULL,
+    data          BLOB NOT NULL,
+    width         INTEGER NOT NULL DEFAULT 0,
+    height        INTEGER NOT NULL DEFAULT 0,
+    size_bytes    INTEGER NOT NULL DEFAULT 0,
+    compressed    INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS map_nodes (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     map_id          INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
-    node_kind       TEXT NOT NULL DEFAULT 'device', -- device | submap | static
+    node_kind       TEXT NOT NULL DEFAULT 'device', -- device | submap | static | network | hub | image
     device_id       INTEGER REFERENCES devices(id) ON DELETE CASCADE,
     target_map_id   INTEGER REFERENCES maps(id) ON DELETE CASCADE,
     group_id        INTEGER REFERENCES map_groups(id) ON DELETE SET NULL,
@@ -137,7 +149,12 @@ CREATE TABLE IF NOT EXISTS map_nodes (
     serial_number   TEXT DEFAULT '',
     notes           TEXT DEFAULT '',
     latitude        REAL,
-    longitude       REAL
+    longitude       REAL,
+    image_id        INTEGER REFERENCES image_gallery(id) ON DELETE SET NULL,
+    width           REAL NOT NULL DEFAULT 160,
+    height          REAL NOT NULL DEFAULT 120,
+    show_border     INTEGER NOT NULL DEFAULT 1,
+    lock_aspect     INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_map_nodes_map ON map_nodes(map_id);

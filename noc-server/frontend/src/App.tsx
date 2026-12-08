@@ -15,6 +15,7 @@ import { ChartModal } from './ChartModal'
 import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
+import { GalleryImage, ImageGalleryPicker } from './ImageGalleryPicker'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { ProbesModal } from './ProbesModal'
@@ -71,7 +72,7 @@ interface Device {
 
 interface MapNode {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image'
   device_id: number | null
   target_map_id?: number | null
   target_map_name?: string
@@ -90,6 +91,12 @@ interface MapNode {
   notes?: string
   latitude?: number | null
   longitude?: number | null
+  image_id?: number | null
+  image_url?: string
+  width?: number
+  height?: number
+  show_border?: boolean
+  lock_aspect?: boolean
   device?: Device
   layer_id?: number | null
 }
@@ -440,6 +447,11 @@ export default function App() {
   const [showSubmapModal, setShowSubmapModal] = useState(false)
   const [submapTargetId, setSubmapTargetId] = useState<number | ''>('')
   const [submapLabel, setSubmapLabel] = useState('')
+  const [showImageModal, setShowImageModal] = useState(false)
+  const [imgModalSelected, setImgModalSelected] = useState<GalleryImage | null>(null)
+  const [imgModalBorder, setImgModalBorder] = useState(false)
+  const [imgModalLockAspect, setImgModalLockAspect] = useState(true)
+  const [imgModalLabel, setImgModalLabel] = useState('')
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [newDevName, setNewDevName] = useState('')
   const [newDevIP, setNewDevIP] = useState('')
@@ -448,6 +460,7 @@ export default function App() {
   const lastMiddleClickRef = useRef<{ time: number; x: number; y: number } | null>(null)
   const draggingNode = useRef<{ startX: number; startY: number; moved: boolean; items: { id: number; origX: number; origY: number }[] } | null>(null)
   const draggingGroup = useRef<{ groupId: number; mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null)
+  const draggingImageResize = useRef<{ nodeId: number; startX: number; startY: number; origW: number; origH: number; lockAspect: boolean } | null>(null)
   const draggingLinkCurve = useRef<{ linkId: number; srcX: number; srcY: number; dstX: number; dstY: number; startClientX: number; startClientY: number; moved: boolean } | null>(null)
   const justCreatedLinkRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -549,7 +562,7 @@ export default function App() {
           return r.json()
         })
         .then((data: Topology) => {
-          if (cancelled || draggingNode.current || draggingGroup.current || draggingLinkCurve.current) return
+          if (cancelled || draggingNode.current || draggingGroup.current || draggingImageResize.current || draggingLinkCurve.current) return
 
           // Detecção de mudança de status para Alerta Sonoro
           const nextDevs = new Map<number, string>()
@@ -1605,6 +1618,21 @@ export default function App() {
               y: (e.clientY - rect.top - pan.y) / zoom
             })
           }
+          if (draggingImageResize.current && topo) {
+            const r = draggingImageResize.current
+            const dx = (e.clientX - r.startX) / (zoom * SPREAD)
+            const dy = (e.clientY - r.startY) / (zoom * SPREAD)
+            const keepRatio = r.lockAspect && !e.shiftKey
+            const nextW = Math.max(24, Math.round(r.origW + dx * 2))
+            const nextH = keepRatio
+              ? Math.max(24, Math.round(nextW * (r.origH / Math.max(1, r.origW))))
+              : Math.max(24, Math.round(r.origH + dy * 2))
+            setTopo({
+              ...topo,
+              nodes: topo.nodes.map((nd) => (nd.id === r.nodeId ? { ...nd, width: nextW, height: nextH } : nd))
+            })
+            return
+          }
           if (draggingGroup.current && topo) {
             const dx = (e.clientX - draggingGroup.current.startX) / zoom
             const dy = (e.clientY - draggingGroup.current.startY) / zoom
@@ -1683,6 +1711,16 @@ export default function App() {
               }
             }
           }
+          if (draggingImageResize.current && topo) {
+            const resizedNode = topo.nodes.find((nd) => nd.id === draggingImageResize.current?.nodeId)
+            if (resizedNode) {
+              fetch(`/api/nodes/${resizedNode.id}/size`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ width: resizedNode.width || 160, height: resizedNode.height || 120 })
+              }).catch(() => {})
+            }
+          }
           if (draggingGroup.current && topo) {
             const movedG = topo.groups.find((g) => g.id === draggingGroup.current?.groupId)
             if (movedG) {
@@ -1739,6 +1777,7 @@ export default function App() {
             setMarqueeBox(null)
           }
           draggingGroup.current = null
+          draggingImageResize.current = null
           draggingNode.current = null
           draggingCanvas.current = null
           if (!waitPatch) {
@@ -3010,6 +3049,130 @@ export default function App() {
                 )
               }
 
+              if (n.node_kind === 'image') {
+                const w = Math.max(24, n.width || 160)
+                const h = Math.max(24, n.height || 120)
+                const isSel = selectedNodeId === n.id || isMultiSel
+                const showBorder = n.show_border !== false
+                const pad = showBorder ? 6 : 0
+                const label = (n.custom_label || '').trim()
+                return (
+                  <g
+                    key={n.id}
+                    transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
+                    style={{ cursor: linkingFromNodeId ? 'crosshair' : mapLocked ? 'pointer' : 'move' }}
+                    onMouseDown={handleDown}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                      if (justDraggedMultiRef.current) return
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
+                      if (!linkingFromNodeId) {
+                        if (!isMultiSel) setSelectedNodeIds([])
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(n.id)
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setCanvasCtx(null)
+                      setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
+                    }}
+                  >
+                    {showBorder && (
+                      <rect
+                        x={-w / 2}
+                        y={-h / 2}
+                        width={w}
+                        height={h}
+                        rx={8}
+                        fill={t.nodeFill}
+                        stroke={isSel ? '#38bdf8' : t.border}
+                        strokeWidth={isSel ? 2.4 : 1.4}
+                      />
+                    )}
+                    {!showBorder && isSel && (
+                      <rect
+                        x={-w / 2 - 2}
+                        y={-h / 2 - 2}
+                        width={w + 4}
+                        height={h + 4}
+                        rx={4}
+                        fill="transparent"
+                        stroke="#38bdf8"
+                        strokeWidth={1.5}
+                        strokeDasharray="4 3"
+                      />
+                    )}
+                    {n.image_url ? (
+                      <image
+                        href={n.image_url}
+                        x={-w / 2 + pad}
+                        y={-h / 2 + pad}
+                        width={Math.max(8, w - pad * 2)}
+                        height={Math.max(8, h - pad * 2)}
+                        preserveAspectRatio={n.lock_aspect !== false ? 'xMidYMid meet' : 'none'}
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    ) : (
+                      <rect
+                        x={-w / 2 + pad}
+                        y={-h / 2 + pad}
+                        width={Math.max(8, w - pad * 2)}
+                        height={Math.max(8, h - pad * 2)}
+                        rx={4}
+                        fill="rgba(51, 65, 85, 0.35)"
+                        stroke="#64748b"
+                        strokeDasharray="3 3"
+                      />
+                    )}
+                    {label !== '' && (
+                      <text
+                        x={0}
+                        y={h / 2 + 14}
+                        textAnchor="middle"
+                        fill={t.text}
+                        fontSize={11}
+                        fontWeight={600}
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        {label}
+                      </text>
+                    )}
+                    {!mapLocked && isSel && (
+                      <g
+                        onMouseDown={(e) => {
+                          e.stopPropagation()
+                          if (e.button !== 0) return
+                          draggingImageResize.current = {
+                            nodeId: n.id,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            origW: w,
+                            origH: h,
+                            lockAspect: n.lock_aspect !== false
+                          }
+                        }}
+                      >
+                        <rect
+                          x={w / 2 - 6}
+                          y={h / 2 - 6}
+                          width={12}
+                          height={12}
+                          rx={2}
+                          fill="#38bdf8"
+                          stroke="#0f172a"
+                          strokeWidth={1.5}
+                          style={{ cursor: 'nwse-resize' }}
+                        />
+                      </g>
+                    )}
+                  </g>
+                )
+              }
+
               if (n.node_kind === 'static') {
                 const rawLines = (n.custom_label || 'Static').split(/\r?\n/)
                 const lines = rawLines.some((l) => l.trim() !== '') ? rawLines : ['Static']
@@ -3681,6 +3844,21 @@ export default function App() {
             + Adicionar Hub / Bridge Burro
           </div>
           <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#f9a8d4' }}
+            onClick={() => {
+              const { mapX, mapY } = canvasCtx
+              setCanvasCtx(null)
+              setAddCoords({ x: mapX, y: mapY })
+              setImgModalSelected(null)
+              setImgModalBorder(false)
+              setImgModalLockAspect(true)
+              setImgModalLabel('')
+              setShowImageModal(true)
+            }}
+          >
+            + Adicionar Imagem
+          </div>
+          <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#94a3b8', borderTop: '1px solid #1e293b', marginTop: 2 }}
             onClick={() => {
               setCanvasCtx(null)
@@ -4035,6 +4213,133 @@ export default function App() {
                 style={{ background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}
               >
                 Inserir Submapa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showImageModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 6, 23, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 80
+          }}
+        >
+          <div
+            style={{
+              width: 520,
+              maxWidth: '94vw',
+              background: 'var(--noc-panel, #0b1220)',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 10,
+              padding: 16,
+              color: 'var(--noc-text, #e2e8f0)',
+              fontSize: 12,
+              boxShadow: '0 20px 50px rgba(0,0,0,0.6)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <strong style={{ fontSize: 14, color: '#f9a8d4' }}>Adicionar Imagem ao Mapa</strong>
+              <button onClick={() => setShowImageModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
+                ✕
+              </button>
+            </div>
+
+            <ImageGalleryPicker
+              selectedImageId={imgModalSelected?.id ?? null}
+              onSelect={(img) => setImgModalSelected(img)}
+            />
+
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Legenda abaixo da imagem (opcional)</label>
+                <input
+                  value={imgModalLabel}
+                  onChange={(e) => setImgModalLabel(e.target.value)}
+                  placeholder="Deixe vazio para exibir apenas a imagem"
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    background: 'var(--noc-input, #0f172a)',
+                    color: 'var(--noc-text, #e2e8f0)',
+                    border: '1px solid var(--noc-border, #334155)',
+                    borderRadius: 6,
+                    padding: '6px 8px',
+                    fontSize: 12
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={imgModalBorder} onChange={(e) => setImgModalBorder(e.target.checked)} />
+                  <span>Exibir borda / moldura</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={imgModalLockAspect} onChange={(e) => setImgModalLockAspect(e.target.checked)} />
+                  <span>Manter proporção ao redimensionar</span>
+                </label>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button
+                onClick={() => setShowImageModal(false)}
+                style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 10px', cursor: 'pointer' }}
+              >
+                Cancelar
+              </button>
+              <button
+                disabled={!imgModalSelected}
+                onClick={() => {
+                  if (!imgModalSelected || activeMapId == null) return
+                  const natW = imgModalSelected.width || 160
+                  const natH = imgModalSelected.height || 120
+                  const initW = Math.min(260, Math.max(80, natW))
+                  const initH = Math.max(24, Math.round((initW * natH) / Math.max(1, natW)))
+                  fetch(`/api/maps/${activeMapId}/nodes`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      node_kind: 'image',
+                      image_id: imgModalSelected.id,
+                      width: initW,
+                      height: initH,
+                      show_border: imgModalBorder,
+                      lock_aspect: imgModalLockAspect,
+                      layer_id: activeLayerId,
+                      custom_label: imgModalLabel.trim(),
+                      x: addCoords.x,
+                      y: addCoords.y
+                    })
+                  })
+                    .then((r) => r.json())
+                    .then((created) => {
+                      setShowImageModal(false)
+                      reloadCurrentTopo()
+                      if (created?.id) {
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(created.id)
+                      }
+                    })
+                }}
+                style={{
+                  background: imgModalSelected ? '#db2777' : '#334155',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '6px 12px',
+                  fontWeight: 600,
+                  cursor: imgModalSelected ? 'pointer' : 'not-allowed'
+                }}
+              >
+                Inserir Imagem
               </button>
             </div>
           </div>

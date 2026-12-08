@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { parseCoordPair, parseSingleCoord } from './coordParser'
+import { GalleryImage, ImageGalleryPicker } from './ImageGalleryPicker'
 
 interface NodeItem {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image'
   target_map_id?: number | null
   target_map_name?: string
   x: number
@@ -17,6 +18,12 @@ interface NodeItem {
   notes?: string
   latitude?: number | null
   longitude?: number | null
+  image_id?: number | null
+  image_url?: string
+  width?: number
+  height?: number
+  show_border?: boolean
+  lock_aspect?: boolean
 }
 
 interface MapOpt {
@@ -63,6 +70,12 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
   const [deviceTypes, setDeviceTypes] = useState<{ slug: string; label: string }[]>([])
   const [mapLat, setMapLat] = useState<string>('')
   const [mapLng, setMapLng] = useState<string>('')
+  const [imageId, setImageId] = useState<number | null>(node.image_id ?? null)
+  const [imgWidth, setImgWidth] = useState<number>(node.width || 160)
+  const [imgHeight, setImgHeight] = useState<number>(node.height || 120)
+  const [showBorder, setShowBorder] = useState<boolean>(node.show_border !== false)
+  const [lockAspect, setLockAspect] = useState<boolean>(node.lock_aspect !== false)
+  const [selectedGalleryMeta, setSelectedGalleryMeta] = useState<GalleryImage | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
 
   useEffect(() => {
@@ -85,11 +98,17 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
     setNotes(node.notes || '')
     setNodeLat(node.latitude != null ? String(node.latitude) : '')
     setNodeLng(node.longitude != null ? String(node.longitude) : '')
+    setImageId(node.image_id ?? null)
+    setImgWidth(node.width || 160)
+    setImgHeight(node.height || 120)
+    setShowBorder(node.show_border !== false)
+    setLockAspect(node.lock_aspect !== false)
+    setSelectedGalleryMeta(null)
     setSavedMsg(null)
     const tm = maps.find((m) => m.id === node.target_map_id)
     setMapLat(tm?.latitude != null ? String(tm.latitude) : '')
     setMapLng(tm?.longitude != null ? String(tm.longitude) : '')
-  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, node.vendor, node.model, node.serial_number, node.notes, node.latitude, node.longitude, maps])
+  }, [node.id, node.custom_label, node.target_map_id, node.badge, node.device_type, node.vendor, node.model, node.serial_number, node.notes, node.latitude, node.longitude, node.image_id, node.width, node.height, node.show_border, node.lock_aspect, maps])
 
   const save = () => {
     setSavedMsg(null)
@@ -109,7 +128,16 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           serial_number: node.node_kind === 'hub' ? serialNumber : '',
           notes: node.node_kind === 'hub' || node.node_kind === 'network' ? notes : '',
           latitude: node.node_kind === 'hub' && nLatVal != null && !Number.isNaN(nLatVal) ? nLatVal : null,
-          longitude: node.node_kind === 'hub' && nLngVal != null && !Number.isNaN(nLngVal) ? nLngVal : null
+          longitude: node.node_kind === 'hub' && nLngVal != null && !Number.isNaN(nLngVal) ? nLngVal : null,
+          ...(node.node_kind === 'image'
+            ? {
+                image_id: imageId,
+                width: Math.max(16, Number(imgWidth) || 160),
+                height: Math.max(16, Number(imgHeight) || 120),
+                show_border: showBorder,
+                lock_aspect: lockAspect
+              }
+            : {})
         })
       })
     ]
@@ -155,6 +183,8 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
       ? 'Network / Subnet'
       : node.node_kind === 'hub'
       ? 'Hub / Bridge Burro (Sem IP)'
+      : node.node_kind === 'image'
+      ? 'Imagem no Mapa'
       : 'Elemento Estático'
 
   return (
@@ -388,6 +418,83 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
             ))}
           </select>
         </>
+      )}
+
+      {node.node_kind === 'image' && (
+        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 6, border: '1px solid var(--noc-border, #334155)', background: 'rgba(15, 23, 42, 0.35)' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+              <input type="checkbox" checked={showBorder} onChange={(e) => setShowBorder(e.target.checked)} />
+              <span>Exibir borda / moldura</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+              <input type="checkbox" checked={lockAspect} onChange={(e) => setLockAspect(e.target.checked)} />
+              <span>Manter proporção ao redimensionar</span>
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 2 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Largura (px)</label>
+                <input
+                  type="number"
+                  min={16}
+                  style={inputStyle}
+                  value={Math.round(imgWidth)}
+                  onChange={(e) => {
+                    const nw = Math.max(16, Number(e.target.value) || 16)
+                    if (lockAspect && imgWidth > 0) {
+                      setImgHeight(Math.max(16, Math.round((nw * imgHeight) / imgWidth)))
+                    }
+                    setImgWidth(nw)
+                  }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Altura (px)</label>
+                <input
+                  type="number"
+                  min={16}
+                  style={inputStyle}
+                  value={Math.round(imgHeight)}
+                  onChange={(e) => {
+                    const nh = Math.max(16, Number(e.target.value) || 16)
+                    if (lockAspect && imgHeight > 0) {
+                      setImgWidth(Math.max(16, Math.round((nh * imgWidth) / imgHeight)))
+                    }
+                    setImgHeight(nh)
+                  }}
+                />
+              </div>
+            </div>
+            {selectedGalleryMeta && selectedGalleryMeta.width > 0 && selectedGalleryMeta.height > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const w = Math.max(16, Math.round(imgWidth || 160))
+                  const h = Math.max(16, Math.round((w * selectedGalleryMeta.height) / selectedGalleryMeta.width))
+                  setImgWidth(w)
+                  setImgHeight(h)
+                }}
+                style={{ background: 'transparent', border: '1px solid var(--noc-border, #334155)', borderRadius: 5, color: '#38bdf8', fontSize: 11, padding: '4px 8px', cursor: 'pointer' }}
+              >
+                Ajustar para proporção original ({selectedGalleryMeta.width}×{selectedGalleryMeta.height})
+              </button>
+            )}
+          </div>
+
+          <ImageGalleryPicker
+            compact
+            selectedImageId={imageId}
+            onSelect={(img) => {
+              setImageId(img.id)
+              setSelectedGalleryMeta(img)
+              if (img.width > 0 && img.height > 0) {
+                const targetW = Math.min(320, Math.max(80, imgWidth || 160))
+                setImgWidth(targetW)
+                setImgHeight(Math.max(24, Math.round((targetW * img.height) / img.width)))
+              }
+            }}
+          />
+        </div>
       )}
 
       {node.node_kind === 'hub' && (
