@@ -39,6 +39,8 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
   const [form, setForm] = useState<GlobalSettings>(settings)
   const [saving, setSaving] = useState(false)
   const [includeIcons, setIncludeIcons] = useState(true)
+  const [includeMetrics, setIncludeMetrics] = useState(true)
+  const [exportBusy, setExportBusy] = useState(false)
   const [dedupMsg, setDedupMsg] = useState<string | null>(null)
   const [dedupBusy, setDedupBusy] = useState(false)
   const [restoreBusy, setRestoreBusy] = useState(false)
@@ -258,26 +260,61 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
         <div style={{ marginBottom: 16, padding: '10px 12px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8 }}>
           <div style={{ fontWeight: 600, color: '#38bdf8', marginBottom: 6 }}>Backup do Sistema</div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={includeIcons} onChange={(e) => setIncludeIcons(e.target.checked)} />
-              Incluir galeria de ícones no arquivo
-            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={includeIcons} onChange={(e) => setIncludeIcons(e.target.checked)} />
+                Incluir galeria de ícones no arquivo
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={includeMetrics} onChange={(e) => setIncludeMetrics(e.target.checked)} />
+                Incluir histórico de métricas (metrics.db)
+              </label>
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <a
-                href={`/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}`}
-                download
+              <button
+                type="button"
+                disabled={exportBusy}
+                onClick={async () => {
+                  setExportBusy(true)
+                  setRestoreMsg(null)
+                  try {
+                    const url = `/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}&include_metrics=${includeMetrics ? '1' : '0'}`
+                    const res = await fetch(url)
+                    if (!res.ok) {
+                      const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+                      throw new Error(errData.error || `Erro HTTP ${res.status}`)
+                    }
+                    const blob = await res.blob()
+                    const disp = res.headers.get('Content-Disposition') || ''
+                    const match = disp.match(/filename="?([^";]+)"?/)
+                    const fileName = match?.[1] || `stilldude-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.tar.gz`
+                    const objUrl = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = objUrl
+                    a.download = fileName
+                    document.body.appendChild(a)
+                    a.click()
+                    a.remove()
+                    URL.revokeObjectURL(objUrl)
+                  } catch (e) {
+                    setRestoreMsg(`❌ Erro ao exportar backup: ${e instanceof Error ? e.message : 'falha desconhecida'}`)
+                  } finally {
+                    setExportBusy(false)
+                  }
+                }}
                 style={{
                   background: '#0f766e',
                   color: '#fff',
+                  border: 'none',
                   borderRadius: 6,
                   padding: '6px 12px',
                   fontSize: 11.5,
                   fontWeight: 600,
-                  textDecoration: 'none'
+                  cursor: exportBusy ? 'wait' : 'pointer'
                 }}
               >
-                📦 Exportar Backup (.tar.gz)
-              </a>
+                {exportBusy ? '⏳ Gerando Backup...' : '📦 Exportar Backup (.tar.gz)'}
+              </button>
               <label
                 style={{
                   background: '#1e3a8a',

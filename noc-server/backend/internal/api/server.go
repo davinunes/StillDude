@@ -1427,6 +1427,7 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	includeIcons := r.URL.Query().Get("include_icons") == "1" || r.URL.Query().Get("include_icons") == "true"
+	includeMetrics := r.URL.Query().Get("include_metrics") != "0" && r.URL.Query().Get("include_metrics") != "false"
 	tmpDir, err := os.MkdirTemp("", "stilldude-bkp-*")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1440,9 +1441,11 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "erro ao exportar noc.db: "+err.Error())
 		return
 	}
-	if _, err := s.store.Metrics.Exec(`VACUUM INTO ?`, metSnap); err != nil {
-		writeErr(w, http.StatusInternalServerError, "erro ao exportar metrics.db: "+err.Error())
-		return
+	if includeMetrics {
+		if _, err := s.store.Metrics.Exec(`VACUUM INTO ?`, metSnap); err != nil {
+			writeErr(w, http.StatusInternalServerError, "erro ao exportar metrics.db: "+err.Error())
+			return
+		}
 	}
 
 	tsName := time.Now().Format("20060102-150405")
@@ -1478,7 +1481,11 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = addFileToTar(nocSnap, "noc.db")
-	_ = addFileToTar(metSnap, "metrics.db")
+	_ = os.Remove(nocSnap)
+	if includeMetrics {
+		_ = addFileToTar(metSnap, "metrics.db")
+		_ = os.Remove(metSnap)
+	}
 
 	if includeIcons {
 		if rows, err := s.store.Noc.Query(`SELECT slug, label, shape, color, icon_image FROM device_types`); err == nil {

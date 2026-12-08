@@ -68,7 +68,7 @@ scp -i e:\DEV\mikrotik\id_rsa.priv -o StrictHostKeyChecking=no root@192.168.4.3:
 scp -O -i e:\DEV\mikrotik\id_rsa.priv -o StrictHostKeyChecking=no $env:TEMP\noc-server.tar.gz root@172.24.211.249:/tmp/noc-server.tar.gz
 Remove-Item $env:TEMP\noc-server.tar.gz -ErrorAction SilentlyContinue
 
-ssh -i e:\DEV\mikrotik\id_rsa.priv -o StrictHostKeyChecking=no root@172.24.211.249 "gunzip -c /tmp/noc-server.tar.gz | docker load && rm -f /tmp/noc-server.tar.gz && cd /opt/stilldude && docker compose up -d --force-recreate && docker ps --format '{{.Names}} {{.Status}}'"
+ssh -i e:\DEV\mikrotik\id_rsa.priv -o StrictHostKeyChecking=no root@172.24.211.249 "gunzip -c /tmp/noc-server.tar.gz | docker load && rm -f /tmp/noc-server.tar.gz && cd /opt/stilldude && docker compose up -d --force-recreate noc-server && docker image prune -f && docker ps --format '{{.Names}} {{.Status}}'"
 ```
 
 ### Validação pós-deploy
