@@ -445,11 +445,37 @@ export default function App() {
   const [newDevIP, setNewDevIP] = useState('')
   const [reuseDevId, setReuseDevId] = useState<number | ''>('')
   const draggingCanvas = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const lastMiddleClickRef = useRef<{ time: number; x: number; y: number } | null>(null)
   const draggingNode = useRef<{ startX: number; startY: number; moved: boolean; items: { id: number; origX: number; origY: number }[] } | null>(null)
   const draggingGroup = useRef<{ groupId: number; mode: 'move' | 'resize'; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number } | null>(null)
   const draggingLinkCurve = useRef<{ linkId: number; srcX: number; srcY: number; dstX: number; dstY: number; startClientX: number; startClientY: number; moved: boolean } | null>(null)
   const justCreatedLinkRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleCanvasMiddleOrAltPan = (e: React.MouseEvent): boolean => {
+    if (e.button === 1) {
+      e.preventDefault()
+      const now = Date.now()
+      const prev = lastMiddleClickRef.current
+      if (prev && now - prev.time <= 400 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 10) {
+        lastMiddleClickRef.current = null
+        draggingCanvas.current = null
+        if (topo && (topo.nodes.length > 0 || (topo.groups && topo.groups.length > 0))) {
+          fitMapToViewport(topo.nodes, topo.groups)
+        }
+        return true
+      }
+      lastMiddleClickRef.current = { time: now, x: e.clientX, y: e.clientY }
+      draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+      return true
+    }
+    if (e.button === 0 && e.altKey) {
+      e.preventDefault()
+      draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
+      return true
+    }
+    return false
+  }
 
   const loadMaps = (selectLast = false) => {
     fetch('/api/maps')
@@ -1521,12 +1547,8 @@ export default function App() {
               setAggregatingFromLinkId(null)
               return
             }
-            // Pan com botão do meio (scroll click) ou Alt + botão esquerdo
-            if (e.button === 1 || (e.button === 0 && e.altKey)) {
-              e.preventDefault()
-              draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
-              return
-            }
+            // Pan com botão do meio (scroll click) ou Alt + botão esquerdo; duplo clique no meio centraliza o mapa
+            if (handleCanvasMiddleOrAltPan(e)) return
             // Seleção em caixa (marquee) com botão esquerdo no fundo vazio
             if (e.button === 0) {
               const rect = e.currentTarget.getBoundingClientRect()
@@ -1634,6 +1656,9 @@ export default function App() {
             return
           }
           if (draggingCanvas.current) {
+            if (Math.hypot(e.clientX - draggingCanvas.current.startX, e.clientY - draggingCanvas.current.startY) > 6) {
+              lastMiddleClickRef.current = null
+            }
             setPan({
               x: draggingCanvas.current.origX + (e.clientX - draggingCanvas.current.startX),
               y: draggingCanvas.current.origY + (e.clientY - draggingCanvas.current.startY)
@@ -2736,11 +2761,7 @@ export default function App() {
                     })
                   return
                 }
-                if (e.button === 1 || (e.button === 0 && e.altKey)) {
-                  e.preventDefault()
-                  draggingCanvas.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y }
-                  return
-                }
+                if (handleCanvasMiddleOrAltPan(e)) return
                 if (e.button === 0 && !mapLocked && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
                   if (selectedNodeIds.includes(n.id) && selectedNodeIds.length > 1) {
                     const selSet = new Set(selectedNodeIds)
