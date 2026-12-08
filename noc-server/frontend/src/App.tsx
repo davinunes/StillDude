@@ -440,7 +440,10 @@ export default function App() {
     sound_alerts: 'true'
   })
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
-  const [largeMode, setLargeMode] = useState<boolean>(() => localStorage.getItem('noc_large_mode') === '1')
+  const [largeLevel, setLargeLevel] = useState<number>(() => {
+    const v = Number(localStorage.getItem('noc_large_mode') || '0')
+    return Number.isInteger(v) && v >= 0 && v <= 3 ? v : 0
+  })
   const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
   const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string; childrenLinks?: { id: number; label: string }[] } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
@@ -819,12 +822,9 @@ export default function App() {
   useEffect(() => {
     if (!currentUser?.username) return
     const key = `noc_large_mode:${currentUser.username}`
-    const saved = localStorage.getItem(key)
-    if (saved === '1' || saved === '0') {
-      setLargeMode(saved === '1')
-    } else {
-      setLargeMode(localStorage.getItem('noc_large_mode') === '1')
-    }
+    const saved = localStorage.getItem(key) ?? localStorage.getItem('noc_large_mode') ?? '0'
+    const v = Number(saved)
+    setLargeLevel(Number.isInteger(v) && v >= 0 && v <= 3 ? v : 0)
   }, [currentUser?.username])
 
   const toggleTheme = () => {
@@ -833,16 +833,20 @@ export default function App() {
     localStorage.setItem('noc_theme', next)
   }
 
-  const toggleLargeMode = () => {
-    setLargeMode((prev) => {
-      const next = !prev
-      localStorage.setItem('noc_large_mode', next ? '1' : '0')
+  const cycleLargeLevel = () => {
+    setLargeLevel((prev) => {
+      const next = (prev + 1) % 4
+      const val = String(next)
+      localStorage.setItem('noc_large_mode', val)
       if (currentUser?.username) {
-        localStorage.setItem(`noc_large_mode:${currentUser.username}`, next ? '1' : '0')
+        localStorage.setItem(`noc_large_mode:${currentUser.username}`, val)
       }
       return next
     })
   }
+
+  const iconScale = [1, 1.35, 1.65, 2.0][largeLevel] ?? 1
+  const fontScale = [1, 1.42, 1.78, 2.15][largeLevel] ?? 1
 
   const copySelectedNodes = (explicitNode?: MapNode): number => {
     if (!topo || activeMapId == null) return 0
@@ -1254,12 +1258,18 @@ export default function App() {
             {soundMuted ? '🔇' : '🔔'}
           </button>
           <button
-            onClick={toggleLargeMode}
-            title={largeMode ? 'Modo leitura ampliada ativo (clique para padrão)' : 'Ampliar fontes e ícones dos nós no mapa'}
+            onClick={cycleLargeLevel}
+            title={
+              largeLevel === 0
+                ? 'Ampliar fontes e ícones dos nós (nível 1/3)'
+                : largeLevel < 3
+                ? `Leitura ampliada nível ${largeLevel}/3 (clique para aumentar)`
+                : 'Leitura ampliada nível 3/3 (clique para voltar ao padrão)'
+            }
             style={{
-              background: largeMode ? 'rgba(56, 189, 248, 0.18)' : t.inputBg,
-              color: largeMode ? '#38bdf8' : t.text,
-              border: `1px solid ${largeMode ? '#38bdf8' : t.border}`,
+              background: largeLevel > 0 ? 'rgba(56, 189, 248, 0.18)' : t.inputBg,
+              color: largeLevel > 0 ? '#38bdf8' : t.text,
+              border: `1px solid ${largeLevel > 0 ? '#38bdf8' : t.border}`,
               borderRadius: 6,
               padding: '4px 8px',
               fontSize: 12,
@@ -1267,7 +1277,7 @@ export default function App() {
               cursor: 'pointer'
             }}
           >
-            A+
+            {largeLevel === 0 ? 'A+' : `A+${largeLevel}`}
           </button>
           <button
             onClick={toggleTheme}
@@ -2909,7 +2919,7 @@ export default function App() {
                     <title>
                       {hasDown ? `⚠️ ${downCount} dispositivo(s) DOWN em "${label}" · Duplo clique para abrir` : `Duplo clique para abrir: ${label}`}
                     </title>
-                    <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                    <g transform={iconScale !== 1 ? `scale(${iconScale})` : undefined}>
                       <path
                         d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
                         fill={hasDown ? 'rgba(239, 68, 68, 0.22)' : t.submapFill}
@@ -2934,7 +2944,7 @@ export default function App() {
                         </g>
                       )}
                     </g>
-                    <text y={largeMode ? 30 : 24} textAnchor="middle" fill={t.submapText} fontSize={largeMode ? 15.5 : 11} fontWeight={600}>
+                    <text y={Math.round(24 * iconScale)} textAnchor="middle" fill={t.submapText} fontSize={Number((11 * fontScale).toFixed(1))} fontWeight={600}>
                       {label}
                     </text>
                   </g>
@@ -2946,9 +2956,9 @@ export default function App() {
                 const subnets = (n.notes || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
                 const previewSubnets = subnets.slice(0, 3)
                 const maxSubLen = previewSubnets.reduce((m, s) => Math.max(m, s.length), 0)
-                const boxW = Math.max(largeMode ? 116 : 88, label.length * (largeMode ? 9.5 : 6.8) + 22, maxSubLen * (largeMode ? 7.6 : 5.8) + 22)
-                const netLineH = largeMode ? 15 : 11
-                const boxH = subnets.length > 0 ? (largeMode ? 32 : 24) + previewSubnets.length * netLineH + (subnets.length > 3 ? netLineH : 6) : (largeMode ? 36 : 28)
+                const boxW = Math.max(Math.round(88 * fontScale), label.length * (6.8 * fontScale) + 22, maxSubLen * (5.8 * fontScale) + 22)
+                const netLineH = Math.round(11 * fontScale)
+                const boxH = subnets.length > 0 ? Math.round(24 * fontScale) + previewSubnets.length * netLineH + (subnets.length > 3 ? netLineH : 6) : Math.round(28 * fontScale)
                 const isSel = selectedNodeId === n.id || isMultiSel
                 return (
                   <g
@@ -2992,23 +3002,23 @@ export default function App() {
                       stroke={isSel ? t.text : '#06b6d4'}
                       strokeWidth={isSel ? 2.5 : 1.6}
                     />
-                    <text y={subnets.length > 0 ? -boxH / 2 + (largeMode ? 20 : 15) : (largeMode ? 5 : 4)} textAnchor="middle" fill={t.networkText} fontSize={largeMode ? 15 : 10.5} fontWeight={600}>
+                    <text y={subnets.length > 0 ? -boxH / 2 + Math.round(15 * fontScale) : Math.round(4 * fontScale)} textAnchor="middle" fill={t.networkText} fontSize={Number((10.5 * fontScale).toFixed(1))} fontWeight={600}>
                       {label}
                     </text>
                     {previewSubnets.map((sn, idx) => (
                       <text
                         key={`${sn}-${idx}`}
-                        y={-boxH / 2 + (largeMode ? 36 : 27) + idx * netLineH}
+                        y={-boxH / 2 + Math.round(27 * fontScale) + idx * netLineH}
                         textAnchor="middle"
                         fill="#67e8f9"
-                        fontSize={largeMode ? 12 : 9}
+                        fontSize={Number((9 * fontScale).toFixed(1))}
                         fontFamily="JetBrains Mono, monospace"
                       >
                         {sn.slice(0, 28)}
                       </text>
                     ))}
                     {subnets.length > 3 && (
-                      <text y={-boxH / 2 + (largeMode ? 36 : 27) + 3 * netLineH} textAnchor="middle" fill="#94a3b8" fontSize={largeMode ? 11 : 8.5}>
+                      <text y={-boxH / 2 + Math.round(27 * fontScale) + 3 * netLineH} textAnchor="middle" fill="#94a3b8" fontSize={Number((8.5 * fontScale).toFixed(1))}>
                         +{subnets.length - 3} rede(s)
                       </text>
                     )}
@@ -3049,7 +3059,7 @@ export default function App() {
                       setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                     }}
                   >
-                    <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                    <g transform={iconScale !== 1 ? `scale(${iconScale})` : undefined}>
                       {dt ? (
                         shape === 'circle' ? (
                           <circle r={19} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
@@ -3081,11 +3091,11 @@ export default function App() {
                         </g>
                       )}
                     </g>
-                    <text y={largeMode ? (dt ? 41 : 37) : (dt ? 32 : 29)} textAnchor="middle" fill={t.staticText} fontSize={largeMode ? 15 : 10.5} fontWeight={600}>
+                    <text y={Math.round((dt ? 32 : 29) * iconScale)} textAnchor="middle" fill={t.staticText} fontSize={Number((10.5 * fontScale).toFixed(1))} fontWeight={600}>
                       {label}
                     </text>
                     {subInfo && (
-                      <text y={largeMode ? (dt ? 56 : 52) : (dt ? 43 : 40)} textAnchor="middle" fill={t.muted} fontSize={largeMode ? 12 : 8.5}>
+                      <text y={Math.round((dt ? 32 : 29) * iconScale) + Math.round(11 * fontScale)} textAnchor="middle" fill={t.muted} fontSize={Number((8.5 * fontScale).toFixed(1))}>
                         {subInfo.slice(0, 28)}
                       </text>
                     )}
@@ -3175,10 +3185,10 @@ export default function App() {
                     {label !== '' && (
                       <text
                         x={0}
-                        y={h / 2 + (largeMode ? 18 : 14)}
+                        y={h / 2 + Math.round(14 * fontScale)}
                         textAnchor="middle"
                         fill={t.text}
-                        fontSize={largeMode ? 15 : 11}
+                        fontSize={Number((11 * fontScale).toFixed(1))}
                         fontWeight={600}
                         style={{ pointerEvents: 'none' }}
                       >
@@ -3222,10 +3232,10 @@ export default function App() {
                 const lines = rawLines.some((l) => l.trim() !== '') ? rawLines : ['Static']
                 const label = lines[0].slice(0, 32)
                 const maxLineLen = Math.max(...lines.map((l) => l.length), 6)
-                const boxW = Math.max(largeMode ? 102 : 76, maxLineLen * (largeMode ? 9 : 6.5) + 20)
-                const lineH = largeMode ? 19 : 14
-                const boxH = Math.max(largeMode ? 34 : 26, lines.length * lineH + 14)
-                const startY = -((lines.length - 1) * lineH) / 2 + (largeMode ? 5 : 3.5)
+                const boxW = Math.max(Math.round(76 * fontScale), maxLineLen * (6.5 * fontScale) + 20)
+                const lineH = Math.round(14 * fontScale)
+                const boxH = Math.max(Math.round(26 * fontScale), lines.length * lineH + 14)
+                const startY = -((lines.length - 1) * lineH) / 2 + Math.round(3.5 * fontScale)
                 const isSel = selectedNodeId === n.id || isMultiSel
                 const dt = n.device_type ? deviceTypes.find((d) => d.slug === n.device_type) : undefined
                 const shape = dt?.shape || ''
@@ -3264,7 +3274,7 @@ export default function App() {
                   >
                     {dt ? (
                       <>
-                        <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                        <g transform={iconScale !== 1 ? `scale(${iconScale})` : undefined}>
                           {shape === 'rounded' ? (
                             <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
                           ) : shape === 'hexagon' ? (
@@ -3288,7 +3298,7 @@ export default function App() {
                             </g>
                           )}
                         </g>
-                        <text y={largeMode ? 42 : 33} textAnchor="middle" fill={t.staticText} fontSize={largeMode ? 15 : 10.5} fontWeight={600}>
+                        <text y={Math.round(33 * iconScale)} textAnchor="middle" fill={t.staticText} fontSize={Number((10.5 * fontScale).toFixed(1))} fontWeight={600}>
                           {label}
                         </text>
                       </>
@@ -3313,7 +3323,7 @@ export default function App() {
                             </text>
                           </g>
                         )}
-                        <text textAnchor="middle" fill={t.staticText} fontSize={largeMode ? 15 : 10.5} fontWeight={500}>
+                        <text textAnchor="middle" fill={t.staticText} fontSize={Number((10.5 * fontScale).toFixed(1))} fontWeight={500}>
                           {lines.map((ln, idx) => (
                             <tspan key={idx} x={0} y={startY + idx * lineH}>
                               {ln || ' '}
@@ -3363,7 +3373,7 @@ export default function App() {
                     setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
                   }}
                 >
-                  <g transform={largeMode ? 'scale(1.35)' : undefined}>
+                  <g transform={iconScale !== 1 ? `scale(${iconScale})` : undefined}>
                     {shape === 'rounded' ? (
                       <rect x={-19} y={-19} width={38} height={38} rx={8} fill={t.nodeFill} stroke={strokeCol} strokeWidth={strokeW} />
                     ) : shape === 'hexagon' ? (
@@ -3390,14 +3400,14 @@ export default function App() {
                       </g>
                     )}
                   </g>
-                  <text y={largeMode ? 42 : 33} textAnchor="middle" fill={t.text} fontSize={largeMode ? 16 : 11} fontWeight={600}>
+                  <text y={Math.round(33 * iconScale)} textAnchor="middle" fill={t.text} fontSize={Number((11 * fontScale).toFixed(1))} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
-                  <text y={largeMode ? 58 : 46} textAnchor="middle" fill={theme === 'dark' ? '#38bdf8' : '#0284c7'} fontSize={largeMode ? 13 : 10}>
+                  <text y={Math.round(33 * iconScale) + Math.round(13 * fontScale)} textAnchor="middle" fill={theme === 'dark' ? '#38bdf8' : '#0284c7'} fontSize={Number((10 * fontScale).toFixed(1))}>
                     {n.device?.primary_ip}
                   </text>
                   {n.device?.status === 'up' && (n.device?.latency_ms ?? 0) > 0 && (
-                    <text y={largeMode ? 73 : 58} textAnchor="middle" fill="#22c55e" fontSize={largeMode ? 12 : 9.5}>
+                    <text y={Math.round(33 * iconScale) + Math.round(25 * fontScale)} textAnchor="middle" fill="#22c55e" fontSize={Number((9.5 * fontScale).toFixed(1))}>
                       {n.device!.latency_ms!.toFixed(1)} ms
                     </text>
                   )}
