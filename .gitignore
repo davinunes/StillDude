@@ -4,6 +4,8 @@ extracted/
 
 # Dados de runtime e bancos SQLite
 noc-server/data/
+noc-server/caddy_data/
+noc-server/caddy_config/
 *.db
 *.db-wal
 *.db-shm
