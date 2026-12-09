@@ -1,11 +1,18 @@
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-CHROME_BIN = "/usr/bin/google-chrome"
+CHROME_BIN = (
+    os.environ.get("CHROME_BIN")
+    or shutil.which("chromium")
+    or shutil.which("chromium-browser")
+    or shutil.which("google-chrome")
+    or "/usr/bin/chromium"
+)
 CURRENT_PROC = None
 
 

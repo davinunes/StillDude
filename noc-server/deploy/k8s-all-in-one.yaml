@@ -1,0 +1,186 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stilldude-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stilldude
+  labels:
+    app: stilldude
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: stilldude
+  template:
+    metadata:
+      labels:
+        app: stilldude
+    spec:
+      containers:
+        - name: stilldude
+          image: seuusuario/stilldude:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: TZ
+              value: "America/Sao_Paulo"
+            - name: NOC_DATA_DIR
+              value: "/data"
+            - name: NOC_LISTEN_ADDR
+              value: ":8080"
+            - name: NOC_MASTER_KEY
+              value: "troque-esta-chave-mestre-em-producao"
+            - name: NOC_ADMIN_USER
+              value: "admin"
+            - name: NOC_ADMIN_PASS
+              value: "admin"
+            - name: NOC_ADMIN_SYNC
+              value: "false"
+            - name: NOC_WINBOX_URL
+              value: "http://stilldude-winbox:6080"
+            - name: NOC_WINBOX_LAUNCHER_URL
+              value: "http://stilldude-winbox:6081"
+            - name: NOC_BROWSER_URL
+              value: "http://stilldude-browser:6080"
+            - name: NOC_BROWSER_LAUNCHER_URL
+              value: "http://stilldude-browser:6081"
+          securityContext:
+            capabilities:
+              add: ["NET_RAW"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: stilldude-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stilldude
+spec:
+  selector:
+    app: stilldude
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stilldude-winbox
+  labels:
+    app: stilldude-winbox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stilldude-winbox
+  template:
+    metadata:
+      labels:
+        app: stilldude-winbox
+    spec:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      containers:
+        - name: winbox
+          image: seuusuario/stilldude-winbox:latest
+          ports:
+            - containerPort: 6080
+            - containerPort: 6081
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stilldude-winbox
+spec:
+  selector:
+    app: stilldude-winbox
+  ports:
+    - name: vnc
+      port: 6080
+      targetPort: 6080
+    - name: launcher
+      port: 6081
+      targetPort: 6081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stilldude-browser
+  labels:
+    app: stilldude-browser
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stilldude-browser
+  template:
+    metadata:
+      labels:
+        app: stilldude-browser
+    spec:
+      containers:
+        - name: browser
+          image: seuusuario/stilldude-browser:latest
+          ports:
+            - containerPort: 6080
+            - containerPort: 6081
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stilldude-browser
+spec:
+  selector:
+    app: stilldude-browser
+  ports:
+    - name: vnc
+      port: 6080
+      targetPort: 6080
+    - name: launcher
+      port: 6081
+      targetPort: 6081

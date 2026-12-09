@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -6,9 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl python3 \
     xvfb openbox wmctrl x11vnc novnc websockify \
     fonts-dejavu-core fonts-liberation \
-    && curl -fsSL "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" -o /tmp/chrome.deb \
-    && apt-get install -y --no-install-recommends /tmp/chrome.deb \
-    && rm -f /tmp/chrome.deb \
+    chromium \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/browser

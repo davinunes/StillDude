@@ -1,0 +1,45 @@
+services:
+  stilldude:
+    image: ${DOCKERHUB_USER:-seuusuario}/stilldude:${TAG:-latest}
+    container_name: stilldude
+    restart: unless-stopped
+    ports:
+      - "${STILLDUDE_PORT:-8080}:8080"
+    volumes:
+      - stilldude_data:/data
+    environment:
+      - TZ=${TZ:-America/Sao_Paulo}
+      - NOC_DATA_DIR=/data
+      - NOC_LISTEN_ADDR=:8080
+      - NOC_MASTER_KEY=${NOC_MASTER_KEY:?Defina NOC_MASTER_KEY}
+      - NOC_ADMIN_USER=${NOC_ADMIN_USER:-admin}
+      - NOC_ADMIN_PASS=${NOC_ADMIN_PASS:-admin}
+      # Defina NOC_ADMIN_SYNC=true apenas se quiser forçar a senha da ENV em toda inicialização
+      - NOC_ADMIN_SYNC=${NOC_ADMIN_SYNC:-false}
+      # Conectores dos sidecars (use "disabled" para desativar)
+      - NOC_WINBOX_URL=${NOC_WINBOX_URL:-http://stilldude-winbox:6080}
+      - NOC_WINBOX_LAUNCHER_URL=${NOC_WINBOX_LAUNCHER_URL:-http://stilldude-winbox:6081}
+      - NOC_BROWSER_URL=${NOC_BROWSER_URL:-http://stilldude-browser:6080}
+      - NOC_BROWSER_LAUNCHER_URL=${NOC_BROWSER_LAUNCHER_URL:-http://stilldude-browser:6081}
+    cap_add:
+      - NET_RAW
+    depends_on:
+      - stilldude-winbox
+      - stilldude-browser
+
+  stilldude-winbox:
+    image: ${DOCKERHUB_USER:-seuusuario}/stilldude-winbox:${TAG:-latest}
+    container_name: stilldude-winbox
+    restart: unless-stopped
+    shm_size: "512m"
+    # Opcional para expor direto: ports: ["6080:6080", "6081:6081"]
+
+  stilldude-browser:
+    image: ${DOCKERHUB_USER:-seuusuario}/stilldude-browser:${TAG:-latest}
+    container_name: stilldude-browser
+    restart: unless-stopped
+    shm_size: "1g"
+    # Opcional para expor direto: ports: ["6082:6080", "6083:6081"]
+
+volumes:
+  stilldude_data:

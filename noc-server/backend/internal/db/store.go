@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -282,17 +283,29 @@ func (s *Store) seedDefaults() error {
 		}
 	}
 
+	adminUser := strings.TrimSpace(os.Getenv("NOC_ADMIN_USER"))
+	if adminUser == "" {
+		adminUser = "admin"
+	}
+	adminPass := os.Getenv("NOC_ADMIN_PASS")
+	if adminPass == "" {
+		adminPass = os.Getenv("NOC_ADMIN_PASSWORD")
+	}
+
 	var userCount int
 	if err := s.Noc.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&userCount); err == nil && userCount == 0 {
-		adminPass := os.Getenv("NOC_ADMIN_PASS")
 		if adminPass == "" {
 			adminPass = "admin"
 		}
 		if hash, herr := bcrypt.GenerateFromPassword([]byte(adminPass), bcrypt.DefaultCost); herr == nil {
 			_, _ = s.Noc.Exec(
 				`INSERT INTO users (username, display_name, password_hash, is_superuser, can_access_vault, active, created_at) VALUES (?, ?, ?, 1, 1, 1, ?)`,
-				"admin", "Administrador", string(hash), time.Now().Unix(),
+				adminUser, "Administrador", string(hash), time.Now().Unix(),
 			)
+		}
+	} else if adminPass != "" && (os.Getenv("NOC_ADMIN_SYNC") == "1" || strings.EqualFold(os.Getenv("NOC_ADMIN_SYNC"), "true")) {
+		if hash, herr := bcrypt.GenerateFromPassword([]byte(adminPass), bcrypt.DefaultCost); herr == nil {
+			_, _ = s.Noc.Exec(`UPDATE users SET password_hash = ? WHERE username = ?`, string(hash), adminUser)
 		}
 	}
 	return nil
