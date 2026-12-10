@@ -8,12 +8,14 @@ RUN mkdir -p /app/backend/cmd/noc-server/webdist && npm run build
 
 # Stage 2: Build Backend Go (Cross-compile nativo para amd64 / arm64)
 FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS backend-builder
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /app/backend
 COPY backend/ ./
 COPY --from=frontend-builder /app/backend/cmd/noc-server/webdist ./cmd/noc-server/webdist
-RUN go mod tidy && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /noc-server ./cmd/noc-server
+RUN echo "Building noc-server for ${TARGETOS}/${TARGETARCH}" && \
+    go mod tidy && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /noc-server ./cmd/noc-server
 
 # Stage 3: Imagem Final Ultra-Leve (Alpine Linux multi-arch)
 FROM alpine:3.20
