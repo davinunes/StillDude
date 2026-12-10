@@ -298,9 +298,6 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong style={{ fontSize: 14, color: '#38bdf8' }}>{dev.name}</strong>
-        <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
-          ✕
-        </button>
       </div>
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>

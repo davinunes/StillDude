@@ -206,7 +206,6 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
     <aside style={{ width: '100%', boxSizing: 'border-box', userSelect: 'text', background: 'var(--noc-panel, #0b1220)', borderLeft: '1px solid var(--noc-border, #1e293b)', padding: 14, fontSize: 12, color: 'var(--noc-text, #e2e8f0)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
         <strong style={{ fontSize: 14, color: '#818cf8' }}>{title}</strong>
-        <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
       </div>
 
       <div style={{ fontSize: 11, color: '#64748b', marginBottom: 10 }}>

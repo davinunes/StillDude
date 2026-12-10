@@ -149,7 +149,6 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
         <strong style={{ fontSize: 14, color: groupMode === 'ecmp' ? '#22d3ee' : '#c084fc' }}>
           {groupMode === 'ecmp' ? '🔀 Agrupamento ECMP' : '🔗 Link Agregado (LAG)'}
         </strong>
-        <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
       </div>
 
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Tipo de Agrupamento</label>

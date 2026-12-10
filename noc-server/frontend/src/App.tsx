@@ -1826,7 +1826,7 @@ export default function App() {
           }
           if (draggingNode.current && topo) {
             const draggedIds = new Set(draggingNode.current.items.map((it) => it.id))
-            if (draggingNode.current.moved && draggedIds.size > 1) {
+            if (draggingNode.current.moved) {
               justDraggedMultiRef.current = true
               setTimeout(() => { justDraggedMultiRef.current = false }, 50)
             }
@@ -4234,60 +4234,84 @@ export default function App() {
                 }
           }
         >
-          {!isMobile && (
-            <div
-              onMouseDown={(e) => {
-                if (!propsDetached || e.button !== 0) return
-                e.preventDefault()
-                const sx = e.clientX
-                const sy = e.clientY
-                const ox = propsFloatPos.x
-                const oy = propsFloatPos.y
-                const onMove = (ev: MouseEvent) => {
-                  setPropsFloatPos({
-                    x: Math.max(0, Math.min(window.innerWidth - 260, ox + (ev.clientX - sx))),
-                    y: Math.max(0, Math.min(window.innerHeight - 100, oy + (ev.clientY - sy)))
-                  })
-                }
-                const onUp = () => {
-                  window.removeEventListener('mousemove', onMove)
-                  window.removeEventListener('mouseup', onUp)
-                }
-                window.addEventListener('mousemove', onMove)
-                window.addEventListener('mouseup', onUp)
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '4px 10px',
-                background: t.headerBg,
-                borderBottom: `1px solid ${t.border}`,
-                fontSize: 10.5,
-                color: t.muted,
-                cursor: propsDetached ? 'grab' : 'default',
-                userSelect: 'none',
-                flexShrink: 0
-              }}
-            >
-              <span>{propsDetached ? '✋ Arraste para mover propriedades' : 'Painel de Propriedades'}</span>
+          <div
+            onMouseDown={(e) => {
+              if (isMobile || !propsDetached || e.button !== 0) return
+              e.preventDefault()
+              const sx = e.clientX
+              const sy = e.clientY
+              const ox = propsFloatPos.x
+              const oy = propsFloatPos.y
+              const onMove = (ev: MouseEvent) => {
+                setPropsFloatPos({
+                  x: Math.max(0, Math.min(window.innerWidth - 260, ox + (ev.clientX - sx))),
+                  y: Math.max(0, Math.min(window.innerHeight - 100, oy + (ev.clientY - sy)))
+                })
+              }
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove)
+                window.removeEventListener('mouseup', onUp)
+              }
+              window.addEventListener('mousemove', onMove)
+              window.addEventListener('mouseup', onUp)
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '4px 10px',
+              background: t.headerBg,
+              borderBottom: `1px solid ${t.border}`,
+              fontSize: 10.5,
+              color: t.muted,
+              cursor: !isMobile && propsDetached ? 'grab' : 'default',
+              userSelect: 'none',
+              flexShrink: 0
+            }}
+          >
+            <span>{!isMobile && propsDetached ? '✋ Arraste para mover propriedades' : 'Painel de Propriedades'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {!isMobile && (
+                <button
+                  type="button"
+                  onClick={() => setPropsDetached((v) => !v)}
+                  style={{
+                    background: 'transparent',
+                    border: `1px solid ${t.border}`,
+                    borderRadius: 4,
+                    color: '#38bdf8',
+                    fontSize: 10.5,
+                    padding: '1px 6px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {propsDetached ? '📌 Acoplar' : '⤢ Desacoplar'}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setPropsDetached((v) => !v)}
+                title="Fechar painel de propriedades"
+                onClick={() => {
+                  setSelectedDevId(null)
+                  setSelectedLinkId(null)
+                  setSelectedLagId(null)
+                  setSelectedNodeId(null)
+                }}
                 style={{
                   background: 'transparent',
                   border: `1px solid ${t.border}`,
                   borderRadius: 4,
-                  color: '#38bdf8',
-                  fontSize: 10.5,
-                  padding: '1px 6px',
+                  color: t.muted,
+                  fontSize: 11,
+                  lineHeight: 1,
+                  padding: '2px 6px',
                   cursor: 'pointer'
                 }}
               >
-                {propsDetached ? '📌 Acoplar' : '⤢ Desacoplar'}
+                ✕
               </button>
             </div>
-          )}
+          </div>
           <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
           {!isMobile && !propsDetached && (
             <div
