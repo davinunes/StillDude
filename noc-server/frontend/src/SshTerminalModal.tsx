@@ -3,15 +3,34 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 
-interface Props {
+export interface SshSessionItem {
+  key: string
   deviceId: number
   deviceName: string
-  onClose: () => void
 }
 
-export function SshTerminalModal({ deviceId, deviceName, onClose }: Props) {
-  const [status, setStatus] = useState('Conectando...')
+interface Props {
+  sessions: SshSessionItem[]
+  activeKey: string
+  onSelectSession: (key: string) => void
+  onCloseSession: (key: string) => void
+  onCloseAll: () => void
+}
+
+function SshSessionPane({
+  session,
+  active,
+  maximized,
+  onStatusChange
+}: {
+  session: SshSessionItem
+  active: boolean
+  maximized: boolean
+  onStatusChange: (key: string, status: string) => void
+}) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const fitRef = useRef<FitAddon | null>(null)
+  const termRef = useRef<Terminal | null>(null)
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -32,21 +51,22 @@ export function SshTerminalModal({ deviceId, deviceName, onClose }: Props) {
     term.open(containerRef.current)
     fitAddon.fit()
     term.focus()
+    fitRef.current = fitAddon
+    termRef.current = term
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/devices/${deviceId}/ssh-ws`)
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/devices/${session.deviceId}/ssh-ws`)
 
-    ws.onopen = () => setStatus('Conectado')
+    ws.onopen = () => onStatusChange(session.key, 'Conectado')
     ws.onclose = () => {
-      setStatus('Desconectado')
+      onStatusChange(session.key, 'Desconectado')
       term.write('\r\n\x1b[33m[Conexão encerrada]\x1b[0m\r\n')
     }
-    ws.onerror = () => setStatus('Erro de conexão')
+    ws.onerror = () => onStatusChange(session.key, 'Erro de conexão')
     ws.onmessage = (ev) => {
       term.write(String(ev.data))
     }
 
-    // Copiar com Ctrl+C se houver texto selecionado; senão envia SIGINT (\x03)
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type === 'keydown' && ev.ctrlKey && ev.key.toLowerCase() === 'c' && term.hasSelection()) {
         navigator.clipboard?.writeText(term.getSelection()).catch(() => {})
@@ -70,25 +90,232 @@ export function SshTerminalModal({ deviceId, deviceName, onClose }: Props) {
       ws.close()
       term.dispose()
     }
-  }, [deviceId])
+  }, [session.deviceId, session.key])
+
+  useEffect(() => {
+    if (!active) return
+    const timer = window.setTimeout(() => {
+      try {
+        fitRef.current?.fit()
+        termRef.current?.focus()
+      } catch {
+        // ignore
+      }
+    }, 40)
+    return () => window.clearTimeout(timer)
+  }, [active, maximized])
 
   return (
     <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 75, userSelect: 'text' }}
-      onClick={onClose}
+      ref={containerRef}
+      style={{
+        flex: 1,
+        padding: 8,
+        overflow: 'hidden',
+        userSelect: 'text',
+        display: active ? 'block' : 'none'
+      }}
+    />
+  )
+}
+
+export function SshTerminalModal({ sessions, activeKey, onSelectSession, onCloseSession, onCloseAll }: Props) {
+  const [maximized, setMaximized] = useState(false)
+  const [statuses, setStatuses] = useState<Record<string, string>>({})
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
+    x: Math.max(20, Math.round((window.innerWidth - Math.min(840, window.innerWidth * 0.94)) / 2)),
+    y: Math.max(20, Math.round((window.innerHeight - Math.min(520, window.innerHeight * 0.84)) / 2))
+  }))
+
+  if (sessions.length === 0) return null
+  const activeSession = sessions.find((s) => s.key === activeKey) || sessions[0]
+  const activeStatus = statuses[activeSession.key] || 'Conectando...'
+
+  const startDrag = (e: React.MouseEvent) => {
+    if (maximized || e.button !== 0) return
+    e.preventDefault()
+    const startX = e.clientX
+    const startY = e.clientY
+    const origX = pos.x
+    const origY = pos.y
+    const onMove = (ev: MouseEvent) => {
+      setPos({
+        x: Math.max(0, Math.min(window.innerWidth - 220, origX + (ev.clientX - startX))),
+        y: Math.max(0, Math.min(window.innerHeight - 80, origY + (ev.clientY - startY)))
+      })
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  return (
+    <div
+      style={
+        maximized
+          ? {
+              position: 'fixed',
+              inset: 8,
+              background: '#020617',
+              border: '1px solid #38bdf8',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              zIndex: 140,
+              boxShadow: '0 24px 60px rgba(0,0,0,0.7)',
+              userSelect: 'text'
+            }
+          : {
+              position: 'fixed',
+              left: pos.x,
+              top: pos.y,
+              width: 840,
+              maxWidth: '95vw',
+              height: 520,
+              maxHeight: '88vh',
+              background: '#020617',
+              border: '1px solid #334155',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              zIndex: 140,
+              boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+              userSelect: 'text'
+            }
+      }
     >
       <div
-        style={{ background: '#020617', border: '1px solid #334155', borderRadius: 10, width: 820, maxWidth: '95vw', height: 520, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
-        onClick={(e) => e.stopPropagation()}
+        onMouseDown={startDrag}
+        style={{
+          padding: '8px 12px',
+          background: '#091122',
+          borderBottom: '1px solid #1e293b',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          fontSize: 12,
+          cursor: maximized ? 'default' : 'grab',
+          userSelect: 'none'
+        }}
       >
-        <div style={{ padding: '8px 14px', background: '#091122', borderBottom: '1px solid #1e293b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-          <span>
-            <strong style={{ color: '#86efac' }}>SSH Web</strong> — {deviceName} <span style={{ color: '#64748b', marginLeft: 8 }}>({status})</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <strong style={{ color: '#86efac' }}>💻 SSH Web</strong>
+          <span style={{ color: '#e2e8f0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            — {activeSession.deviceName}
           </span>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 15 }}>✕</button>
+          <span style={{ color: activeStatus === 'Conectado' ? '#4ade80' : '#94a3b8', fontSize: 11 }}>
+            ({activeStatus})
+          </span>
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }} onMouseDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => setMaximized((v) => !v)}
+            title={maximized ? 'Restaurar tamanho' : 'Maximizar na tela'}
+            style={{
+              background: '#1e293b',
+              border: '1px solid #334155',
+              borderRadius: 5,
+              color: '#38bdf8',
+              cursor: 'pointer',
+              padding: '2px 8px',
+              fontSize: 12
+            }}
+          >
+            {maximized ? '🗗 Restaurar' : '⛶ Maximizar'}
+          </button>
+          <button
+            type="button"
+            onClick={onCloseAll}
+            title="Fechar todas as sessões SSH"
+            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 15, padding: '0 4px' }}
+          >
+            ✕
+          </button>
         </div>
-        <div ref={containerRef} style={{ flex: 1, padding: 8, overflow: 'hidden', userSelect: 'text' }} />
       </div>
+
+      {(maximized || sessions.length > 1) && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '5px 8px',
+            background: '#060c1a',
+            borderBottom: '1px solid #1e293b',
+            overflowX: 'auto'
+          }}
+        >
+          {sessions.map((s) => {
+            const isActive = s.key === activeSession.key
+            const st = statuses[s.key] || 'Conectando...'
+            return (
+              <div
+                key={s.key}
+                onClick={() => onSelectSession(s.key)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '3px 9px',
+                  borderRadius: 6,
+                  fontSize: 11,
+                  cursor: 'pointer',
+                  background: isActive ? '#1e293b' : 'transparent',
+                  border: `1px solid ${isActive ? '#38bdf8' : '#1e293b'}`,
+                  color: isActive ? '#f8fafc' : '#94a3b8',
+                  flexShrink: 0
+                }}
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: st === 'Conectado' ? '#22c55e' : st === 'Desconectado' ? '#f59e0b' : '#38bdf8'
+                  }}
+                />
+                <span>{s.deviceName}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onCloseSession(s.key)
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#94a3b8',
+                    cursor: 'pointer',
+                    fontSize: 11,
+                    padding: 0,
+                    lineHeight: 1
+                  }}
+                  title="Fechar aba"
+                >
+                  ×
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {sessions.map((s) => (
+        <SshSessionPane
+          key={s.key}
+          session={s}
+          active={s.key === activeSession.key}
+          maximized={maximized}
+          onStatusChange={(k, st) => setStatuses((prev) => ({ ...prev, [k]: st }))}
+        />
+      ))}
     </div>
   )
 }

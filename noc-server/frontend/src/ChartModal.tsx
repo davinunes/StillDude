@@ -86,10 +86,50 @@ export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
     let cancel = false
     fetch(`/api/metrics/series?type=${activeTarget.type}&id=${activeTarget.id}&hours=${win.hours}`)
       .then((r) => r.json())
-      .then((d) => {
+      .then(async (d) => {
         if (cancel) return
-        setRx(d.rx || [])
-        setTx(d.tx || [])
+        const baseRx: Pt[] = d.rx || []
+        const baseTx: Pt[] = d.tx || []
+        // Para ECMP (ou LAG sem série própria), empilha/soma as séries individuais dos cabos membros
+        if (
+          activeTarget.type === 'lag' &&
+          childrenLinks &&
+          childrenLinks.length > 0 &&
+          baseRx.length === 0 &&
+          baseTx.length === 0
+        ) {
+          const memberSeries = await Promise.all(
+            childrenLinks.map((cl) =>
+              fetch(`/api/metrics/series?type=link&id=${cl.id}&hours=${win.hours}`)
+                .then((r) => r.json())
+                .catch(() => ({ rx: [], tx: [] }))
+            )
+          )
+          if (cancel) return
+          const rxBuckets = new Map<number, number>()
+          const txBuckets = new Map<number, number>()
+          for (const ms of memberSeries) {
+            for (const p of (ms.rx || []) as Pt[]) {
+              const bk = Math.floor(p.ts / 60) * 60
+              rxBuckets.set(bk, (rxBuckets.get(bk) || 0) + p.val)
+            }
+            for (const p of (ms.tx || []) as Pt[]) {
+              const bk = Math.floor(p.ts / 60) * 60
+              txBuckets.set(bk, (txBuckets.get(bk) || 0) + p.val)
+            }
+          }
+          const stackedRx = Array.from(rxBuckets.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([ts, val]) => ({ ts, val }))
+          const stackedTx = Array.from(txBuckets.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([ts, val]) => ({ ts, val }))
+          setRx(stackedRx)
+          setTx(stackedTx)
+        } else {
+          setRx(baseRx)
+          setTx(baseTx)
+        }
         setRxDbm(d.rx_dbm || [])
         setTxDbm(d.tx_dbm || [])
         setDstRxDbm(d.dst_rx_dbm || [])
@@ -100,7 +140,7 @@ export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
     return () => {
       cancel = true
     }
-  }, [activeTarget.type, activeTarget.id, win.hours])
+  }, [activeTarget.type, activeTarget.id, win.hours, childrenLinks])
 
   const hasDdmSeries = activeTarget.type === 'link' && (rxDbm.length > 0 || txDbm.length > 0 || dstRxDbm.length > 0 || dstTxDbm.length > 0)
   const effectiveMode: 'traffic' | 'ddm' = hasDdmSeries && chartMode === 'ddm' ? 'ddm' : 'traffic'

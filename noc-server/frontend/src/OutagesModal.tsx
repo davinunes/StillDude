@@ -44,7 +44,7 @@ function fmtDuration(sec: number): string {
 export function OutagesModal({ onClose, onSelectDevice }: Props) {
   const [items, setItems] = useState<OutageItem[]>([])
   const [loading, setLoading] = useState(true)
-  const [filter, setFilter] = useState<'all' | 'active' | 'resolved'>('all')
+  const [filter, setFilter] = useState<'all' | 'active' | 'resolved'>('active')
   const [search, setSearch] = useState('')
 
   const loadOutages = (st = filter) => {

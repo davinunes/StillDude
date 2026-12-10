@@ -215,7 +215,7 @@ export function Sidebar({
         title={m.name}
       >
         <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: (m.down_count || 0) > 0 ? '#fca5a5' : undefined }}>
-          🗺 {m.name}
+          {m.name}
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           {(m.down_count || 0) > 0 && (
@@ -339,7 +339,7 @@ export function Sidebar({
             const tDown = countDownRec(ten.id)
             const totalMaps = countMapsRec(ten.id)
             return (
-              <div key={ten.id} style={{ marginBottom: 4, paddingLeft: depth > 0 ? 10 : 0 }}>
+              <div key={ten.id} style={{ marginBottom: 4, paddingLeft: depth > 0 ? 14 : 0 }}>
                 <button
                   type="button"
                   onClick={() => toggleTenantGroup(key)}
@@ -376,10 +376,10 @@ export function Sidebar({
                   )}
                 </button>
                 {!isCollapsed && (
-                  <>
+                  <div style={{ paddingLeft: 14, borderLeft: `1px solid ${ten.color || '#334155'}44`, marginLeft: 7 }}>
                     {tMaps.map(renderMapRow)}
                     {childTenants.map((ch) => renderTenantNode(ch, depth + 1))}
-                  </>
+                  </div>
                 )}
               </div>
             )

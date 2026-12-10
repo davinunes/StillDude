@@ -4,7 +4,7 @@ import { GalleryImage, ImageGalleryPicker } from './ImageGalleryPicker'
 
 interface NodeItem {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image' | 'cable_chart'
   target_map_id?: number | null
   target_map_name?: string
   x: number
@@ -24,6 +24,9 @@ interface NodeItem {
   height?: number
   show_border?: boolean
   lock_aspect?: boolean
+  cable_id?: number | null
+  lag_id?: number | null
+  chart_hours?: number
 }
 
 interface MapOpt {
@@ -75,6 +78,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
   const [imgHeight, setImgHeight] = useState<number>(node.height || 120)
   const [showBorder, setShowBorder] = useState<boolean>(node.show_border !== false)
   const [lockAspect, setLockAspect] = useState<boolean>(node.lock_aspect !== false)
+  const [chartHours, setChartHours] = useState<number>(node.chart_hours || 6)
   const [selectedGalleryMeta, setSelectedGalleryMeta] = useState<GalleryImage | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
 
@@ -103,6 +107,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
     setImgHeight(node.height || 120)
     setShowBorder(node.show_border !== false)
     setLockAspect(node.lock_aspect !== false)
+    setChartHours(node.chart_hours || 6)
     setSelectedGalleryMeta(null)
     setSavedMsg(null)
     const tm = maps.find((m) => m.id === node.target_map_id)
@@ -136,6 +141,12 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
                 height: Math.max(16, Number(imgHeight) || 120),
                 show_border: showBorder,
                 lock_aspect: lockAspect
+              }
+            : node.node_kind === 'cable_chart'
+            ? {
+                width: Math.max(160, Number(imgWidth) || 290),
+                height: Math.max(90, Number(imgHeight) || 150),
+                chart_hours: Number(chartHours) || 6
               }
             : {})
         })
@@ -185,6 +196,8 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
       ? 'Hub / Bridge Burro (Sem IP)'
       : node.node_kind === 'image'
       ? 'Imagem no Mapa'
+      : node.node_kind === 'cable_chart'
+      ? 'Card Gráfico de Cabo'
       : 'Elemento Estático'
 
   return (
@@ -405,6 +418,30 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           </div>
         )
       })()}
+
+      {node.node_kind === 'cable_chart' && (
+        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8, padding: 8, borderRadius: 6, border: '1px solid var(--noc-border, #334155)', background: 'rgba(15, 23, 42, 0.35)' }}>
+          <div>
+            <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Janela do Gráfico</label>
+            <select style={inputStyle} value={chartHours} onChange={(e) => setChartHours(Number(e.target.value) || 6)}>
+              <option value={1}>1 hora</option>
+              <option value={6}>6 horas</option>
+              <option value={24}>24 horas</option>
+              <option value={168}>7 dias</option>
+            </select>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Largura (px)</label>
+              <input type="number" min={160} style={inputStyle} value={Math.round(imgWidth)} onChange={(e) => setImgWidth(Math.max(160, Number(e.target.value) || 290))} />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Altura (px)</label>
+              <input type="number" min={90} style={inputStyle} value={Math.round(imgHeight)} onChange={(e) => setImgHeight(Math.max(90, Number(e.target.value) || 150))} />
+            </div>
+          </div>
+        </div>
+      )}
 
       {(node.node_kind === 'static' || node.node_kind === 'hub') && (
         <>

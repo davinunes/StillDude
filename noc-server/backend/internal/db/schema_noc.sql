@@ -154,7 +154,10 @@ CREATE TABLE IF NOT EXISTS map_nodes (
     width           REAL NOT NULL DEFAULT 160,
     height          REAL NOT NULL DEFAULT 120,
     show_border     INTEGER NOT NULL DEFAULT 1,
-    lock_aspect     INTEGER NOT NULL DEFAULT 1
+    lock_aspect     INTEGER NOT NULL DEFAULT 1,
+    cable_id        INTEGER REFERENCES cables(id) ON DELETE CASCADE,
+    lag_id          INTEGER REFERENCES lags(id) ON DELETE CASCADE,
+    chart_hours     INTEGER NOT NULL DEFAULT 6
 );
 
 CREATE INDEX IF NOT EXISTS idx_map_nodes_map ON map_nodes(map_id);

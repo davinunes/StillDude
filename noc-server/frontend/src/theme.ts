@@ -14,10 +14,13 @@ export interface ThemeTokens {
   linkIdle: string
   submapFill: string
   submapText: string
+  submapStroke: string
   staticFill: string
   staticText: string
   networkFill: string
   networkText: string
+  trafficText: string
+  lagStroke: string
   groupFill: string
   groupTitleBg: string
   groupTitleText: string
@@ -38,34 +41,40 @@ export const THEMES: Record<ThemeMode, ThemeTokens> = {
     linkIdle: '#475569',
     submapFill: '#141436',
     submapText: '#c7d2fe',
+    submapStroke: '#818cf8',
     staticFill: '#101027',
     staticText: '#cbd5e1',
     networkFill: '#0a2540',
     networkText: '#67E8F9',
+    trafficText: '#38bdf8',
+    lagStroke: '#a855f7',
     groupFill: 'rgba(16, 16, 39, 0.42)',
     groupTitleBg: '#101027',
     groupTitleText: '#22D3EE'
   },
   light: {
-    bg: '#f1f5f9',
-    headerBg: '#ffffff',
-    panelBg: '#ffffff',
-    inputBg: '#f8fafc',
-    border: '#cbd5e1',
-    text: '#0f172a',
+    bg: '#E2E8F0',
+    headerBg: '#F1F5F9',
+    panelBg: '#F8FAFC',
+    inputBg: '#FFFFFF',
+    border: '#94A3B8',
+    text: '#0F172A',
     muted: '#475569',
-    gridDot: '#cbd5e1',
-    nodeFill: '#ffffff',
-    linkBoxFill: 'rgba(255, 255, 255, 0.94)',
-    linkIdle: '#64748b',
-    submapFill: '#eef2ff',
-    submapText: '#3730a3',
-    staticFill: '#f8fafc',
-    staticText: '#334155',
-    networkFill: '#ecfeff',
-    networkText: '#0e7490',
-    groupFill: 'rgba(59, 130, 246, 0.08)',
-    groupTitleBg: '#ffffff',
-    groupTitleText: '#1d4ed8'
+    gridDot: '#CBD5E1',
+    nodeFill: '#FFFFFF',
+    linkBoxFill: 'rgba(255, 255, 255, 0.96)',
+    linkIdle: '#475569',
+    submapFill: '#FFFFFF',
+    submapText: '#1E40AF',
+    submapStroke: '#2563EB',
+    staticFill: '#FFFFFF',
+    staticText: '#1E293B',
+    networkFill: '#FFFFFF',
+    networkText: '#0369A1',
+    trafficText: '#0369A1',
+    lagStroke: '#7E22CE',
+    groupFill: 'rgba(37, 99, 235, 0.08)',
+    groupTitleBg: '#FFFFFF',
+    groupTitleText: '#1D4ED8'
   }
 }

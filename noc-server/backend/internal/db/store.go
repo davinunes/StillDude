@@ -99,6 +99,9 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN height REAL NOT NULL DEFAULT 120`)
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN show_border INTEGER NOT NULL DEFAULT 1`)
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN lock_aspect INTEGER NOT NULL DEFAULT 1`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN cable_id INTEGER REFERENCES cables(id) ON DELETE CASCADE`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN lag_id INTEGER REFERENCES lags(id) ON DELETE CASCADE`)
+	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN chart_hours INTEGER NOT NULL DEFAULT 6`)
 	// Migração automática e idempotente: promove links legados para cabos globais mantendo os mesmos IDs (preserva metrics.db)
 	_, _ = nocDB.Exec(`INSERT OR IGNORE INTO cables (id, master_device_id, slave_device_id, src_if_index, src_if_name, dst_if_name, link_type, speed_mbps, ddm_enabled, ddm_vendor, rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at)
 		SELECT id, master_device_id, slave_device_id, src_if_index, COALESCE(src_if_name, ''), COALESCE(dst_if_name, ''), link_type, speed_mbps, ddm_enabled, COALESCE(ddm_vendor, 'auto'), rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at

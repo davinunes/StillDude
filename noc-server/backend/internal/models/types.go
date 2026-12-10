@@ -131,6 +131,9 @@ type MapNode struct {
 	Height        float64  `json:"height,omitempty"`
 	ShowBorder    bool     `json:"show_border"`
 	LockAspect    bool     `json:"lock_aspect"`
+	CableID       *int64   `json:"cable_id,omitempty"`
+	LagID         *int64   `json:"lag_id,omitempty"`
+	ChartHours    int      `json:"chart_hours,omitempty"`
 	Device        *Device  `json:"device,omitempty"`
 }
 

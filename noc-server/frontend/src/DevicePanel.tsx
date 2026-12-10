@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NotesBox } from './NotesBox'
 import { DeviceToolItem } from './ToolsModal'
 import { parseCoordPair, parseSingleCoord } from './coordParser'
+import { ScopedOutagesList } from './ScopedOutagesList'
 
 interface DeviceDetail {
   id: number
@@ -148,6 +149,7 @@ function CollapsibleSection({
 
 export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk, onOpenBgpScan, onOpenOnuScan }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
+  const [panelTab, setPanelTab] = useState<'props' | 'alarms'>('props')
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -298,6 +300,48 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
           ✕
         </button>
       </div>
+
+      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        <button
+          type="button"
+          onClick={() => setPanelTab('props')}
+          style={{
+            flex: 1,
+            padding: '5px 8px',
+            borderRadius: 6,
+            fontSize: 11.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+            background: panelTab === 'props' ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+            color: panelTab === 'props' ? '#38bdf8' : 'var(--noc-muted, #94a3b8)',
+            border: `1px solid ${panelTab === 'props' ? '#38bdf8' : 'var(--noc-border, #334155)'}`
+          }}
+        >
+          ⚙️ Propriedades
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelTab('alarms')}
+          style={{
+            flex: 1,
+            padding: '5px 8px',
+            borderRadius: 6,
+            fontSize: 11.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+            background: panelTab === 'alarms' ? 'rgba(239, 68, 68, 0.14)' : 'transparent',
+            color: panelTab === 'alarms' ? '#f87171' : 'var(--noc-muted, #94a3b8)',
+            border: `1px solid ${panelTab === 'alarms' ? '#ef4444' : 'var(--noc-border, #334155)'}`
+          }}
+        >
+          🚨 Alarmes
+        </button>
+      </div>
+
+      {panelTab === 'alarms' ? (
+        <ScopedOutagesList deviceId={dev.id} />
+      ) : (
+        <>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
         <button onClick={runPing} style={{ background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}>
@@ -891,6 +935,8 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
       <CollapsibleSection title="📝 Notas & Histórico" color="#94a3b8" defaultOpen={false}>
         <NotesBox entityType="device" entityId={dev.id} />
       </CollapsibleSection>
+        </>
+      )}
     </aside>
   )
 }

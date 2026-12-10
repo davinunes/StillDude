@@ -488,11 +488,39 @@ func (s *Server) handleDeleteMap(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "sem permissão de escrita neste mapa")
 		return
 	}
+	deleteOrphans := r.URL.Query().Get("delete_orphan_devices") == "1" || r.URL.Query().Get("delete_orphan_devices") == "true"
+	var orphanIDs []int64
+	if deleteOrphans {
+		if rows, qerr := s.store.Noc.Query(`
+			SELECT DISTINCT mn.device_id
+			FROM map_nodes mn
+			WHERE mn.map_id = ?
+			  AND mn.device_id IS NOT NULL
+			  AND mn.device_id NOT IN (
+				SELECT DISTINCT mn2.device_id FROM map_nodes mn2 WHERE mn2.map_id != ? AND mn2.device_id IS NOT NULL
+			  )`, mapID, mapID); qerr == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var did int64
+				if rows.Scan(&did) == nil && did > 0 {
+					orphanIDs = append(orphanIDs, did)
+				}
+			}
+		}
+	}
 	if _, err := s.store.Noc.Exec(`DELETE FROM maps WHERE id = ?`, mapID); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	deletedDevices := 0
+	for _, did := range orphanIDs {
+		if res, derr := s.store.Noc.Exec(`DELETE FROM devices WHERE id = ?`, did); derr == nil {
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				deletedDevices++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted_devices": deletedDevices})
 }
 
 func (s *Server) handleGetMapAlerts(w http.ResponseWriter, r *http.Request) {
@@ -613,6 +641,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
 		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''), mn.latitude, mn.longitude,
 		       mn.image_id, COALESCE(mn.width, 160), COALESCE(mn.height, 120), COALESCE(mn.show_border, 1), COALESCE(mn.lock_aspect, 1),
+		       mn.cable_id, mn.lag_id, COALESCE(mn.chart_hours, 6),
 		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
@@ -633,6 +662,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 				&n.GroupID, &n.LayerID, &n.X, &n.Y, &n.CustomLabel, &n.Badge, &n.DeviceType,
 				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes, &n.Latitude, &n.Longitude,
 				&n.ImageID, &n.Width, &n.Height, &showBorderInt, &lockAspectInt,
+				&n.CableID, &n.LagID, &n.ChartHours,
 				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
 				n.ShowBorder = showBorderInt != 0
 				n.LockAspect = lockAspectInt != 0
@@ -887,6 +917,9 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		Height       float64  `json:"height"`
 		ShowBorder   *bool    `json:"show_border"`
 		LockAspect   *bool    `json:"lock_aspect"`
+		CableID      *int64   `json:"cable_id"`
+		LagID        *int64   `json:"lag_id"`
+		ChartHours   int      `json:"chart_hours"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -900,6 +933,35 @@ func (s *Server) handleAddMapNode(w http.ResponseWriter, r *http.Request) {
 		res, err := s.store.Noc.Exec(
 			`INSERT INTO map_nodes (map_id, node_kind, target_map_id, layer_id, x, y, custom_label, badge, device_type) VALUES (?, 'submap', ?, ?, ?, ?, ?, ?, ?)`,
 			mapID, *req.TargetMapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel), strings.TrimSpace(req.Badge), strings.TrimSpace(req.DeviceType),
+		)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		id, _ := res.LastInsertId()
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+		return
+	}
+	if req.NodeKind == "cable_chart" {
+		if (req.CableID == nil || *req.CableID <= 0) && (req.LagID == nil || *req.LagID <= 0) {
+			writeErr(w, http.StatusBadRequest, "cable_id ou lag_id é obrigatório para nó gráfico de cabo")
+			return
+		}
+		wVal := req.Width
+		if wVal <= 0 {
+			wVal = 290
+		}
+		hVal := req.Height
+		if hVal <= 0 {
+			hVal = 150
+		}
+		chHours := req.ChartHours
+		if chHours <= 0 {
+			chHours = 6
+		}
+		res, err := s.store.Noc.Exec(
+			`INSERT INTO map_nodes (map_id, node_kind, layer_id, x, y, custom_label, width, height, cable_id, lag_id, chart_hours) VALUES (?, 'cable_chart', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			mapID, req.LayerID, req.X, req.Y, strings.TrimSpace(req.CustomLabel), wVal, hVal, req.CableID, req.LagID, chHours,
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -2713,6 +2775,9 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		Height       *float64 `json:"height"`
 		ShowBorder   *bool    `json:"show_border"`
 		LockAspect   *bool    `json:"lock_aspect"`
+		CableID      *int64   `json:"cable_id"`
+		LagID        *int64   `json:"lag_id"`
+		ChartHours   *int     `json:"chart_hours"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -2724,10 +2789,13 @@ func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {
 		 width = COALESCE(?, width),
 		 height = COALESCE(?, height),
 		 show_border = COALESCE(?, show_border),
-		 lock_aspect = COALESCE(?, lock_aspect)
+		 lock_aspect = COALESCE(?, lock_aspect),
+		 cable_id = COALESCE(?, cable_id),
+		 lag_id = COALESCE(?, lag_id),
+		 chart_hours = COALESCE(?, chart_hours)
 		 WHERE id = ?`,
 		req.CustomLabel, req.TargetMapID, req.Badge, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Notes, req.Latitude, req.Longitude,
-		req.ImageID, req.Width, req.Height, req.ShowBorder, req.LockAspect, nodeID,
+		req.ImageID, req.Width, req.Height, req.ShowBorder, req.LockAspect, req.CableID, req.LagID, req.ChartHours, nodeID,
 	); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -3343,6 +3411,8 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListOutages(w http.ResponseWriter, r *http.Request) {
 	statusFilter := r.URL.Query().Get("status")
+	devIDFilter, _ := strconv.ParseInt(r.URL.Query().Get("device_id"), 10, 64)
+	mapIDFilter, _ := strconv.ParseInt(r.URL.Query().Get("map_id"), 10, 64)
 	limit := 250
 	if lStr := r.URL.Query().Get("limit"); lStr != "" {
 		if lv, err := strconv.Atoi(lStr); err == nil && lv > 0 && lv <= 1000 {
@@ -3350,17 +3420,49 @@ func (s *Server) handleListOutages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	where := ""
+	clauses := make([]string, 0, 3)
+	args := make([]any, 0, 16)
 	switch statusFilter {
 	case "active":
-		where = "WHERE ended_at = 0"
+		clauses = append(clauses, "ended_at = 0")
 	case "resolved":
-		where = "WHERE ended_at > 0"
+		clauses = append(clauses, "ended_at > 0")
 	}
+	if devIDFilter > 0 {
+		clauses = append(clauses, "device_id = ?")
+		args = append(args, devIDFilter)
+	}
+	if mapIDFilter > 0 {
+		var mapDevIDs []int64
+		if mRows, merr := s.store.Noc.Query(`SELECT DISTINCT device_id FROM map_nodes WHERE map_id = ? AND device_id IS NOT NULL`, mapIDFilter); merr == nil {
+			defer mRows.Close()
+			for mRows.Next() {
+				var did int64
+				if mRows.Scan(&did) == nil && did > 0 {
+					mapDevIDs = append(mapDevIDs, did)
+				}
+			}
+		}
+		if len(mapDevIDs) == 0 {
+			writeJSON(w, http.StatusOK, []any{})
+			return
+		}
+		ph := make([]string, len(mapDevIDs))
+		for i, did := range mapDevIDs {
+			ph[i] = "?"
+			args = append(args, did)
+		}
+		clauses = append(clauses, "device_id IN ("+strings.Join(ph, ",")+")")
+	}
+	where := ""
+	if len(clauses) > 0 {
+		where = "WHERE " + strings.Join(clauses, " AND ")
+	}
+	args = append(args, limit)
 
 	rows, err := s.store.Metrics.Query(
 		`SELECT id, device_id, started_at, ended_at, duration_s, COALESCE(reason, '') FROM outages `+where+` ORDER BY started_at DESC LIMIT ?`,
-		limit,
+		args...,
 	)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

@@ -6,7 +6,7 @@ import { NodePanel } from './NodePanel'
 import { SparklineTooltip } from './SparklineTooltip'
 import { SubmapPreviewTooltip } from './SubmapPreviewTooltip'
 import { AlertsModal } from './AlertsModal'
-import { SshTerminalModal } from './SshTerminalModal'
+import { SshSessionItem, SshTerminalModal } from './SshTerminalModal'
 import { WinboxModal } from './WinboxModal'
 import { BrowserModal } from './BrowserModal'
 import { AboutModal } from './AboutModal'
@@ -16,6 +16,7 @@ import { Sidebar, TenantItem } from './Sidebar'
 import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { GalleryImage, ImageGalleryPicker } from './ImageGalleryPicker'
+import { CableChartCard } from './CableChartCard'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { ProbesModal } from './ProbesModal'
@@ -72,7 +73,7 @@ interface Device {
 
 interface MapNode {
   id: number
-  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image'
+  node_kind: 'device' | 'submap' | 'static' | 'network' | 'hub' | 'image' | 'cable_chart'
   device_id: number | null
   target_map_id?: number | null
   target_map_name?: string
@@ -97,6 +98,9 @@ interface MapNode {
   height?: number
   show_border?: boolean
   lock_aspect?: boolean
+  cable_id?: number | null
+  lag_id?: number | null
+  chart_hours?: number
   device?: Device
   layer_id?: number | null
 }
@@ -444,18 +448,71 @@ export default function App() {
     const v = Number(localStorage.getItem('noc_large_mode') || '0')
     return Number.isInteger(v) && v >= 0 && v <= 3 ? v : 0
   })
-  const [sshTarget, setSshTarget] = useState<{ id: number; name: string } | null>(null)
+  const [sshSessions, setSshSessions] = useState<SshSessionItem[]>([])
+  const [activeSshKey, setActiveSshKey] = useState<string>('')
+  const openSshSession = (id: number, name: string) => {
+    const existing = sshSessions.find((s) => s.deviceId === id)
+    if (existing) {
+      setActiveSshKey(existing.key)
+      return
+    }
+    const key = `ssh-${id}-${Date.now()}`
+    setSshSessions((prev) => [...prev, { key, deviceId: id, deviceName: name }])
+    setActiveSshKey(key)
+  }
+  const [propsDetached, setPropsDetached] = useState(false)
+  const [propsFloatPos, setPropsFloatPos] = useState<{ x: number; y: number }>({ x: Math.max(40, window.innerWidth - 420), y: 80 })
+  const longPressTimerRef = useRef<number | null>(null)
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const justLongPressedRef = useRef(false)
+  const makeNodeTouchHandlers = (openProps: () => void) => ({
+    onTouchStart: (e: React.TouchEvent) => {
+      if (!isMobile || e.touches.length !== 1) return
+      const tch = e.touches[0]
+      longPressOriginRef.current = { x: tch.clientX, y: tch.clientY }
+      if (longPressTimerRef.current != null) window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null
+        justLongPressedRef.current = true
+        openProps()
+      }, 500)
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      if (!isMobile || longPressTimerRef.current == null || !longPressOriginRef.current || e.touches.length !== 1) return
+      const tch = e.touches[0]
+      if (Math.hypot(tch.clientX - longPressOriginRef.current.x, tch.clientY - longPressOriginRef.current.y) > 10) {
+        window.clearTimeout(longPressTimerRef.current)
+        longPressTimerRef.current = null
+      }
+    },
+    onTouchEnd: () => {
+      if (longPressTimerRef.current != null) {
+        window.clearTimeout(longPressTimerRef.current)
+        longPressTimerRef.current = null
+      }
+    }
+  })
   const [chartTarget, setChartTarget] = useState<{ type: 'link' | 'lag' | 'device'; id: number; title: string; childrenLinks?: { id: number; label: string }[] } | null>(null)
   const [addCoords, setAddCoords] = useState<{ x: number; y: number }>({ x: 200, y: 200 })
   const [showAddModal, setShowAddModal] = useState(false)
   const [showSubmapModal, setShowSubmapModal] = useState(false)
   const [submapTargetId, setSubmapTargetId] = useState<number | ''>('')
   const [submapLabel, setSubmapLabel] = useState('')
+  const [submapCreateMode, setSubmapCreateMode] = useState<'existing' | 'new'>('existing')
+  const [submapNewName, setSubmapNewName] = useState('')
+  const [submapNewTenantId, setSubmapNewTenantId] = useState<number | ''>('')
+  const [deleteNodeConfirm, setDeleteNodeConfirm] = useState<MapNode | null>(null)
+  const [deleteMapConfirm, setDeleteMapConfirm] = useState<{ id: number; name: string } | null>(null)
+  const [deleteMapOrphans, setDeleteMapOrphans] = useState(false)
   const [showImageModal, setShowImageModal] = useState(false)
   const [imgModalSelected, setImgModalSelected] = useState<GalleryImage | null>(null)
   const [imgModalBorder, setImgModalBorder] = useState(false)
   const [imgModalLockAspect, setImgModalLockAspect] = useState(true)
   const [imgModalLabel, setImgModalLabel] = useState('')
+  const [showCableChartModal, setShowCableChartModal] = useState(false)
+  const [cableChartPick, setCableChartPick] = useState('')
+  const [cableChartLabel, setCableChartLabel] = useState('')
+  const [cableChartHours, setCableChartHours] = useState(6)
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [newDevName, setNewDevName] = useState('')
   const [newDevIP, setNewDevIP] = useState('')
@@ -1495,17 +1552,8 @@ export default function App() {
             })
           }}
           onDeleteMap={(m) => {
-            if (!window.confirm(`Excluir o mapa "${m.name}"? Todos os nós/links posicionados nele serão removidos (os equipamentos continuam globais).`)) return
-            fetch(`/api/maps/${m.id}`, { method: 'DELETE' })
-              .then((r) => {
-                if (!r.ok) throw new Error()
-                if (activeMapId === m.id) {
-                  const next = maps.find((x) => x.id !== m.id)
-                  setActiveMapId(next ? next.id : null)
-                }
-                loadMaps()
-              })
-              .catch(() => window.alert('Erro ao excluir mapa'))
+            setDeleteMapOrphans(false)
+            setDeleteMapConfirm({ id: m.id, name: m.name })
           }}
           onOpenTenants={() => setShowTenants(true)}
           onAssignMapTenant={(mapId, tenantId) => {
@@ -2071,20 +2119,13 @@ export default function App() {
                         cursor: 'pointer'
                       }}
                     >
-                      🔔 Alertas: {curMap.alert_mode === 'disabled' ? 'Desativado' : curMap.alert_mode === 'custom' ? 'Personalizado' : 'Herdar Global'}
+                      🔔 Alertas & Alarmes: {curMap.alert_mode === 'disabled' ? 'Desativado' : curMap.alert_mode === 'custom' ? 'Personalizado' : 'Herdar Global'}
                     </button>
                     <button
                       onClick={() => {
                         setShowMapConfigMenu(false)
-                        if (!window.confirm(`Excluir o mapa "${curMap.name}"? Todos os nós/links posicionados nele serão removidos (os equipamentos continuam globais).`)) return
-                        fetch(`/api/maps/${curMap.id}`, { method: 'DELETE' })
-                          .then((r) => {
-                            if (!r.ok) throw new Error()
-                            const next = maps.find((x) => x.id !== curMap.id)
-                            setActiveMapId(next ? next.id : null)
-                            loadMaps()
-                          })
-                          .catch(() => window.alert('Erro ao excluir mapa'))
+                        setDeleteMapOrphans(false)
+                        setDeleteMapConfirm({ id: curMap.id, name: curMap.name })
                       }}
                       style={{ textAlign: 'left', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 5, padding: '5px 8px', cursor: 'pointer', fontWeight: 600 }}
                     >
@@ -2596,7 +2637,7 @@ export default function App() {
                     const g = bezierGeometry(src.x * SPREAD, src.y * SPREAD, dst.x * SPREAD, dst.y * SPREAD, avgOff + delta)
                     return (
                       <g key={idx}>
-                        <path d={g.path} fill="none" stroke={lagObj.color || '#a855f7'} strokeWidth={selectedLagId === lagObj.id ? 2.8 : 2} opacity={0.9} />
+                        <path d={g.path} fill="none" stroke={lagObj.color || t.lagStroke} strokeWidth={selectedLagId === lagObj.id ? 2.8 : 2} opacity={0.9} />
                         {settings.link_appearance === 'animated_heat' && hasTraffic && (
                           <path d={g.path} fill="none" stroke="#e9d5ff" strokeWidth={1.6} strokeDasharray="6 6" style={{ animation: 'nocFlow 0.9s linear infinite' }} />
                         )}
@@ -2605,7 +2646,7 @@ export default function App() {
                   })}
                   {!hideTrafficCards && (
                     <g transform={`translate(${midX}, ${midY})`}>
-                      <rect x={-72} y={-boxH / 2} width={144} height={boxH} rx={4} fill={t.linkBoxFill} stroke={lagObj.color || '#a855f7'} strokeWidth={1.2} />
+                      <rect x={-72} y={-boxH / 2} width={144} height={boxH} rx={4} fill={t.linkBoxFill} stroke={lagObj.color || t.lagStroke} strokeWidth={1.2} />
                       <text x={0} y={hasTraffic ? -3 : 3} textAnchor="middle" fontSize={9.5} fill="#c084fc" fontWeight={600}>
                         {topLabel.slice(0, 24)}
                       </text>
@@ -2811,7 +2852,7 @@ export default function App() {
                         stroke={l.lag_id ? (l.lag_color || '#a855f7') : t.border}
                         strokeWidth={l.lag_id ? 1.5 : 1}
                       />
-                      <text x={midX} y={midY + 3.5} textAnchor="middle" fill={hasTraffic ? '#38bdf8' : t.text} fontSize={9.2} fontWeight={600}>
+                      <text x={midX} y={midY + 3.5} textAnchor="middle" fill={hasTraffic ? t.trafficText : t.text} fontSize={9.2} fontWeight={600}>
                         {line1}
                       </text>
                     </>
@@ -2893,12 +2934,19 @@ export default function App() {
                       if (justDraggedMultiRef.current) return
                       if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
                         if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    {...makeNodeTouchHandlers(() => {
+                      if (!isMultiSel) setSelectedNodeIds([])
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(n.id)
+                    })}
                     onDoubleClick={(e) => {
                       e.stopPropagation()
                       if (n.target_map_id) setActiveMapId(n.target_map_id)
@@ -2923,7 +2971,7 @@ export default function App() {
                       <path
                         d="M -20 9 C -27 9 -30 2 -27 -4 C -24 -10 -18 -11 -13 -9 C -10 -18 3 -19 10 -12 C 17 -15 25 -10 25 -3 C 30 0 29 9 21 9 Z"
                         fill={hasDown ? 'rgba(239, 68, 68, 0.22)' : t.submapFill}
-                        stroke={isSel ? t.text : hasDown ? '#ef4444' : '#818cf8'}
+                        stroke={isSel ? t.text : hasDown ? '#ef4444' : t.submapStroke}
                         strokeWidth={isSel || hasDown ? 2.6 : 2}
                         style={hasDown ? { filter: 'drop-shadow(0 0 8px rgba(239, 68, 68, 0.92))' } : undefined}
                       />
@@ -2972,12 +3020,19 @@ export default function App() {
                       if (justDraggedMultiRef.current) return
                       if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
                         if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    {...makeNodeTouchHandlers(() => {
+                      if (!isMultiSel) setSelectedNodeIds([])
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(n.id)
+                    })}
                     onMouseEnter={(e) => {
                       if (n.target_map_id) {
                         scheduleSubmapPreview({ mapId: n.target_map_id, title: label, x: e.clientX, y: e.clientY })
@@ -3010,7 +3065,7 @@ export default function App() {
                         key={`${sn}-${idx}`}
                         y={-boxH / 2 + Math.round(27 * fontScale) + idx * netLineH}
                         textAnchor="middle"
-                        fill="#67e8f9"
+                        fill={t.networkText}
                         fontSize={Number((9 * fontScale).toFixed(1))}
                         fontFamily="JetBrains Mono, monospace"
                       >
@@ -3046,12 +3101,19 @@ export default function App() {
                       if (justDraggedMultiRef.current) return
                       if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
                         if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    {...makeNodeTouchHandlers(() => {
+                      if (!isMultiSel) setSelectedNodeIds([])
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(n.id)
+                    })}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -3103,6 +3165,118 @@ export default function App() {
                 )
               }
 
+              if (n.node_kind === 'cable_chart') {
+                const w = Math.max(160, n.width || 290)
+                const h = Math.max(90, n.height || 150)
+                const isSel = selectedNodeId === n.id || isMultiSel
+                const linkedCable = n.cable_id && topo ? topo.links.find((lk) => lk.cable_id === n.cable_id || lk.id === n.cable_id) : undefined
+                const linkedLag = n.lag_id && topo ? topo.lags?.find((lg) => lg.id === n.lag_id) : undefined
+                const lagMembers = linkedLag && topo ? topo.links.filter((lk) => lk.lag_id === linkedLag.id) : []
+                const cardTitle =
+                  (n.custom_label || '').trim() ||
+                  (linkedLag ? `${linkedLag.group_mode === 'ecmp' ? 'ECMP' : 'LAG'}: ${linkedLag.name}` : undefined) ||
+                  (linkedCable ? `${linkedCable.src_if_name || 'Cabo #' + linkedCable.id}` : `Cabo #${n.cable_id || n.lag_id || n.id}`)
+                const curRx = linkedLag
+                  ? (linkedLag.group_mode !== 'ecmp' && linkedLag.if_index > 0 ? linkedLag.rx_bps : lagMembers.reduce((s, m) => s + m.rx_bps, 0))
+                  : linkedCable?.rx_bps
+                const curTx = linkedLag
+                  ? (linkedLag.group_mode !== 'ecmp' && linkedLag.if_index > 0 ? linkedLag.tx_bps : lagMembers.reduce((s, m) => s + m.tx_bps, 0))
+                  : linkedCable?.tx_bps
+                return (
+                  <g
+                    key={n.id}
+                    transform={`translate(${n.x * SPREAD}, ${n.y * SPREAD})`}
+                    style={{ cursor: mapLocked ? 'pointer' : 'move' }}
+                    onMouseDown={handleDown}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (justCreatedLinkRef.current) { justCreatedLinkRef.current = false; return }
+                      if (justDraggedMultiRef.current) return
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
+                      if (!linkingFromNodeId) {
+                        if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
+                        if (!isMultiSel) setSelectedNodeIds([])
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(n.id)
+                      }
+                    }}
+                    {...makeNodeTouchHandlers(() => {
+                      if (!isMultiSel) setSelectedNodeIds([])
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(n.id)
+                    })}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      if (linkedLag) {
+                        setChartTarget({
+                          type: 'lag',
+                          id: linkedLag.id,
+                          title: cardTitle,
+                          childrenLinks: lagMembers.map((m) => ({ id: m.id, label: m.src_if_name || `Link #${m.id}` }))
+                        })
+                      } else if (linkedCable) {
+                        setChartTarget({ type: 'link', id: linkedCable.id, title: cardTitle })
+                      }
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setCanvasCtx(null)
+                      setCtxMenu({ x: e.clientX, y: e.clientY, node: n })
+                    }}
+                  >
+                    <foreignObject x={-w / 2} y={-h / 2} width={w} height={h} style={{ overflow: 'visible' }}>
+                      <CableChartCard
+                        linkId={linkedCable?.id ?? n.cable_id}
+                        lagId={n.lag_id}
+                        childrenLinkIds={lagMembers.map((m) => m.id)}
+                        title={cardTitle}
+                        hours={n.chart_hours || 6}
+                        width={w}
+                        height={h}
+                        curRxBps={curRx}
+                        curTxBps={curTx}
+                        panelBg={t.panelBg}
+                        borderColor={isSel ? '#38bdf8' : t.border}
+                        textColor={t.text}
+                        mutedColor={t.muted}
+                        rxColor={t.trafficText}
+                      />
+                    </foreignObject>
+                    {!mapLocked && isSel && (
+                      <g
+                        onMouseDown={(e) => {
+                          e.stopPropagation()
+                          if (e.button !== 0) return
+                          draggingImageResize.current = {
+                            nodeId: n.id,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            origW: w,
+                            origH: h,
+                            lockAspect: false
+                          }
+                        }}
+                      >
+                        <rect
+                          x={w / 2 - 6}
+                          y={h / 2 - 6}
+                          width={12}
+                          height={12}
+                          rx={2}
+                          fill="#38bdf8"
+                          stroke="#0f172a"
+                          strokeWidth={1.5}
+                          style={{ cursor: 'nwse-resize' }}
+                        />
+                      </g>
+                    )}
+                  </g>
+                )
+              }
+
               if (n.node_kind === 'image') {
                 const w = Math.max(24, n.width || 160)
                 const h = Math.max(24, n.height || 120)
@@ -3122,12 +3296,19 @@ export default function App() {
                       if (justDraggedMultiRef.current) return
                       if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
                         if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    {...makeNodeTouchHandlers(() => {
+                      if (!isMultiSel) setSelectedNodeIds([])
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(n.id)
+                    })}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -3253,12 +3434,19 @@ export default function App() {
                       if (justDraggedMultiRef.current) return
                       if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                       if (!linkingFromNodeId) {
+                        if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
                         if (!isMultiSel) setSelectedNodeIds([])
                         setSelectedDevId(null)
                         setSelectedLinkId(null)
                         setSelectedNodeId(n.id)
                       }
                     }}
+                    {...makeNodeTouchHandlers(() => {
+                      if (!isMultiSel) setSelectedNodeIds([])
+                      setSelectedDevId(null)
+                      setSelectedLinkId(null)
+                      setSelectedNodeId(n.id)
+                    })}
                     onMouseEnter={(e) => {
                       if (n.target_map_id) {
                         scheduleSubmapPreview({ mapId: n.target_map_id, title: label, x: e.clientX, y: e.clientY })
@@ -3354,12 +3542,20 @@ export default function App() {
                     if (justDraggedMultiRef.current) return
                     if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMulti(); return }
                     if (n.device_id != null && !linkingFromNodeId) {
+                      if (isMobile) { if (justLongPressedRef.current) { justLongPressedRef.current = false }; return }
                       if (!isMultiSel) setSelectedNodeIds([])
                       setSelectedLinkId(null)
                       setSelectedNodeId(null)
                       setSelectedDevId(n.device_id)
                     }
                   }}
+                  {...makeNodeTouchHandlers(() => {
+                    if (n.device_id == null) return
+                    if (!isMultiSel) setSelectedNodeIds([])
+                    setSelectedLinkId(null)
+                    setSelectedNodeId(null)
+                    setSelectedDevId(n.device_id)
+                  })}
                   onMouseEnter={(e) => {
                     if (n.device_id != null) {
                       setHoverItem({ type: 'device', id: n.device_id, title: n.device?.name || 'Device', x: e.clientX, y: e.clientY, probeLabels: n.device?.probe_labels })
@@ -3403,7 +3599,7 @@ export default function App() {
                   <text y={Math.round(33 * iconScale)} textAnchor="middle" fill={t.text} fontSize={Number((11 * fontScale).toFixed(1))} fontWeight={600}>
                     {n.custom_label || n.device?.name}
                   </text>
-                  <text y={Math.round(33 * iconScale) + Math.round(13 * fontScale)} textAnchor="middle" fill={theme === 'dark' ? '#38bdf8' : '#0284c7'} fontSize={Number((10 * fontScale).toFixed(1))}>
+                  <text y={Math.round(33 * iconScale) + Math.round(13 * fontScale)} textAnchor="middle" fill={t.trafficText} fontSize={Number((10 * fontScale).toFixed(1))}>
                     {n.device?.primary_ip}
                   </text>
                   {n.device?.status === 'up' && (n.device?.latency_ms ?? 0) > 0 && (
@@ -3447,7 +3643,7 @@ export default function App() {
                     setCtxMenu(null)
                   }}
                 >
-                  Propriedades / Editar
+                  ⚙️ Propriedades / Editar
                 </div>
                 {ctxMenu.node.node_kind === 'submap' && ctxMenu.node.target_map_id && (
                   <div
@@ -3458,7 +3654,7 @@ export default function App() {
                       setActiveMapId(tid)
                     }}
                   >
-                    Abrir Submapa →
+                    📂 Abrir Submapa →
                   </div>
                 )}
                 <div
@@ -3468,7 +3664,7 @@ export default function App() {
                     setCtxMenu(null)
                   }}
                 >
-                  Conectar Cabo →
+                  🔌 Conectar Cabo →
                 </div>
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#d8b4fe' }}
@@ -3491,7 +3687,7 @@ export default function App() {
                     setCtxMenu(null)
                   }}
                 >
-                  Propriedades & Cofre
+                  ⚙️ Propriedades & Cofre
                 </div>
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c4b5fd' }}
@@ -3548,7 +3744,7 @@ export default function App() {
                     setCtxMenu(null)
                   }}
                 >
-                  Conectar Cabo →
+                  🔌 Conectar Cabo →
                 </div>
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#d8b4fe' }}
@@ -3564,11 +3760,11 @@ export default function App() {
                     <div
                       style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#86efac', fontWeight: 600 }}
                       onClick={() => {
-                        setSshTarget({ id: ctxMenu.node.device!.id, name: ctxMenu.node.device!.name })
+                        openSshSession(ctxMenu.node.device!.id, ctxMenu.node.device!.name)
                         setCtxMenu(null)
                       }}
                     >
-                      Terminal SSH Web
+                      💻 Terminal SSH Web
                     </div>
                     {capabilities.winbox_web && (
                       <div
@@ -3610,14 +3806,14 @@ export default function App() {
                   style={{ display: 'block', padding: '6px 10px', color: '#e2e8f0', textDecoration: 'none' }}
                   onClick={() => setCtxMenu(null)}
                 >
-                  Abrir Winbox (App Local)
+                  🖥️ Abrir Winbox (App Local)
                 </a>
                 <a
                   href={`ssh://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.ssh_port || 22}`}
                   style={{ display: 'block', padding: '6px 10px', color: '#86efac', textDecoration: 'none' }}
                   onClick={() => setCtxMenu(null)}
                 >
-                  Abrir SSH (Local/PuTTY)
+                  ⌨️ Abrir SSH (Local/PuTTY)
                 </a>
                 <a
                   href={`http://${ctxMenu.node.device.primary_ip}:${ctxMenu.node.device.web_port || 80}`}
@@ -3626,7 +3822,7 @@ export default function App() {
                   style={{ display: 'block', padding: '6px 10px', color: '#fde68a', textDecoration: 'none' }}
                   onClick={() => setCtxMenu(null)}
                 >
-                  Abrir Web
+                  🌐 Abrir Web
                 </a>
               </>
             )}
@@ -3645,6 +3841,10 @@ export default function App() {
               onClick={() => {
                 const nd = ctxMenu.node
                 setCtxMenu(null)
+                if (nd.device && nd.device_id != null) {
+                  setDeleteNodeConfirm(nd)
+                  return
+                }
                 if (nd.node_kind === 'hub' && topo) {
                   const cnt = topo.links.filter((lk) => lk.src_node_id === nd.id || lk.dst_node_id === nd.id).length
                   if (cnt === 2) {
@@ -3656,7 +3856,7 @@ export default function App() {
                 fetch(`/api/nodes/${nd.id}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
               }}
             >
-              Remover deste Mapa
+              🗑️ {ctxMenu.node.device ? 'Remover / Excluir...' : 'Remover deste Mapa'}
             </div>
           </div>
         )}
@@ -3687,7 +3887,7 @@ export default function App() {
                 setLinkCtx(null)
               }}
             >
-              Propriedades do Link
+              ⚙️ Propriedades do Link
             </div>
             <div
               style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c084fc', fontWeight: 600 }}
@@ -3722,7 +3922,7 @@ export default function App() {
                     setSelectedLagId(lid)
                   }}
                 >
-                  Editar LAG & SNMP ({linkCtx.link.lag_name || 'LAG'})
+                  ✏️ Editar LAG & SNMP ({linkCtx.link.lag_name || 'LAG'})
                 </div>
                 <div
                   style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fde68a' }}
@@ -3732,7 +3932,7 @@ export default function App() {
                     fetch(`/api/lags/${lid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
                   }}
                 >
-                  Desfazer LAG ({linkCtx.link.lag_name || 'LAG'})
+                  🔓 Desfazer LAG ({linkCtx.link.lag_name || 'LAG'})
                 </div>
               </>
             )}
@@ -3745,7 +3945,7 @@ export default function App() {
                 fetch(`/api/links/${lid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
               }}
             >
-              Excluir Link
+              🗑️ Excluir Link
             </div>
           </div>
         )}
@@ -3805,7 +4005,7 @@ export default function App() {
               openAddDeviceModal(coords)
             }}
           >
-            + Adicionar Dispositivo aqui
+            🖥️ + Adicionar Dispositivo aqui
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#c7d2fe' }}
@@ -3814,10 +4014,13 @@ export default function App() {
               setCanvasCtx(null)
               setSubmapTargetId('')
               setSubmapLabel('')
+              setSubmapCreateMode('existing')
+              setSubmapNewName('')
+              setSubmapNewTenantId(maps.find((m) => m.id === activeMapId)?.tenant_id ?? '')
               setShowSubmapModal(true)
             }}
           >
-            + Adicionar Submapa (Atalho)
+            ☁️ + Adicionar Submapa (Atalho)
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
@@ -3833,7 +4036,7 @@ export default function App() {
               }).then(() => reloadCurrentTopo())
             }}
           >
-            + Adicionar Zona / Grupo
+            🗂️ + Adicionar Zona / Grupo
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#cbd5e1' }}
@@ -3849,7 +4052,7 @@ export default function App() {
               }).then(() => reloadCurrentTopo())
             }}
           >
-            + Adicionar Nota Estática
+            📝 + Adicionar Nota Estática
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#38bdf8' }}
@@ -3874,7 +4077,7 @@ export default function App() {
                 })
             }}
           >
-            + Adicionar Network (Nuvem/Sub-rede)
+            🌐 + Adicionar Network (Nuvem/Sub-rede)
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#a5f3fc' }}
@@ -3899,7 +4102,7 @@ export default function App() {
                 })
             }}
           >
-            + Adicionar Hub / Bridge Burro
+            ⇄ + Adicionar Hub / Bridge Burro
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#f9a8d4' }}
@@ -3914,7 +4117,21 @@ export default function App() {
               setShowImageModal(true)
             }}
           >
-            + Adicionar Imagem
+            🖼️ + Adicionar Imagem
+          </div>
+          <div
+            style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#67e8f9' }}
+            onClick={() => {
+              const { mapX, mapY } = canvasCtx
+              setCanvasCtx(null)
+              setAddCoords({ x: mapX, y: mapY })
+              setCableChartPick('')
+              setCableChartLabel('')
+              setCableChartHours(6)
+              setShowCableChartModal(true)
+            }}
+          >
+            📈 + Adicionar Gráfico de Cabo
           </div>
           <div
             style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#94a3b8', borderTop: '1px solid #1e293b', marginTop: 2 }}
@@ -3925,7 +4142,7 @@ export default function App() {
               }
             }}
           >
-            Centralizar Mapa
+            🎯 Centralizar Mapa
           </div>
         </div>
       )}
@@ -3984,13 +4201,31 @@ export default function App() {
                   width: '100%',
                   height: '100%',
                   display: 'flex',
+                  flexDirection: 'column',
                   background: t.panelBg
+                }
+              : propsDetached
+              ? {
+                  position: 'fixed',
+                  left: propsFloatPos.x,
+                  top: propsFloatPos.y,
+                  width: Math.max(340, Math.min(480, rightPanelW)),
+                  maxHeight: '84vh',
+                  zIndex: 65,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  background: t.panelBg,
+                  border: `1px solid ${t.border}`,
+                  borderRadius: 10,
+                  boxShadow: '0 20px 50px rgba(0,0,0,0.55)',
+                  overflow: 'hidden'
                 }
               : {
                   width: rightPanelW,
                   minWidth: 280,
                   maxWidth: 720,
                   display: 'flex',
+                  flexDirection: 'column',
                   position: 'relative',
                   flexShrink: 0,
                   height: '100%'
@@ -3998,6 +4233,61 @@ export default function App() {
           }
         >
           {!isMobile && (
+            <div
+              onMouseDown={(e) => {
+                if (!propsDetached || e.button !== 0) return
+                e.preventDefault()
+                const sx = e.clientX
+                const sy = e.clientY
+                const ox = propsFloatPos.x
+                const oy = propsFloatPos.y
+                const onMove = (ev: MouseEvent) => {
+                  setPropsFloatPos({
+                    x: Math.max(0, Math.min(window.innerWidth - 260, ox + (ev.clientX - sx))),
+                    y: Math.max(0, Math.min(window.innerHeight - 100, oy + (ev.clientY - sy)))
+                  })
+                }
+                const onUp = () => {
+                  window.removeEventListener('mousemove', onMove)
+                  window.removeEventListener('mouseup', onUp)
+                }
+                window.addEventListener('mousemove', onMove)
+                window.addEventListener('mouseup', onUp)
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '4px 10px',
+                background: t.headerBg,
+                borderBottom: `1px solid ${t.border}`,
+                fontSize: 10.5,
+                color: t.muted,
+                cursor: propsDetached ? 'grab' : 'default',
+                userSelect: 'none',
+                flexShrink: 0
+              }}
+            >
+              <span>{propsDetached ? '✋ Arraste para mover propriedades' : 'Painel de Propriedades'}</span>
+              <button
+                type="button"
+                onClick={() => setPropsDetached((v) => !v)}
+                style={{
+                  background: 'transparent',
+                  border: `1px solid ${t.border}`,
+                  borderRadius: 4,
+                  color: '#38bdf8',
+                  fontSize: 10.5,
+                  padding: '1px 6px',
+                  cursor: 'pointer'
+                }}
+              >
+                {propsDetached ? '📌 Acoplar' : '⤢ Desacoplar'}
+              </button>
+            </div>
+          )}
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+          {!isMobile && !propsDetached && (
             <div
               title="Arraste para redimensionar o painel"
               onMouseDown={(e) => {
@@ -4034,7 +4324,7 @@ export default function App() {
               canAccessVault={currentUser.is_superuser || currentUser.can_access_vault}
               onClose={() => setSelectedDevId(null)}
               onSaved={reloadCurrentTopo}
-              onOpenSSH={(id, name) => setSshTarget({ id, name })}
+              onOpenSSH={(id, name) => openSshSession(id, name)}
               onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
               onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
               onOpenSnmpWalk={(id, name, ip) => setSnmpWalkTarget({ id, name, ip })}
@@ -4104,6 +4394,7 @@ export default function App() {
               }}
             />
           )}
+          </div>
         </div>
       )}
       </div>
@@ -4226,15 +4517,80 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <strong style={{ fontSize: 14, color: '#818cf8' }}>Adicionar Atalho de Submapa</strong>
-            <div style={{ marginTop: 12 }}>
-              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Mapa de Destino</label>
-              <SearchSelect
-                value={submapTargetId}
-                placeholder="Selecione o mapa..."
-                options={maps.filter((m) => m.id !== activeMapId).map((m) => ({ value: m.id, label: m.name }))}
-                onChange={(v) => setSubmapTargetId(Number(v) || '')}
-              />
+            <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+              <button
+                type="button"
+                onClick={() => setSubmapCreateMode('existing')}
+                style={{
+                  flex: 1,
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  background: submapCreateMode === 'existing' ? 'rgba(99, 102, 241, 0.2)' : 'transparent',
+                  color: submapCreateMode === 'existing' ? '#c7d2fe' : 'var(--noc-muted, #94a3b8)',
+                  border: `1px solid ${submapCreateMode === 'existing' ? '#818cf8' : 'var(--noc-border, #334155)'}`
+                }}
+              >
+                Mapa Existente
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubmapCreateMode('new')}
+                style={{
+                  flex: 1,
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  background: submapCreateMode === 'new' ? 'rgba(34, 197, 94, 0.16)' : 'transparent',
+                  color: submapCreateMode === 'new' ? '#86efac' : 'var(--noc-muted, #94a3b8)',
+                  border: `1px solid ${submapCreateMode === 'new' ? '#22c55e' : 'var(--noc-border, #334155)'}`
+                }}
+              >
+                + Criar Novo Mapa
+              </button>
             </div>
+            {submapCreateMode === 'existing' ? (
+              <div style={{ marginTop: 12 }}>
+                <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Mapa de Destino</label>
+                <SearchSelect
+                  value={submapTargetId}
+                  placeholder="Selecione o mapa..."
+                  options={maps.filter((m) => m.id !== activeMapId).map((m) => ({ value: m.id, label: m.name }))}
+                  onChange={(v) => setSubmapTargetId(Number(v) || '')}
+                />
+              </div>
+            ) : (
+              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Nome do Novo Mapa</label>
+                  <input
+                    value={submapNewName}
+                    onChange={(e) => setSubmapNewName(e.target.value)}
+                    placeholder="Ex: POP Centro, Filial Sul..."
+                    style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, boxSizing: 'border-box' }}
+                  />
+                </div>
+                {tenants.length > 0 && (
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Tenant (opcional)</label>
+                    <select
+                      value={submapNewTenantId}
+                      onChange={(e) => setSubmapNewTenantId(e.target.value ? Number(e.target.value) : '')}
+                      style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
+                    >
+                      <option value="">Geral (Sem Tenant)</option>
+                      {tenants.map((ten) => (
+                        <option key={ten.id} value={ten.id}>{ten.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
             <div style={{ marginTop: 10 }}>
               <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Rótulo na Nuvem (opcional)</label>
               <input
@@ -4249,15 +4605,35 @@ export default function App() {
                 Cancelar
               </button>
               <button
-                disabled={!submapTargetId}
-                onClick={() => {
-                  if (!submapTargetId) return
+                disabled={submapCreateMode === 'existing' ? !submapTargetId : !submapNewName.trim()}
+                onClick={async () => {
+                  let targetId = Number(submapTargetId)
+                  if (submapCreateMode === 'new') {
+                    if (!submapNewName.trim()) return
+                    const res = await fetch('/api/maps', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        name: submapNewName.trim(),
+                        tenant_id: submapNewTenantId ? Number(submapNewTenantId) : null
+                      })
+                    })
+                    if (!res.ok) {
+                      window.alert('Erro ao criar novo mapa')
+                      return
+                    }
+                    const createdMap = await res.json()
+                    targetId = Number(createdMap?.id)
+                    if (!targetId) return
+                    loadMaps()
+                  }
+                  if (!targetId) return
                   fetch(`/api/maps/${activeMapId}/nodes`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                       node_kind: 'submap',
-                      target_map_id: submapTargetId,
+                      target_map_id: targetId,
                       layer_id: activeLayerId,
                       custom_label: submapLabel.trim(),
                       x: addCoords.x,
@@ -4270,7 +4646,211 @@ export default function App() {
                 }}
                 style={{ background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}
               >
-                Inserir Submapa
+                {submapCreateMode === 'new' ? 'Criar & Inserir Submapa' : 'Inserir Submapa'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {deleteNodeConfirm && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 90 }}
+          onClick={() => setDeleteNodeConfirm(null)}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 420, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#fca5a5' }}>🗑️ Remover "{deleteNodeConfirm.device?.name || deleteNodeConfirm.custom_label}"</strong>
+            <p style={{ marginTop: 10, color: 'var(--noc-muted, #94a3b8)', lineHeight: 1.5 }}>
+              Você deseja remover apenas a referência deste dispositivo neste mapa, ou excluir o dispositivo definitivamente do sistema (e de todos os mapas)?
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
+              <button
+                onClick={() => {
+                  const nid = deleteNodeConfirm.id
+                  setDeleteNodeConfirm(null)
+                  fetch(`/api/nodes/${nid}`, { method: 'DELETE' }).then(() => reloadCurrentTopo())
+                }}
+                style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #3b82f6', borderRadius: 6, padding: '8px 12px', fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
+              >
+                📌 Remover somente deste mapa
+              </button>
+              <button
+                onClick={() => {
+                  const did = deleteNodeConfirm.device_id!
+                  setDeleteNodeConfirm(null)
+                  fetch(`/api/devices/${did}`, { method: 'DELETE' }).then(() => {
+                    if (selectedDevId === did) setSelectedDevId(null)
+                    reloadCurrentTopo()
+                  })
+                }}
+                style={{ background: '#450a0a', color: '#fca5a5', border: '1px solid #ef4444', borderRadius: 6, padding: '8px 12px', fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
+              >
+                ⚠️ Excluir dispositivo definitivamente
+              </button>
+              <button
+                onClick={() => setDeleteNodeConfirm(null)}
+                style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 10px', cursor: 'pointer' }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {deleteMapConfirm && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 90 }}
+          onClick={() => setDeleteMapConfirm(null)}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 430, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#fca5a5' }}>🗑 Excluir Mapa "{deleteMapConfirm.name}"</strong>
+            <p style={{ marginTop: 10, color: 'var(--noc-muted, #94a3b8)', lineHeight: 1.5 }}>
+              Todos os nós e links posicionados neste mapa serão removidos.
+            </p>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 10, padding: 8, borderRadius: 6, background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={deleteMapOrphans} onChange={(e) => setDeleteMapOrphans(e.target.checked)} style={{ marginTop: 2 }} />
+              <span style={{ fontSize: 11.5, lineHeight: 1.4 }}>
+                Excluir também os dispositivos que estão vinculados <strong>somente</strong> a este mapa.
+                <br />
+                <span style={{ fontSize: 10.5, color: '#94a3b8' }}>Dispositivos associados a outros mapas nunca serão excluídos.</span>
+              </span>
+            </label>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button
+                onClick={() => setDeleteMapConfirm(null)}
+                style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 10px', cursor: 'pointer' }}
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => {
+                  const m = deleteMapConfirm
+                  const delOrphans = deleteMapOrphans
+                  setDeleteMapConfirm(null)
+                  fetch(`/api/maps/${m.id}?delete_orphan_devices=${delOrphans ? '1' : '0'}`, { method: 'DELETE' })
+                    .then((r) => {
+                      if (!r.ok) throw new Error()
+                      if (activeMapId === m.id) {
+                        const next = maps.find((x) => x.id !== m.id)
+                        setActiveMapId(next ? next.id : null)
+                      }
+                      loadMaps()
+                    })
+                    .catch(() => window.alert('Erro ao excluir mapa'))
+                }}
+                style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Excluir Mapa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showCableChartModal && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 85 }}
+          onClick={() => setShowCableChartModal(false)}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 420, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#67e8f9' }}>📈 Adicionar Card Gráfico de Cabo</strong>
+            <div style={{ marginTop: 12 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Cabo / Link ou LAG do Mapa</label>
+              <select
+                value={cableChartPick}
+                onChange={(e) => setCableChartPick(e.target.value)}
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
+              >
+                <option value="">Selecione um cabo ou LAG...</option>
+                {(topo?.lags || []).map((lg) => (
+                  <option key={`lag:${lg.id}`} value={`lag:${lg.id}`}>
+                    [LAG/ECMP] {lg.name}
+                  </option>
+                ))}
+                {(topo?.links || []).map((lk) => {
+                  const sn = topo?.nodes.find((nd) => nd.id === lk.src_node_id)
+                  const dn = topo?.nodes.find((nd) => nd.id === lk.dst_node_id)
+                  const sName = sn?.device?.name || sn?.custom_label || `#${lk.src_node_id}`
+                  const dName = dn?.device?.name || dn?.custom_label || `#${lk.dst_node_id}`
+                  const cId = lk.cable_id || lk.id
+                  return (
+                    <option key={`cable:${cId}`} value={`cable:${cId}`}>
+                      {sName} ↔ {dName} ({lk.src_if_name || `Cabo #${cId}`})
+                    </option>
+                  )
+                })}
+              </select>
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Título no Card (opcional)</label>
+              <input
+                value={cableChartLabel}
+                onChange={(e) => setCableChartLabel(e.target.value)}
+                placeholder="Ex: Link Principal PTT-SP"
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, boxSizing: 'border-box' }}
+              />
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>Janela do Gráfico</label>
+              <select
+                value={cableChartHours}
+                onChange={(e) => setCableChartHours(Number(e.target.value) || 6)}
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
+              >
+                <option value={1}>1 hora</option>
+                <option value={6}>6 horas</option>
+                <option value={24}>24 horas</option>
+                <option value={168}>7 dias</option>
+              </select>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button onClick={() => setShowCableChartModal(false)} style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 10px', cursor: 'pointer' }}>
+                Cancelar
+              </button>
+              <button
+                disabled={!cableChartPick}
+                onClick={() => {
+                  if (!cableChartPick || activeMapId == null) return
+                  const [kind, rawId] = cableChartPick.split(':')
+                  const idNum = Number(rawId)
+                  if (!idNum) return
+                  fetch(`/api/maps/${activeMapId}/nodes`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      node_kind: 'cable_chart',
+                      cable_id: kind === 'cable' ? idNum : null,
+                      lag_id: kind === 'lag' ? idNum : null,
+                      chart_hours: cableChartHours,
+                      width: 290,
+                      height: 150,
+                      layer_id: activeLayerId,
+                      custom_label: cableChartLabel.trim(),
+                      x: addCoords.x,
+                      y: addCoords.y
+                    })
+                  })
+                    .then((r) => r.json())
+                    .then((created) => {
+                      setShowCableChartModal(false)
+                      reloadCurrentTopo()
+                      if (created?.id) {
+                        setSelectedDevId(null)
+                        setSelectedLinkId(null)
+                        setSelectedNodeId(created.id)
+                      }
+                    })
+                }}
+                style={{ background: cableChartPick ? '#0891b2' : '#334155', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: cableChartPick ? 'pointer' : 'not-allowed' }}
+              >
+                Inserir Card no Mapa
               </button>
             </div>
           </div>
@@ -4563,7 +5143,7 @@ export default function App() {
               })
               .catch(() => {})
           }}
-          onOpenSSH={(id, name) => setSshTarget({ id, name })}
+          onOpenSSH={(id, name) => openSshSession(id, name)}
           onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
           onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
           onChanged={reloadCurrentTopo}
@@ -4608,7 +5188,23 @@ export default function App() {
           onClose={() => setMergeDeviceTarget(null)}
         />
       )}
-      {sshTarget && <SshTerminalModal deviceId={sshTarget.id} deviceName={sshTarget.name} onClose={() => setSshTarget(null)} />}
+      {sshSessions.length > 0 && (
+        <SshTerminalModal
+          sessions={sshSessions}
+          activeKey={activeSshKey}
+          onSelectSession={setActiveSshKey}
+          onCloseSession={(key) => {
+            setSshSessions((prev) => {
+              const next = prev.filter((s) => s.key !== key)
+              if (activeSshKey === key && next.length > 0) {
+                setActiveSshKey(next[next.length - 1].key)
+              }
+              return next
+            })
+          }}
+          onCloseAll={() => setSshSessions([])}
+        />
+      )}
       {winboxTarget && (
         <WinboxModal
           deviceId={winboxTarget.id}

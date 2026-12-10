@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ScopedOutagesList } from './ScopedOutagesList'
 
 interface Channel {
   id: number
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function MapAlertsModal({ mapId, mapName, onClose, onSaved }: Props) {
+  const [tab, setTab] = useState<'channels' | 'alarms'>('channels')
   const [mode, setMode] = useState<'inherit' | 'custom' | 'disabled'>('inherit')
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [channels, setChannels] = useState<Channel[]>([])
@@ -69,15 +71,50 @@ export function MapAlertsModal({ mapId, mapName, onClose, onSaved }: Props) {
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <strong style={{ fontSize: 14, color: '#fbbf24' }}>🔔 Alertas do Mapa: {mapName}</strong>
+          <strong style={{ fontSize: 14, color: '#fbbf24' }}>🔔 Alertas & Alarmes: {mapName}</strong>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
         </div>
 
-        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 12, lineHeight: 1.45 }}>
-          Define quais canais disparam para dispositivos neste mapa (quando o dispositivo não possuir regra própria).
+        <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+          <button
+            type="button"
+            onClick={() => setTab('channels')}
+            style={{
+              flex: 1,
+              padding: '5px 8px',
+              borderRadius: 6,
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+              background: tab === 'channels' ? '#1e293b' : 'transparent',
+              color: tab === 'channels' ? '#fbbf24' : 'var(--noc-muted, #94a3b8)',
+              border: `1px solid ${tab === 'channels' ? '#fbbf24' : 'var(--noc-border, #334155)'}`
+            }}
+          >
+            🔔 Canais de Alerta
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('alarms')}
+            style={{
+              flex: 1,
+              padding: '5px 8px',
+              borderRadius: 6,
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+              background: tab === 'alarms' ? '#1e293b' : 'transparent',
+              color: tab === 'alarms' ? '#f87171' : 'var(--noc-muted, #94a3b8)',
+              border: `1px solid ${tab === 'alarms' ? '#f87171' : 'var(--noc-border, #334155)'}`
+            }}
+          >
+            🚨 Alarmes do Mapa
+          </button>
         </div>
 
-        {loading ? (
+        {tab === 'alarms' ? (
+          <ScopedOutagesList mapId={mapId} />
+        ) : loading ? (
           <div style={{ padding: 16, color: '#94a3b8' }}>Carregando...</div>
         ) : (
           <>
