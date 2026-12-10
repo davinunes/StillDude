@@ -52,6 +52,7 @@ export function DevicesModal({
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'up' | 'down' | 'disabled'>('all')
   const [typeFilter, setTypeFilter] = useState<string>('all')
+  const [mapFilter, setMapFilter] = useState<string>('all')
 
   const loadDevices = () => {
     setLoading(true)
@@ -86,6 +87,8 @@ export function DevicesModal({
   }
 
   const distinctTypes = Array.from(new Set(devices.map((d) => d.device_type).filter(Boolean))).sort()
+  const distinctMaps = Array.from(new Set(devices.flatMap((d) => d.map_names || []).filter(Boolean))).sort((a, b) => a.localeCompare(b))
+  const noMapCount = devices.filter((d) => !d.map_names || d.map_names.length === 0).length
 
   const q = search.trim().toLowerCase()
   const filtered = devices.filter((d) => {
@@ -93,6 +96,8 @@ export function DevicesModal({
     if (statusFilter === 'down' && (!d.enabled || d.status !== 'down')) return false
     if (statusFilter === 'disabled' && d.enabled) return false
     if (typeFilter !== 'all' && d.device_type !== typeFilter) return false
+    if (mapFilter === '__none__' && d.map_names && d.map_names.length > 0) return false
+    if (mapFilter !== 'all' && mapFilter !== '__none__' && !(d.map_names || []).includes(mapFilter)) return false
     if (!q) return true
     const haystack = [
       d.name,
@@ -231,6 +236,24 @@ export function DevicesModal({
             <option value="all">Todos os Tipos</option>
             {distinctTypes.map((tp) => (
               <option key={tp} value={tp}>{tp}</option>
+            ))}
+          </select>
+          <select
+            value={mapFilter}
+            onChange={(e) => setMapFilter(e.target.value)}
+            style={{
+              background: 'var(--noc-input, #0f172a)',
+              color: 'var(--noc-text, #e2e8f0)',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 8px',
+              fontSize: 12
+            }}
+          >
+            <option value="all">Todos os Mapas</option>
+            <option value="__none__">Sem mapa ({noMapCount})</option>
+            {distinctMaps.map((m) => (
+              <option key={m} value={m}>{m}</option>
             ))}
           </select>
         </div>
