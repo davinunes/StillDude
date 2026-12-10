@@ -516,7 +516,7 @@ export default function App() {
   const [cableChartHours, setCableChartHours] = useState(6)
   const [showReplaceModal, setShowReplaceModal] = useState(false)
   const [replaceFromId, setReplaceFromId] = useState<number | ''>('')
-  const [replaceToId, setReplaceToId] = useState<number | ''>('')
+  const [replaceToId, setReplaceToId] = useState<string>('')
   const [replaceFromSearch, setReplaceFromSearch] = useState('')
   const [replaceToSearch, setReplaceToSearch] = useState('')
   const [mapCoordTarget, setMapCoordTarget] = useState<{ id: number; name: string; latitude?: number | null; longitude?: number | null } | null>(null)
@@ -3819,6 +3819,10 @@ export default function App() {
                 setReplaceToId('')
                 setReplaceFromSearch('')
                 setReplaceToSearch('')
+                fetch('/api/devices')
+                  .then((r) => r.json())
+                  .then((list: Device[]) => { if (Array.isArray(list)) setAllDevices(list) })
+                  .catch(() => {})
                 setShowReplaceModal(true)
               }}
             >
@@ -4785,6 +4789,14 @@ export default function App() {
             </div>
 
             {(() => {
+              const norm = (s: string) => s.toLowerCase().replace(/[-_\s]+/g, '')
+              const matchesSearch = (haystack: string, rawQuery: string) => {
+                const q = rawQuery.trim().toLowerCase()
+                if (!q) return true
+                if (haystack.toLowerCase().includes(q)) return true
+                const nq = norm(q)
+                return nq.length > 0 && norm(haystack).includes(nq)
+              }
               const describeNode = (nd: MapNode) => {
                 const kindLabel: Record<string, string> = {
                   device: 'Device',
@@ -4796,23 +4808,60 @@ export default function App() {
                   cable_chart: 'Gráfico'
                 }
                 const title = nd.device?.name || nd.target_map_name || nd.custom_label || `${kindLabel[nd.node_kind] || nd.node_kind} #${nd.id}`
-                const sub = nd.device?.primary_ip || (nd.node_kind === 'submap' ? 'Submapa' : nd.node_kind)
+                const extraLabel = nd.custom_label && !nd.custom_label.includes('[NetMap.') && nd.custom_label !== title ? nd.custom_label : ''
+                const sub = nd.device?.primary_ip || extraLabel || (nd.node_kind === 'submap' ? 'Submapa' : nd.node_kind)
                 const cables = topo.links.filter((lk) => lk.src_node_id === nd.id || lk.dst_node_id === nd.id).length
-                return { kind: kindLabel[nd.node_kind] || nd.node_kind, title, sub, cables }
+                const searchText = [nd.device?.name, nd.target_map_name, nd.custom_label, nd.device?.primary_ip, nd.notes, kindLabel[nd.node_kind], nd.node_kind, `#${nd.id}`].filter(Boolean).join(' ')
+                return { kind: kindLabel[nd.node_kind] || nd.node_kind, title, sub, cables, searchText }
               }
-              const qFrom = replaceFromSearch.trim().toLowerCase()
-              const qTo = replaceToSearch.trim().toLowerCase()
-              const fromList = topo.nodes.filter((nd) => {
-                if (!qFrom) return true
-                const d = describeNode(nd)
-                return `${d.title} ${d.sub} ${d.kind}`.toLowerCase().includes(qFrom)
-              })
-              const toList = topo.nodes.filter((nd) => {
-                if (nd.id === replaceFromId) return false
-                if (!qTo) return true
-                const d = describeNode(nd)
-                return `${d.title} ${d.sub} ${d.kind}`.toLowerCase().includes(qTo)
-              })
+              const fromList = topo.nodes.filter((nd) => matchesSearch(describeNode(nd).searchText, replaceFromSearch))
+
+              const existingSubmapIds = new Set(topo.nodes.filter((nd) => nd.node_kind === 'submap' && nd.target_map_id).map((nd) => Number(nd.target_map_id)))
+              const existingDeviceIds = new Set(topo.nodes.filter((nd) => nd.device_id).map((nd) => Number(nd.device_id)))
+
+              type ReplaceTargetItem = {
+                key: string
+                title: string
+                sub: string
+                kind: string
+                badgeColor?: string
+                searchText: string
+              }
+              const toItems: ReplaceTargetItem[] = [
+                ...topo.nodes
+                  .filter((nd) => nd.id !== replaceFromId)
+                  .map((nd) => {
+                    const d = describeNode(nd)
+                    return {
+                      key: `node:${nd.id}`,
+                      title: d.title,
+                      sub: `${d.sub} · ${d.cables} cabo(s)`,
+                      kind: d.kind,
+                      searchText: d.searchText
+                    }
+                  }),
+                ...maps
+                  .filter((m) => m.id !== activeMapId && !existingSubmapIds.has(m.id))
+                  .map((m) => ({
+                    key: `map:${m.id}`,
+                    title: m.name,
+                    sub: 'Inserir mapa como submapa neste ponto',
+                    kind: 'Mapa',
+                    badgeColor: '#0284c7',
+                    searchText: `${m.name} submapa mapa #${m.id}`
+                  })),
+                ...allDevices
+                  .filter((dv) => !existingDeviceIds.has(dv.id))
+                  .map((dv) => ({
+                    key: `device:${dv.id}`,
+                    title: dv.name,
+                    sub: `${dv.primary_ip || dv.device_type} · Inserir do inventário`,
+                    kind: 'Device',
+                    badgeColor: '#059669',
+                    searchText: `${dv.name} ${dv.primary_ip} ${dv.device_type} device`
+                  }))
+              ].filter((item) => matchesSearch(item.searchText, replaceToSearch))
+
               return (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 12, alignItems: 'stretch' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -4832,7 +4881,7 @@ export default function App() {
                             key={nd.id}
                             onClick={() => {
                               setReplaceFromId(nd.id)
-                              if (replaceToId === nd.id) setReplaceToId('')
+                              if (replaceToId === `node:${nd.id}`) setReplaceToId('')
                             }}
                             style={{
                               padding: '6px 8px',
@@ -4860,21 +4909,20 @@ export default function App() {
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ fontWeight: 700, fontSize: 11.5, color: '#86efac' }}>PARA (Novo Nó Existente)</div>
+                    <div style={{ fontWeight: 700, fontSize: 11.5, color: '#86efac' }}>PARA (Nó, Submapa ou Device)</div>
                     <input
                       value={replaceToSearch}
                       onChange={(e) => setReplaceToSearch(e.target.value)}
-                      placeholder="Filtrar nó substituto..."
+                      placeholder="Filtrar nó, mapa ou device..."
                       style={{ width: '100%', boxSizing: 'border-box', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 8px', fontSize: 11.5 }}
                     />
                     <div style={{ height: 280, overflowY: 'auto', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: 4, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {toList.map((nd) => {
-                        const d = describeNode(nd)
-                        const sel = replaceToId === nd.id
+                      {toItems.map((item) => {
+                        const sel = replaceToId === item.key
                         return (
                           <div
-                            key={nd.id}
-                            onClick={() => setReplaceToId(nd.id)}
+                            key={item.key}
+                            onClick={() => setReplaceToId(item.key)}
                             style={{
                               padding: '6px 8px',
                               borderRadius: 5,
@@ -4884,11 +4932,11 @@ export default function App() {
                             }}
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                              <strong style={{ fontSize: 11.5 }}>{d.title}</strong>
-                              <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: '#1e293b', color: '#94a3b8' }}>{d.kind}</span>
+                              <strong style={{ fontSize: 11.5 }}>{item.title}</strong>
+                              <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: item.badgeColor || '#1e293b', color: item.badgeColor ? '#fff' : '#94a3b8' }}>{item.kind}</span>
                             </div>
                             <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)', marginTop: 2 }}>
-                              {d.sub} · {d.cables} cabo(s)
+                              {item.sub}
                             </div>
                           </div>
                         )
@@ -4904,13 +4952,21 @@ export default function App() {
                 Cancelar
               </button>
               <button
-                disabled={!replaceFromId || !replaceToId || replaceFromId === replaceToId}
+                disabled={!replaceFromId || !replaceToId || replaceToId === `node:${replaceFromId}`}
                 onClick={() => {
-                  if (!replaceFromId || !replaceToId || replaceFromId === replaceToId) return
+                  if (!replaceFromId || !replaceToId || replaceToId === `node:${replaceFromId}`) return
+                  const [kind, rawId] = replaceToId.split(':')
+                  const idNum = Number(rawId)
+                  const payload =
+                    kind === 'map'
+                      ? { target_map_id: idNum }
+                      : kind === 'device'
+                        ? { target_device_id: idNum }
+                        : { target_node_id: idNum }
                   fetch(`/api/nodes/${replaceFromId}/replace`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ target_node_id: Number(replaceToId) })
+                    body: JSON.stringify(payload)
                   })
                     .then((r) => {
                       if (!r.ok) throw new Error()
