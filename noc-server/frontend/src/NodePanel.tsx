@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { parseCoordPair, parseSingleCoord } from './coordParser'
 import { GalleryImage, ImageGalleryPicker } from './ImageGalleryPicker'
+import { CoordPickerModal } from './CoordPickerModal'
 
 interface NodeItem {
   id: number
@@ -58,6 +59,7 @@ const inputStyle: React.CSSProperties = {
 
 export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChanged, onOpenMap }: Props) {
   const [coordsOpen, setCoordsOpen] = useState(false)
+  const [coordPickerKind, setCoordPickerKind] = useState<'submap' | 'hub' | null>(null)
   const [hubInvOpen, setHubInvOpen] = useState(false)
   const [label, setLabel] = useState(node.custom_label || '')
   const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
@@ -250,7 +252,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
                   📍 Coordenadas do Submapa
                 </button>
                 {coordsOpen && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, padding: '4px 8px 8px 8px', borderTop: '1px solid var(--noc-border, #1e293b)' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, alignItems: 'end', padding: '4px 8px 8px 8px', borderTop: '1px solid var(--noc-border, #1e293b)' }}>
                     <div>
                       <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude Mapa</label>
                       <input
@@ -329,6 +331,23 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
                         placeholder="-47.88 ou cole o par"
                       />
                     </div>
+                    <button
+                      type="button"
+                      title="Posicionar no Google Maps"
+                      onClick={() => setCoordPickerKind('submap')}
+                      style={{
+                        background: 'var(--noc-input, #0f172a)',
+                        color: '#38bdf8',
+                        border: '1px solid var(--noc-border, #334155)',
+                        borderRadius: 6,
+                        padding: '6px 8px',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        height: 30
+                      }}
+                    >
+                      🗺️
+                    </button>
                   </div>
                 )}
               </div>
@@ -558,7 +577,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           </div>
           <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginTop: 8, marginBottom: 3 }}>Nº de Série (SN)</label>
           <input style={inputStyle} value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} placeholder="Opcional..." />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, alignItems: 'end', marginTop: 8 }}>
             <div>
               <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude</label>
               <input
@@ -637,6 +656,23 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
                 placeholder="-47.88 ou cole o par"
               />
             </div>
+            <button
+              type="button"
+              title="Posicionar no Google Maps"
+              onClick={() => setCoordPickerKind('hub')}
+              style={{
+                background: 'var(--noc-input, #0f172a)',
+                color: '#38bdf8',
+                border: '1px solid var(--noc-border, #334155)',
+                borderRadius: 6,
+                padding: '6px 8px',
+                fontSize: 12,
+                cursor: 'pointer',
+                height: 30
+              }}
+            >
+              🗺️
+            </button>
           </div>
           <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginTop: 8, marginBottom: 3 }}>Anotações</label>
           <textarea rows={3} style={inputStyle} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Observações de campo, caixa, poste, porta..." />
@@ -656,6 +692,31 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
       <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
         Remover do Mapa
       </button>
+      {coordPickerKind && (
+        <CoordPickerModal
+          title={label || 'Elemento'}
+          initialLat={(() => {
+            const raw = coordPickerKind === 'submap' ? mapLat : nodeLat
+            const n = Number(String(raw).replace(',', '.'))
+            return raw.trim() !== '' && !Number.isNaN(n) ? n : null
+          })()}
+          initialLng={(() => {
+            const raw = coordPickerKind === 'submap' ? mapLng : nodeLng
+            const n = Number(String(raw).replace(',', '.'))
+            return raw.trim() !== '' && !Number.isNaN(n) ? n : null
+          })()}
+          onPick={(lat, lng) => {
+            if (coordPickerKind === 'submap') {
+              setMapLat(String(lat))
+              setMapLng(String(lng))
+            } else {
+              setNodeLat(String(lat))
+              setNodeLng(String(lng))
+            }
+          }}
+          onClose={() => setCoordPickerKind(null)}
+        />
+      )}
     </aside>
   )
 }

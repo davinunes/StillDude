@@ -3,6 +3,7 @@ import { NotesBox } from './NotesBox'
 import { DeviceToolItem } from './ToolsModal'
 import { parseCoordPair, parseSingleCoord } from './coordParser'
 import { ScopedOutagesList } from './ScopedOutagesList'
+import { CoordPickerModal } from './CoordPickerModal'
 
 interface DeviceDetail {
   id: number
@@ -149,6 +150,7 @@ function CollapsibleSection({
 
 export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk, onOpenBgpScan, onOpenOnuScan }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
+  const [coordPickerOpen, setCoordPickerOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<'props' | 'alarms'>('props')
   const [maps, setMaps] = useState<string[]>([])
   const [username, setUsername] = useState('')
@@ -493,7 +495,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         <label style={labelStyle}>Nome</label>
         <input style={inputStyle} value={dev.name} onChange={(e) => setDev({ ...dev, name: e.target.value })} />
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div>
             <label style={labelStyle}>IP Principal</label>
             <input style={inputStyle} value={dev.primary_ip} onChange={(e) => setDev({ ...dev, primary_ip: e.target.value })} />
@@ -518,7 +520,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div>
             <label style={labelStyle}>Fabricante</label>
             <input style={inputStyle} value={dev.vendor} onChange={(e) => setDev({ ...dev, vendor: e.target.value })} />
@@ -545,7 +547,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
           </label>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div><label style={labelStyle}>Poll (s)</label><input type="number" min={1} style={inputStyle} value={dev.poll_interval_s} onChange={(e) => setDev({ ...dev, poll_interval_s: Number(e.target.value) })} /></div>
           <div><label style={labelStyle}>Falhas DOWN</label><input type="number" min={1} style={inputStyle} value={dev.fail_threshold ?? 3} onChange={(e) => setDev({ ...dev, fail_threshold: Number(e.target.value) })} /></div>
         </div>
@@ -721,7 +723,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
       </CollapsibleSection>
 
       <CollapsibleSection title="🏷 Hardware, Portas & Localização" color="#cbd5e1" defaultOpen={false}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div>
             <label style={labelStyle}>Nº de Série</label>
             <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
@@ -732,7 +734,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div>
             <label style={labelStyle}>Latitude</label>
             <input
@@ -803,7 +805,33 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
               placeholder="-47.8827 ou cole o par"
             />
           </div>
+          <button
+            type="button"
+            title="Posicionar no Google Maps"
+            onClick={() => setCoordPickerOpen(true)}
+            style={{
+              background: 'var(--noc-input, #0f172a)',
+              color: '#38bdf8',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 9px',
+              fontSize: 12,
+              cursor: 'pointer',
+              height: 30
+            }}
+          >
+            🗺️
+          </button>
         </div>
+        {coordPickerOpen && (
+          <CoordPickerModal
+            title={dev.name}
+            initialLat={dev.latitude}
+            initialLng={dev.longitude}
+            onPick={(lat, lng) => setDev({ ...dev, latitude: lat, longitude: lng })}
+            onClose={() => setCoordPickerOpen(false)}
+          />
+        )}
         {dev.latitude != null && dev.longitude != null && (
           <a
             href={`https://www.google.com/maps?q=${dev.latitude},${dev.longitude}`}

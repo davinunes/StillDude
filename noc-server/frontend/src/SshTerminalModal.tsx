@@ -10,6 +10,7 @@ export interface SshSessionItem {
 }
 
 interface Props {
+  username?: string
   sessions: SshSessionItem[]
   activeKey: string
   onSelectSession: (key: string) => void
@@ -21,11 +22,13 @@ function SshSessionPane({
   session,
   active,
   maximized,
+  sizeKey,
   onStatusChange
 }: {
   session: SshSessionItem
   active: boolean
   maximized: boolean
+  sizeKey: string
   onStatusChange: (key: string, status: string) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -103,7 +106,7 @@ function SshSessionPane({
       }
     }, 40)
     return () => window.clearTimeout(timer)
-  }, [active, maximized])
+  }, [active, maximized, sizeKey])
 
   return (
     <div
@@ -119,17 +122,85 @@ function SshSessionPane({
   )
 }
 
-export function SshTerminalModal({ sessions, activeKey, onSelectSession, onCloseSession, onCloseAll }: Props) {
+export function SshTerminalModal({ username, sessions, activeKey, onSelectSession, onCloseSession, onCloseAll }: Props) {
+  const storageKey = username ? `noc_ssh_size:${username}` : 'noc_ssh_size'
   const [maximized, setMaximized] = useState(false)
   const [statuses, setStatuses] = useState<Record<string, string>>({})
+  const [size, setSize] = useState<{ width: number; height: number }>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey) || localStorage.getItem('noc_ssh_size')
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed?.width >= 420 && parsed?.height >= 260) {
+          return {
+            width: Math.min(parsed.width, window.innerWidth - 20),
+            height: Math.min(parsed.height, window.innerHeight - 20)
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      width: Math.min(840, Math.round(window.innerWidth * 0.94)),
+      height: Math.min(520, Math.round(window.innerHeight * 0.84))
+    }
+  })
   const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
     x: Math.max(20, Math.round((window.innerWidth - Math.min(840, window.innerWidth * 0.94)) / 2)),
     y: Math.max(20, Math.round((window.innerHeight - Math.min(520, window.innerHeight * 0.84)) / 2))
   }))
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed?.width >= 420 && parsed?.height >= 260) {
+          setSize({
+            width: Math.min(parsed.width, window.innerWidth - 20),
+            height: Math.min(parsed.height, window.innerHeight - 20)
+          })
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [storageKey])
+
   if (sessions.length === 0) return null
   const activeSession = sessions.find((s) => s.key === activeKey) || sessions[0]
   const activeStatus = statuses[activeSession.key] || 'Conectando...'
+
+  const startResize = (e: React.MouseEvent) => {
+    if (maximized || e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const startX = e.clientX
+    const startY = e.clientY
+    const origW = size.width
+    const origH = size.height
+    let latest = size
+    const onMove = (ev: MouseEvent) => {
+      latest = {
+        width: Math.max(420, Math.min(window.innerWidth - pos.x - 8, origW + (ev.clientX - startX))),
+        height: Math.max(260, Math.min(window.innerHeight - pos.y - 8, origH + (ev.clientY - startY)))
+      }
+      setSize(latest)
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(latest))
+        localStorage.setItem('noc_ssh_size', JSON.stringify(latest))
+      } catch {
+        // ignore
+      }
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
 
   const startDrag = (e: React.MouseEvent) => {
     if (maximized || e.button !== 0) return
@@ -173,10 +244,10 @@ export function SshTerminalModal({ sessions, activeKey, onSelectSession, onClose
               position: 'fixed',
               left: pos.x,
               top: pos.y,
-              width: 840,
-              maxWidth: '95vw',
-              height: 520,
-              maxHeight: '88vh',
+              width: size.width,
+              maxWidth: '98vw',
+              height: size.height,
+              maxHeight: '94vh',
               background: '#020617',
               border: '1px solid #334155',
               borderRadius: 10,
@@ -313,9 +384,28 @@ export function SshTerminalModal({ sessions, activeKey, onSelectSession, onClose
           session={s}
           active={s.key === activeSession.key}
           maximized={maximized}
+          sizeKey={`${size.width}x${size.height}`}
           onStatusChange={(k, st) => setStatuses((prev) => ({ ...prev, [k]: st }))}
         />
       ))}
+
+      {!maximized && (
+        <div
+          onMouseDown={startResize}
+          title="Arraste para redimensionar o terminal"
+          style={{
+            position: 'absolute',
+            right: 2,
+            bottom: 2,
+            width: 14,
+            height: 14,
+            cursor: 'nwse-resize',
+            background: 'linear-gradient(135deg, transparent 50%, #38bdf8 50%)',
+            borderBottomRightRadius: 8,
+            opacity: 0.75
+          }}
+        />
+      )}
     </div>
   )
 }

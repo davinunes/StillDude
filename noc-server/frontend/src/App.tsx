@@ -5190,6 +5190,7 @@ export default function App() {
       )}
       {sshSessions.length > 0 && (
         <SshTerminalModal
+          username={currentUser.username}
           sessions={sshSessions}
           activeKey={activeSshKey}
           onSelectSession={setActiveSshKey}
