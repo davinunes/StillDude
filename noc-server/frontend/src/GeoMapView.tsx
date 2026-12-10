@@ -235,7 +235,7 @@ export function GeoMapView({
       } else if (n.node_kind === 'submap') {
         lat = n.target_map_lat
         lng = n.target_map_lng
-      } else if (n.node_kind === 'hub') {
+      } else if (n.node_kind === 'hub' || n.node_kind === 'static') {
         lat = n.latitude
         lng = n.longitude
       }
@@ -409,7 +409,7 @@ export function GeoMapView({
       ? n.device?.latitude != null && n.device?.longitude != null
       : n.node_kind === 'submap'
         ? n.target_map_lat != null && n.target_map_lng != null
-        : n.node_kind === 'hub'
+        : n.node_kind === 'hub' || n.node_kind === 'static'
           ? n.latitude != null && n.longitude != null
           : false
   ).length

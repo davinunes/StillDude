@@ -17,6 +17,7 @@ import { GlobalSettings, SettingsModal } from './SettingsModal'
 import { DeviceTypeCfg, DeviceTypesModal } from './DeviceTypesModal'
 import { GalleryImage, ImageGalleryPicker } from './ImageGalleryPicker'
 import { CableChartCard } from './CableChartCard'
+import { CoordPickerModal } from './CoordPickerModal'
 import { TenantsModal } from './TenantsModal'
 import { ToolsModal } from './ToolsModal'
 import { ProbesModal } from './ProbesModal'
@@ -513,6 +514,12 @@ export default function App() {
   const [cableChartPick, setCableChartPick] = useState('')
   const [cableChartLabel, setCableChartLabel] = useState('')
   const [cableChartHours, setCableChartHours] = useState(6)
+  const [showReplaceModal, setShowReplaceModal] = useState(false)
+  const [replaceFromId, setReplaceFromId] = useState<number | ''>('')
+  const [replaceToId, setReplaceToId] = useState<number | ''>('')
+  const [replaceFromSearch, setReplaceFromSearch] = useState('')
+  const [replaceToSearch, setReplaceToSearch] = useState('')
+  const [mapCoordTarget, setMapCoordTarget] = useState<{ id: number; name: string; latitude?: number | null; longitude?: number | null } | null>(null)
   const [allDevices, setAllDevices] = useState<Device[]>([])
   const [newDevName, setNewDevName] = useState('')
   const [newDevIP, setNewDevIP] = useState('')
@@ -811,6 +818,7 @@ export default function App() {
   }
 
   const reloadCurrentTopo = () => {
+    loadMaps()
     if (activeMapId == null) return
     fetch(`/api/maps/${activeMapId}/topology`)
       .then((r) => r.json())
@@ -1564,19 +1572,7 @@ export default function App() {
             }).then(() => loadMaps())
           }}
           onEditMapCoords={(m) => {
-            const cur = m.latitude != null && m.longitude != null ? `${m.latitude}, ${m.longitude}` : ''
-            const raw = window.prompt(`Coordenadas (Decimal, DMS ou Link Google Maps) de "${m.name}":`, cur)
-            if (raw == null) return
-            const pair = parseCoordPair(raw)
-            if (!pair) {
-              window.alert('Formato de coordenadas não reconhecido. Exemplos: -15.7938, -47.8827 ou 15°47\'37.7"S 47°52\'57.7"W')
-              return
-            }
-            fetch(`/api/maps/${m.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ latitude: pair.lat, longitude: pair.lng })
-            }).then(() => loadMaps())
+            setMapCoordTarget({ id: m.id, name: m.name, latitude: m.latitude, longitude: m.longitude })
           }}
           onEditMapAlerts={(m) => setMapAlertsTarget({ id: m.id, name: m.name })}
           onOpenAlerts={() => setShowAlerts(true)}
@@ -2086,19 +2082,7 @@ export default function App() {
                     <button
                       onClick={() => {
                         setShowMapConfigMenu(false)
-                        const cur = curMap.latitude != null && curMap.longitude != null ? `${curMap.latitude}, ${curMap.longitude}` : ''
-                        const raw = window.prompt(`Coordenadas (Decimal, DMS ou Link Google Maps) de "${curMap.name}":`, cur)
-                        if (raw == null) return
-                        const pair = parseCoordPair(raw)
-                        if (!pair) {
-                          window.alert('Formato de coordenadas não reconhecido. Exemplos: -15.7938, -47.8827')
-                          return
-                        }
-                        fetch(`/api/maps/${curMap.id}`, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ latitude: pair.lat, longitude: pair.lng })
-                        }).then(() => loadMaps())
+                        setMapCoordTarget({ id: curMap.id, name: curMap.name, latitude: curMap.latitude, longitude: curMap.longitude })
                       }}
                       style={{ textAlign: 'left', background: 'var(--noc-input, #0f172a)', color: curMap.latitude != null ? '#38bdf8' : t.text, border: `1px solid ${t.border}`, borderRadius: 5, padding: '5px 8px', cursor: 'pointer' }}
                     >
@@ -3827,7 +3811,21 @@ export default function App() {
               </>
             )}
             <div
-              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd', borderTop: '1px solid #1e293b', marginTop: 2 }}
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#fbbf24', borderTop: '1px solid #1e293b', marginTop: 2 }}
+              onClick={() => {
+                const nid = ctxMenu.node.id
+                setCtxMenu(null)
+                setReplaceFromId(nid)
+                setReplaceToId('')
+                setReplaceFromSearch('')
+                setReplaceToSearch('')
+                setShowReplaceModal(true)
+              }}
+            >
+              🔄 Substituir por outro nó...
+            </div>
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#93c5fd' }}
               onClick={() => {
                 const targetNode = ctxMenu.node
                 setCtxMenu(null)
@@ -4746,6 +4744,192 @@ export default function App() {
                 style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}
               >
                 Excluir Mapa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {mapCoordTarget && (
+        <CoordPickerModal
+          title={`Mapa: ${mapCoordTarget.name}`}
+          initialLat={mapCoordTarget.latitude}
+          initialLng={mapCoordTarget.longitude}
+          onPick={(lat, lng) => {
+            fetch(`/api/maps/${mapCoordTarget.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ latitude: lat, longitude: lng })
+            }).then(() => {
+              loadMaps()
+              reloadCurrentTopo()
+            })
+          }}
+          onClose={() => setMapCoordTarget(null)}
+        />
+      )}
+      {showReplaceModal && topo && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 90 }}
+          onClick={() => setShowReplaceModal(false)}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 760, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong style={{ fontSize: 14, color: '#fbbf24' }}>🔄 Substituir Nó (De → Para)</strong>
+              <button onClick={() => setShowReplaceModal(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 12 }}>
+              O nó selecionado em <strong>Para</strong> assumirá a posição e todos os cabos conectados ao nó <strong>De</strong>. O nó anterior permanece no mapa sem ser excluído.
+            </div>
+
+            {(() => {
+              const describeNode = (nd: MapNode) => {
+                const kindLabel: Record<string, string> = {
+                  device: 'Device',
+                  submap: 'Submapa',
+                  static: 'Estático',
+                  network: 'Network',
+                  hub: 'Hub',
+                  image: 'Imagem',
+                  cable_chart: 'Gráfico'
+                }
+                const title = nd.device?.name || nd.target_map_name || nd.custom_label || `${kindLabel[nd.node_kind] || nd.node_kind} #${nd.id}`
+                const sub = nd.device?.primary_ip || (nd.node_kind === 'submap' ? 'Submapa' : nd.node_kind)
+                const cables = topo.links.filter((lk) => lk.src_node_id === nd.id || lk.dst_node_id === nd.id).length
+                return { kind: kindLabel[nd.node_kind] || nd.node_kind, title, sub, cables }
+              }
+              const qFrom = replaceFromSearch.trim().toLowerCase()
+              const qTo = replaceToSearch.trim().toLowerCase()
+              const fromList = topo.nodes.filter((nd) => {
+                if (!qFrom) return true
+                const d = describeNode(nd)
+                return `${d.title} ${d.sub} ${d.kind}`.toLowerCase().includes(qFrom)
+              })
+              const toList = topo.nodes.filter((nd) => {
+                if (nd.id === replaceFromId) return false
+                if (!qTo) return true
+                const d = describeNode(nd)
+                return `${d.title} ${d.sub} ${d.kind}`.toLowerCase().includes(qTo)
+              })
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 12, alignItems: 'stretch' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontWeight: 700, fontSize: 11.5, color: '#fca5a5' }}>DE (Nó Atual)</div>
+                    <input
+                      value={replaceFromSearch}
+                      onChange={(e) => setReplaceFromSearch(e.target.value)}
+                      placeholder="Filtrar nó de origem..."
+                      style={{ width: '100%', boxSizing: 'border-box', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 8px', fontSize: 11.5 }}
+                    />
+                    <div style={{ height: 280, overflowY: 'auto', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: 4, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {fromList.map((nd) => {
+                        const d = describeNode(nd)
+                        const sel = replaceFromId === nd.id
+                        return (
+                          <div
+                            key={nd.id}
+                            onClick={() => {
+                              setReplaceFromId(nd.id)
+                              if (replaceToId === nd.id) setReplaceToId('')
+                            }}
+                            style={{
+                              padding: '6px 8px',
+                              borderRadius: 5,
+                              cursor: 'pointer',
+                              background: sel ? 'rgba(239, 68, 68, 0.16)' : 'var(--noc-input, #0f172a)',
+                              border: `1px solid ${sel ? '#ef4444' : 'transparent'}`
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <strong style={{ fontSize: 11.5 }}>{d.title}</strong>
+                              <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: '#1e293b', color: '#94a3b8' }}>{d.kind}</span>
+                            </div>
+                            <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)', marginTop: 2 }}>
+                              {d.sub} · {d.cables} cabo(s)
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: '#fbbf24', paddingTop: 24 }}>
+                    →
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontWeight: 700, fontSize: 11.5, color: '#86efac' }}>PARA (Novo Nó Existente)</div>
+                    <input
+                      value={replaceToSearch}
+                      onChange={(e) => setReplaceToSearch(e.target.value)}
+                      placeholder="Filtrar nó substituto..."
+                      style={{ width: '100%', boxSizing: 'border-box', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 8px', fontSize: 11.5 }}
+                    />
+                    <div style={{ height: 280, overflowY: 'auto', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: 4, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {toList.map((nd) => {
+                        const d = describeNode(nd)
+                        const sel = replaceToId === nd.id
+                        return (
+                          <div
+                            key={nd.id}
+                            onClick={() => setReplaceToId(nd.id)}
+                            style={{
+                              padding: '6px 8px',
+                              borderRadius: 5,
+                              cursor: 'pointer',
+                              background: sel ? 'rgba(34, 197, 94, 0.16)' : 'var(--noc-input, #0f172a)',
+                              border: `1px solid ${sel ? '#22c55e' : 'transparent'}`
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <strong style={{ fontSize: 11.5 }}>{d.title}</strong>
+                              <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: '#1e293b', color: '#94a3b8' }}>{d.kind}</span>
+                            </div>
+                            <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)', marginTop: 2 }}>
+                              {d.sub} · {d.cables} cabo(s)
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button onClick={() => setShowReplaceModal(false)} style={{ background: 'transparent', color: 'var(--noc-muted, #94a3b8)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 12px', cursor: 'pointer' }}>
+                Cancelar
+              </button>
+              <button
+                disabled={!replaceFromId || !replaceToId || replaceFromId === replaceToId}
+                onClick={() => {
+                  if (!replaceFromId || !replaceToId || replaceFromId === replaceToId) return
+                  fetch(`/api/nodes/${replaceFromId}/replace`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target_node_id: Number(replaceToId) })
+                  })
+                    .then((r) => {
+                      if (!r.ok) throw new Error()
+                      setShowReplaceModal(false)
+                      reloadCurrentTopo()
+                    })
+                    .catch(() => window.alert('Erro ao substituir nó'))
+                }}
+                style={{
+                  background: replaceFromId && replaceToId ? '#d97706' : '#334155',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '6px 14px',
+                  fontWeight: 600,
+                  cursor: replaceFromId && replaceToId ? 'pointer' : 'not-allowed'
+                }}
+              >
+                🔄 Confirmar Substituição
               </button>
             </div>
           </div>

@@ -134,8 +134,8 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
           model: node.node_kind === 'hub' ? model : '',
           serial_number: node.node_kind === 'hub' ? serialNumber : '',
           notes: node.node_kind === 'hub' || node.node_kind === 'network' ? notes : '',
-          latitude: node.node_kind === 'hub' && nLatVal != null && !Number.isNaN(nLatVal) ? nLatVal : null,
-          longitude: node.node_kind === 'hub' && nLngVal != null && !Number.isNaN(nLngVal) ? nLngVal : null,
+          latitude: (node.node_kind === 'hub' || node.node_kind === 'static') && nLatVal != null && !Number.isNaN(nLatVal) ? nLatVal : null,
+          longitude: (node.node_kind === 'hub' || node.node_kind === 'static') && nLngVal != null && !Number.isNaN(nLngVal) ? nLngVal : null,
           ...(node.node_kind === 'image'
             ? {
                 image_id: imageId,
@@ -550,6 +550,109 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
               }
             }}
           />
+        </div>
+      )}
+
+      {node.node_kind === 'static' && (
+        <div style={{ marginTop: 10, padding: '8px', borderRadius: 6, border: '1px solid var(--noc-border, #1e293b)', background: 'rgba(15, 23, 42, 0.35)' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: '#38bdf8', marginBottom: 6 }}>📍 Coordenadas Geográficas</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, alignItems: 'end' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Latitude</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                style={inputStyle}
+                value={nodeLat}
+                onPaste={(e) => {
+                  const txt = e.clipboardData.getData('text')
+                  const pair = parseCoordPair(txt)
+                  if (pair) {
+                    e.preventDefault()
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    const single = parseSingleCoord(txt)
+                    if (single != null) {
+                      e.preventDefault()
+                      setNodeLat(String(single))
+                    }
+                  }
+                }}
+                onChange={(e) => {
+                  const v = e.target.value
+                  const pair = parseCoordPair(v)
+                  if (pair) {
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    setNodeLat(v)
+                  }
+                }}
+                onBlur={() => {
+                  const single = parseSingleCoord(nodeLat)
+                  if (single != null) setNodeLat(String(single))
+                }}
+                placeholder="-15.79 ou cole o par"
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 10.5, color: '#94a3b8', marginBottom: 3 }}>Longitude</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                style={inputStyle}
+                value={nodeLng}
+                onPaste={(e) => {
+                  const txt = e.clipboardData.getData('text')
+                  const pair = parseCoordPair(txt)
+                  if (pair) {
+                    e.preventDefault()
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    const single = parseSingleCoord(txt)
+                    if (single != null) {
+                      e.preventDefault()
+                      setNodeLng(String(single))
+                    }
+                  }
+                }}
+                onChange={(e) => {
+                  const v = e.target.value
+                  const pair = parseCoordPair(v)
+                  if (pair) {
+                    setNodeLat(String(pair.lat))
+                    setNodeLng(String(pair.lng))
+                  } else {
+                    setNodeLng(v)
+                  }
+                }}
+                onBlur={() => {
+                  const single = parseSingleCoord(nodeLng)
+                  if (single != null) setNodeLng(String(single))
+                }}
+                placeholder="-47.88 ou cole o par"
+              />
+            </div>
+            <button
+              type="button"
+              title="Posicionar no Google Maps"
+              onClick={() => setCoordPickerKind('hub')}
+              style={{
+                background: 'var(--noc-input, #0f172a)',
+                color: '#38bdf8',
+                border: '1px solid var(--noc-border, #334155)',
+                borderRadius: 6,
+                padding: '6px 8px',
+                fontSize: 12,
+                cursor: 'pointer',
+                height: 30
+              }}
+            >
+              🗺️
+            </button>
+          </div>
         </div>
       )}
 

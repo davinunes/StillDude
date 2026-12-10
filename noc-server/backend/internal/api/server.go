@@ -127,6 +127,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Patch("/nodes/{nodeID}", s.handleUpdateMapNode)
 				r.Patch("/nodes/{nodeID}/position", s.handleUpdateNodePosition)
 				r.Patch("/nodes/{nodeID}/size", s.handleUpdateNodeSize)
+				r.Post("/nodes/{nodeID}/replace", s.handleReplaceMapNode)
 				r.Delete("/nodes/{nodeID}", s.handleDeleteMapNode)
 				r.Post("/gallery", s.handleUploadGallery)
 				r.Delete("/gallery/{imageID}", s.handleDeleteGallery)
@@ -1091,6 +1092,89 @@ func (s *Server) handleUpdateNodeSize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Server) handleReplaceMapNode(w http.ResponseWriter, r *http.Request) {
+	fromID, err := strconv.ParseInt(chi.URLParam(r, "nodeID"), 10, 64)
+	if err != nil || fromID <= 0 {
+		writeErr(w, http.StatusBadRequest, "nodeID inválido")
+		return
+	}
+	var req struct {
+		TargetNodeID int64 `json:"target_node_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TargetNodeID <= 0 {
+		writeErr(w, http.StatusBadRequest, "target_node_id é obrigatório")
+		return
+	}
+	if fromID == req.TargetNodeID {
+		writeErr(w, http.StatusBadRequest, "selecione um nó diferente para substituir")
+		return
+	}
+
+	var map1, map2 int64
+	var x1, y1, x2, y2 float64
+	var layer1, layer2, group1, group2 sql.NullInt64
+	if err := s.store.Noc.QueryRow(`SELECT map_id, x, y, layer_id, group_id FROM map_nodes WHERE id = ?`, fromID).Scan(&map1, &x1, &y1, &layer1, &group1); err != nil {
+		writeErr(w, http.StatusNotFound, "nó de origem não encontrado")
+		return
+	}
+	if err := s.store.Noc.QueryRow(`SELECT map_id, x, y, layer_id, group_id FROM map_nodes WHERE id = ?`, req.TargetNodeID).Scan(&map2, &x2, &y2, &layer2, &group2); err != nil {
+		writeErr(w, http.StatusNotFound, "nó de destino não encontrado")
+		return
+	}
+	if map1 != map2 {
+		writeErr(w, http.StatusBadRequest, "os dois nós devem pertencer ao mesmo mapa")
+		return
+	}
+	if !s.canAccessMap(r.Context(), map1, true) {
+		writeErr(w, http.StatusForbidden, "sem permissão de escrita neste mapa")
+		return
+	}
+
+	tx, err := s.store.Noc.Begin()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Troca posições/camadas/grupos: o nó substituto assume o lugar do anterior sem deletar o anterior
+	if _, err := tx.Exec(`UPDATE map_nodes SET x = ?, y = ?, layer_id = ?, group_id = ? WHERE id = ?`, x1, y1, layer1, group1, req.TargetNodeID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := tx.Exec(`UPDATE map_nodes SET x = ?, y = ?, layer_id = ?, group_id = ? WHERE id = ?`, x2, y2, layer2, group2, fromID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	// Se houver link direto entre fromID e targetNodeID, inverte as pontas para evitar self-loop
+	if _, err := tx.Exec(
+		`UPDATE links SET src_node_id = CASE WHEN src_node_id = ? THEN ? ELSE ? END, dst_node_id = CASE WHEN dst_node_id = ? THEN ? ELSE ? END WHERE map_id = ? AND ((src_node_id = ? AND dst_node_id = ?) OR (src_node_id = ? AND dst_node_id = ?))`,
+		fromID, req.TargetNodeID, fromID,
+		fromID, req.TargetNodeID, fromID,
+		map1, fromID, req.TargetNodeID, req.TargetNodeID, fromID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	// Transfere todos os demais cabos de fromID para targetNodeID
+	if _, err := tx.Exec(`UPDATE links SET src_node_id = ? WHERE map_id = ? AND src_node_id = ? AND dst_node_id != ?`, req.TargetNodeID, map1, fromID, req.TargetNodeID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := tx.Exec(`UPDATE links SET dst_node_id = ? WHERE map_id = ? AND dst_node_id = ? AND src_node_id != ?`, req.TargetNodeID, map1, fromID, req.TargetNodeID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
