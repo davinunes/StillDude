@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl python3 \
-    xvfb openbox wmctrl x11vnc novnc websockify \
+    tigervnc-standalone-server openbox wmctrl novnc websockify \
     fonts-dejavu-core fonts-liberation \
     chromium \
     && rm -rf /var/lib/apt/lists/*

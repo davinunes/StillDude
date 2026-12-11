@@ -317,16 +317,32 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var bodyReq struct {
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+		Theme  string `json:"theme"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&bodyReq)
+
+	uid := "default"
+	if au := currentUser(r.Context()); au != nil && au.ID > 0 {
+		uid = strconv.FormatInt(au.ID, 10)
+	}
+
 	launcherURL := strings.TrimRight(os.Getenv("NOC_WINBOX_LAUNCHER_URL"), "/")
 	if launcherURL == "" {
 		launcherURL = "http://winbox-web:6081"
 	}
-	payload, _ := json.Marshal(map[string]string{
+	payload, _ := json.Marshal(map[string]any{
+		"user_id":  uid,
+		"width":    bodyReq.Width,
+		"height":   bodyReq.Height,
+		"theme":    bodyReq.Theme,
 		"target":   target,
 		"username": username,
 		"password": password,
 	})
-	client := &http.Client{Timeout: 4 * time.Second}
+	client := &http.Client{Timeout: 8 * time.Second}
 	resp, perr := client.Post(launcherURL+"/launch", "application/json", bytes.NewReader(payload))
 	if perr != nil {
 		writeErr(w, http.StatusBadGateway, "Sidecar WinBox Web indisponível: "+perr.Error())
@@ -338,9 +354,10 @@ func (s *Server) handleWinboxLaunch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "Falha no launcher WinBox: "+string(body))
 		return
 	}
+	wsPath := url.QueryEscape(fmt.Sprintf("winbox-web/websockify?token=u_%s", uid))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"vnc_url": "/winbox-web/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=winbox-web/websockify",
+		"vnc_url": fmt.Sprintf("/winbox-web/vnc.html?autoconnect=1&resize=remote&reconnect=1&path=%s", wsPath),
 	})
 }
 
@@ -371,12 +388,28 @@ func (s *Server) handleBrowserLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	targetURL := fmt.Sprintf("%s://%s:%d", scheme, ip, webPort)
 
+	var bodyReq struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&bodyReq)
+
+	uid := "default"
+	if au := currentUser(r.Context()); au != nil && au.ID > 0 {
+		uid = strconv.FormatInt(au.ID, 10)
+	}
+
 	launcherURL := strings.TrimRight(os.Getenv("NOC_BROWSER_LAUNCHER_URL"), "/")
 	if launcherURL == "" {
 		launcherURL = "http://browser-web:6081"
 	}
-	payload, _ := json.Marshal(map[string]string{"url": targetURL})
-	client := &http.Client{Timeout: 5 * time.Second}
+	payload, _ := json.Marshal(map[string]any{
+		"user_id": uid,
+		"width":   bodyReq.Width,
+		"height":  bodyReq.Height,
+		"url":     targetURL,
+	})
+	client := &http.Client{Timeout: 8 * time.Second}
 	resp, perr := client.Post(launcherURL+"/launch", "application/json", bytes.NewReader(payload))
 	if perr != nil {
 		writeErr(w, http.StatusBadGateway, "Sidecar Chrome Web indisponível: "+perr.Error())
@@ -388,10 +421,11 @@ func (s *Server) handleBrowserLaunch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "Falha no launcher Chrome: "+string(body))
 		return
 	}
+	wsPath := url.QueryEscape(fmt.Sprintf("browser-web/websockify?token=u_%s", uid))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"target_url": targetURL,
-		"vnc_url":    "/browser-web/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=browser-web/websockify",
+		"vnc_url":    fmt.Sprintf("/browser-web/vnc.html?autoconnect=1&resize=remote&reconnect=1&path=%s", wsPath),
 	})
 }
 
