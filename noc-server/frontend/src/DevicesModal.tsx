@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 export interface InventoryDevice {
   id: number
@@ -119,75 +120,49 @@ export function DevicesModal({
   const offCount = devices.filter((d) => !d.enabled).length
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.78)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 130
-      }}
-      onClick={onClose}
-    >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 1120,
-          maxWidth: '96vw',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 15, color: '#38bdf8' }}>🖥 Inventário de Dispositivos ({devices.length})</strong>
-            <span style={{ fontSize: 11, color: '#4ade80', background: 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 12 }}>
-              ● UP: {upCount}
+    <FloatingModal
+      title={`🖥 Inventário de Dispositivos (${devices.length})`}
+      initialWidth={1120}
+      initialHeight={660}
+      minWidth={600}
+      minHeight={380}
+      zIndex={135}
+      minimizedBottom={16}
+      minimizedLeft={16}
+      onClose={onClose}
+      headerExtra={
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 10.5, color: '#4ade80', background: 'rgba(34,197,94,0.12)', padding: '2px 7px', borderRadius: 12 }}>
+            ● UP: {upCount}
+          </span>
+          <span style={{ fontSize: 10.5, color: '#f87171', background: 'rgba(239,68,68,0.12)', padding: '2px 7px', borderRadius: 12 }}>
+            ● DOWN: {downCount}
+          </span>
+          {offCount > 0 && (
+            <span style={{ fontSize: 10.5, color: '#94a3b8', background: 'rgba(148,163,184,0.12)', padding: '2px 7px', borderRadius: 12 }}>
+              ○ {offCount}
             </span>
-            <span style={{ fontSize: 11, color: '#f87171', background: 'rgba(239,68,68,0.12)', padding: '2px 8px', borderRadius: 12 }}>
-              ● DOWN: {downCount}
-            </span>
-            {offCount > 0 && (
-              <span style={{ fontSize: 11, color: '#94a3b8', background: 'rgba(148,163,184,0.12)', padding: '2px 8px', borderRadius: 12 }}>
-                ○ Desativados: {offCount}
-              </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {canWrite && (
-              <button
-                onClick={() => {
-                  onClose()
-                  onOpenMerge()
-                }}
-                style={{ background: '#1e293b', color: '#fde047', border: '1px solid #475569', borderRadius: 6, padding: '5px 10px', fontSize: 11.5, cursor: 'pointer', fontWeight: 600 }}
-              >
-                🔀 Mesclar Duplicados
-              </button>
-            )}
+          )}
+          {canWrite && (
             <button
-              onClick={loadDevices}
-              style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 10px', fontSize: 11.5, cursor: 'pointer' }}
+              onClick={() => {
+                onClose()
+                onOpenMerge()
+              }}
+              style={{ background: '#1e293b', color: '#fde047', border: '1px solid #475569', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
             >
-              ↻ Atualizar
+              🔀 Mesclar
             </button>
-            <button
-              onClick={onClose}
-              style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}
-            >
-              ✕
-            </button>
-          </div>
+          )}
+          <button
+            onClick={loadDevices}
+            style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer' }}
+          >
+            ↻ Atualizar
+          </button>
         </div>
+      }
+    >
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
           <input
@@ -396,7 +371,6 @@ export function DevicesModal({
             </table>
           )}
         </div>
-      </div>
-    </div>
+    </FloatingModal>
   )
 }

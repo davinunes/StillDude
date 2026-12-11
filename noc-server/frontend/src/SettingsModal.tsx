@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { playAlertSound } from './soundAlert'
+import { FloatingModal } from './FloatingModal'
 
 export interface GlobalSettings {
   noc_name?: string
@@ -64,37 +65,17 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
   }
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.78)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 85
-      }}
-      onClick={onClose}
+    <FloatingModal
+      title="⚙ Configurações Globais"
+      initialWidth={580}
+      initialHeight={620}
+      minWidth={420}
+      minHeight={360}
+      zIndex={135}
+      minimizedBottom={16}
+      minimizedLeft={16}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 20,
-          width: 540,
-          maxWidth: '94vw',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <strong style={{ fontSize: 15, color: '#38bdf8' }}>⚙ Configurações Globais</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
-            ✕
-          </button>
-        </div>
 
         <div style={{ marginBottom: 14 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--noc-muted, #94a3b8)', marginBottom: 6 }}>
@@ -447,7 +428,6 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
             {saving ? 'Salvando...' : 'Salvar Configurações'}
           </button>
         </div>
-      </div>
-    </div>
+    </FloatingModal>
   )
 }

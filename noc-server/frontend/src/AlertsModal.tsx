@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface Channel {
   id: number
@@ -13,7 +14,20 @@ interface Props {
   onClose: () => void
 }
 
-const defaultTgText = `👨‍💻 *NOC Topology*\n\nDispositivo: *{{.DeviceName}}* ({{.DeviceIP}})\n💬 {{.Notes}}\nStatus: *{{.Status}}*\nTempo fora: {{.Downtime}}\n{{.Emoji}}`
+const defaultTgText = `👨‍💻 *NOC Topology*\n\nDispositivo: *{{.DeviceName}}* ({{.DeviceIP}})\n💬 {{.TechnicalNotes}}\nStatus: *{{.Status}}*\nTempo fora: {{.Downtime}}\n{{.Emoji}}`
+
+const ALERT_VARS: { token: string; label: string }[] = [
+  { token: '{{.DeviceName}}', label: 'Nome do Device' },
+  { token: '{{.DeviceIP}}', label: 'IP' },
+  { token: '{{.ProbeName}}', label: 'Serviço/Cabo' },
+  { token: '{{.Status}}', label: 'Status (UP/DOWN)' },
+  { token: '{{.Emoji}}', label: 'Emoji' },
+  { token: '{{.Downtime}}', label: 'Tempo fora' },
+  { token: '{{.NotesList}}', label: 'Nota (Lista)' },
+  { token: '{{.TechnicalNotes}}', label: 'Notas Técnicas' },
+  { token: '{{.Notes}}', label: 'Notas (Compat.)' },
+  { token: '{{.Message}}', label: 'Mensagem' }
+]
 
 export function AlertsModal({ onClose }: Props) {
   const [channels, setChannels] = useState<Channel[]>([])
@@ -22,10 +36,11 @@ export function AlertsModal({ onClose }: Props) {
   const [url, setUrl] = useState('')
   const [chatId, setChatId] = useState('')
   const [tgText, setTgText] = useState(defaultTgText)
-  const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
+  const [body, setBody] = useState('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.TechnicalNotes}}","notes_list":"{{.NotesList}}","message":"{{.Message}}"}')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [isGlobal, setIsGlobal] = useState(true)
   const [msg, setMsg] = useState<string | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const load = () => {
     fetch('/api/channels').then((r) => r.json()).then((d) => setChannels(d || [])).catch(() => {})
@@ -39,7 +54,8 @@ export function AlertsModal({ onClose }: Props) {
     setChatId('')
     setIsGlobal(true)
     setTgText(defaultTgText)
-    setBody('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.Notes}}","message":"{{.Message}}"}')
+    setBody('{"device":"{{.DeviceName}}","ip":"{{.DeviceIP}}","status":"{{.Status}}","downtime":"{{.Downtime}}","notes":"{{.TechnicalNotes}}","notes_list":"{{.NotesList}}","message":"{{.Message}}"}')
+    setMsg(null)
   }
 
   const startEdit = (ch: Channel) => {
@@ -64,6 +80,26 @@ export function AlertsModal({ onClose }: Props) {
     setMsg(null)
   }
 
+  const insertVarAtCursor = (token: string) => {
+    const el = textareaRef.current
+    const current = cType === 'telegram' ? tgText : body
+    if (!el) {
+      if (cType === 'telegram') setTgText(current + token)
+      else setBody(current + token)
+      return
+    }
+    const start = el.selectionStart ?? current.length
+    const end = el.selectionEnd ?? current.length
+    const next = current.slice(0, start) + token + current.slice(end)
+    if (cType === 'telegram') setTgText(next)
+    else setBody(next)
+    window.requestAnimationFrame(() => {
+      el.focus()
+      const caret = start + token.length
+      el.setSelectionRange(caret, caret)
+    })
+  }
+
   const submit = () => {
     if (!name.trim()) return
     if (editingId == null && !url.trim()) return
@@ -85,137 +121,247 @@ export function AlertsModal({ onClose }: Props) {
       .then((r) => {
         if (!r.ok) throw new Error()
         const wasEdit = editingId != null
-        resetForm()
-        setMsg(wasEdit ? 'Canal atualizado!' : 'Canal cadastrado!')
+        if (!wasEdit) resetForm()
+        setMsg(wasEdit ? '✓ Canal atualizado!' : '✓ Canal cadastrado!')
         load()
       })
-      .catch(() => setMsg('Erro ao salvar canal'))
+      .catch(() => setMsg('❌ Erro ao salvar canal'))
   }
 
+  const activeChannel = editingId != null ? channels.find((c) => c.id === editingId) || null : null
+
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 70 }} onClick={onClose}>
-      <div style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 520, maxWidth: '95vw', maxHeight: '88vh', overflowY: 'auto', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <strong style={{ fontSize: 14, color: '#38bdf8' }}>Alarmes HTTP & Telegram</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px', gap: 8, marginBottom: 8 }}>
-          <input placeholder="Nome do canal (ex: NOC Telegram)" value={name} onChange={(e) => setName(e.target.value)} style={{ background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12 }} />
-          <select value={cType} onChange={(e) => setCType(e.target.value as 'telegram' | 'webhook')} style={{ background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}>
-            <option value="telegram">Telegram</option>
-            <option value="webhook">Webhook HTTP</option>
-          </select>
-        </div>
-
-        <input
-          placeholder={
-            editingId != null
-              ? 'Nova URL / Bot Token (deixe vazio para manter atual)'
-              : cType === 'telegram'
-                ? 'https://api.telegram.org/bot<TOKEN>/sendMessage'
-                : 'https://seu-webhook.com/alerta'
-          }
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
-        />
-
-        {cType === 'telegram' ? (
-          <>
-            <input
-              placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
-              value={chatId}
-              onChange={(e) => setChatId(e.target.value)}
-              style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
-            />
-            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Mensagem personalizada (suporta Markdown *negrito*):</div>
-            <textarea rows={5} value={tgText} onChange={(e) => setTgText(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 6, boxSizing: 'border-box', fontFamily: 'monospace' }} />
-          </>
-        ) : (
-          <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} style={{ width: '100%', background: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 6, padding: '6px 8px', fontSize: 11, marginBottom: 6, boxSizing: 'border-box', fontFamily: 'monospace' }} />
-        )}
-
-        <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 8, lineHeight: 1.5 }}>
-          Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.ProbeName}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.NotesList}}'}</code> (lista de notas), <code>{'{{.TechnicalNotes}}'}</code> (notas/detalhes técnicos), <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
-        </div>
-
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 11.5, cursor: 'pointer', color: '#e2e8f0' }}>
-          <input type="checkbox" checked={isGlobal} onChange={(e) => setIsGlobal(e.target.checked)} />
-          <span>🌐 Disparo Global padrão <span style={{ color: '#94a3b8', fontSize: 10.5 }}>(desmarque para usar apenas em Mapas/Devices específicos)</span></span>
-        </label>
-
-        <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-          <button onClick={submit} style={{ flex: 1, background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '7px 12px', fontWeight: 600, cursor: 'pointer' }}>
-            {editingId != null ? 'Salvar Alterações' : 'Adicionar Canal de Alarme'}
+    <FloatingModal
+      title="🔔 Alarmes HTTP & Telegram"
+      initialWidth={880}
+      initialHeight={580}
+      minWidth={560}
+      minHeight={400}
+      zIndex={135}
+      minimizedBottom={16}
+      minimizedLeft={16}
+      onClose={onClose}
+    >
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '280px 1fr', gap: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: '1px solid var(--noc-border, #1e293b)', paddingRight: 12 }}>
+          <button
+            type="button"
+            onClick={resetForm}
+            style={{
+              width: '100%',
+              background: editingId == null ? '#0284c7' : '#1e293b',
+              color: '#fff',
+              border: '1px solid #334155',
+              borderRadius: 6,
+              padding: '7px 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+              marginBottom: 10
+            }}
+          >
+            + Novo Canal de Alarme
           </button>
-          {editingId != null && (
-            <button onClick={resetForm} style={{ background: '#1e293b', color: '#94a3b8', border: '1px solid #334155', borderRadius: 6, padding: '7px 12px', cursor: 'pointer' }}>
-              Cancelar
-            </button>
-          )}
+
+          <div style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', marginBottom: 6 }}>
+            Canais Cadastrados ({channels.length})
+          </div>
+
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {channels.map((ch) => {
+              const selected = editingId === ch.id
+              return (
+                <div
+                  key={ch.id}
+                  onClick={() => startEdit(ch)}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 7,
+                    cursor: 'pointer',
+                    background: selected ? 'rgba(56, 189, 248, 0.14)' : 'var(--noc-input, #0f172a)',
+                    border: `1px solid ${selected ? '#38bdf8' : 'var(--noc-border, #1e293b)'}`
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>{ch.name}</div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: '#1e293b', color: '#93c5fd', fontWeight: 600 }}>
+                      {ch.channel_type.toUpperCase()}
+                    </span>
+                    <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: ch.enabled ? '#14532d' : '#3f151d', color: ch.enabled ? '#86efac' : '#fca5a5' }}>
+                      {ch.enabled ? 'ATIVO' : 'INATIVO'}
+                    </span>
+                    <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: ch.is_global !== false ? '#0c4a6e' : '#3b0764', color: ch.is_global !== false ? '#7dd3fc' : '#d8b4fe' }}>
+                      {ch.is_global !== false ? 'GLOBAL' : 'RESTRITO'}
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
+            {channels.length === 0 && (
+              <div style={{ fontSize: 11, color: '#64748b', padding: 12, textAlign: 'center' }}>
+                Nenhum canal cadastrado ainda.
+              </div>
+            )}
+          </div>
         </div>
 
-        {msg && <div style={{ fontSize: 11, color: '#34d399', marginBottom: 8 }}>{msg}</div>}
-
-        <div style={{ borderTop: '1px solid #1e293b', paddingTop: 10 }}>
-          <strong style={{ fontSize: 12, color: '#94a3b8' }}>Canais Cadastrados ({channels.length})</strong>
-          {channels.map((ch) => (
-            <div key={ch.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--noc-input, #0f172a)', borderRadius: 6, marginTop: 6 }}>
-              <div>
-                <div style={{ fontWeight: 600 }}>
-                  {ch.name}{' '}
-                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, marginLeft: 4, background: ch.enabled ? '#14532d' : '#1e293b', color: ch.enabled ? '#86efac' : '#94a3b8' }}>
-                    {ch.enabled ? 'ATIVO' : 'INATIVO'}
-                  </span>
-                  <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, marginLeft: 4, background: ch.is_global !== false ? '#0c4a6e' : '#3b0764', color: ch.is_global !== false ? '#7dd3fc' : '#d8b4fe' }}>
-                    {ch.is_global !== false ? '🌐 GLOBAL' : '🎯 SÓ VINCULADO'}
-                  </span>
-                </div>
-                <div style={{ fontSize: 10, color: '#64748b' }}>{ch.channel_type.toUpperCase()}</div>
-              </div>
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <strong style={{ fontSize: 13, color: '#e2e8f0' }}>
+              {activeChannel ? `Editando: ${activeChannel.name}` : 'Novo Canal de Alarme'}
+            </strong>
+            {activeChannel && (
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                 <button
-                  onClick={() => fetch(`/api/channels/${ch.id}/toggle-global`, { method: 'PATCH' }).then(load)}
-                  title="Alternar se este canal dispara no Global padrão ou apenas quando vinculado a Mapa/Device"
-                  style={{ background: '#1e293b', color: '#7dd3fc', border: '1px solid #334155', borderRadius: 5, padding: '4px 7px', fontSize: 10.5, cursor: 'pointer' }}
+                  type="button"
+                  onClick={() => fetch(`/api/channels/${activeChannel.id}/toggle-global`, { method: 'PATCH' }).then(load)}
+                  style={{ background: '#1e293b', color: '#7dd3fc', border: '1px solid #334155', borderRadius: 5, padding: '3px 8px', fontSize: 10.5, cursor: 'pointer' }}
                 >
-                  {ch.is_global !== false ? 'Restringir' : 'Tornar Global'}
+                  {activeChannel.is_global !== false ? 'Restringir' : 'Tornar Global'}
                 </button>
                 <button
-                  onClick={() => startEdit(ch)}
-                  style={{ background: '#1e293b', color: '#c4b5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                  type="button"
+                  onClick={() => fetch(`/api/channels/${activeChannel.id}/toggle`, { method: 'PATCH' }).then(load)}
+                  style={{ background: '#1e293b', color: activeChannel.enabled ? '#fde68a' : '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '3px 8px', fontSize: 10.5, cursor: 'pointer' }}
                 >
-                  Editar
+                  {activeChannel.enabled ? 'Desativar' : 'Ativar'}
                 </button>
                 <button
-                  onClick={() => fetch(`/api/channels/${ch.id}/toggle`, { method: 'PATCH' }).then(load)}
-                  style={{ background: '#1e293b', color: ch.enabled ? '#fde68a' : '#86efac', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
-                >
-                  {ch.enabled ? 'Desativar' : 'Ativar'}
-                </button>
-                <button
+                  type="button"
                   onClick={() => {
-                    fetch(`/api/channels/${ch.id}/test`, { method: 'POST' })
+                    fetch(`/api/channels/${activeChannel.id}/test`, { method: 'POST' })
                       .then((r) => r.json())
-                      .then((res) => setMsg(`Teste "${ch.name}": HTTP ${res.http_status || 'erro'}`))
-                      .catch(() => setMsg('Falha no teste'))
+                      .then((res) => setMsg(`Teste "${activeChannel.name}": HTTP ${res.http_status || 'erro'}`))
+                      .catch(() => setMsg('❌ Falha no teste'))
                   }}
-                  style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                  style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '3px 8px', fontSize: 10.5, cursor: 'pointer' }}
                 >
                   Testar
                 </button>
                 <button
-                  onClick={() => fetch(`/api/channels/${ch.id}`, { method: 'DELETE' }).then(load)}
-                  style={{ background: '#3f151d', color: '#fca5a5', border: 'none', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer' }}
+                  type="button"
+                  onClick={() => {
+                    if (!window.confirm(`Excluir canal "${activeChannel.name}"?`)) return
+                    fetch(`/api/channels/${activeChannel.id}`, { method: 'DELETE' }).then(() => {
+                      resetForm()
+                      load()
+                    })
+                  }}
+                  style={{ background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 5, padding: '3px 8px', fontSize: 10.5, cursor: 'pointer' }}
                 >
                   Excluir
                 </button>
               </div>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 8, marginBottom: 8 }}>
+            <input
+              placeholder="Nome do canal (ex: NOC Telegram)"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              style={{ background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
+            />
+            <select
+              value={cType}
+              onChange={(e) => setCType(e.target.value as 'telegram' | 'webhook')}
+              style={{ background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12 }}
+            >
+              <option value="telegram">Telegram</option>
+              <option value="webhook">Webhook HTTP</option>
+            </select>
+          </div>
+
+          <input
+            placeholder={
+              editingId != null
+                ? 'Nova URL / Bot Token (deixe vazio para manter atual)'
+                : cType === 'telegram'
+                  ? 'https://api.telegram.org/bot<TOKEN>/sendMessage'
+                  : 'https://seu-webhook.com/alerta'
+            }
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+          />
+
+          {cType === 'telegram' ? (
+            <>
+              <input
+                placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
+                value={chatId}
+                onChange={(e) => setChatId(e.target.value)}
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+              />
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Mensagem personalizada (suporta Markdown *negrito*):</div>
+              <textarea
+                ref={textareaRef}
+                rows={7}
+                value={tgText}
+                onChange={(e) => setTgText(e.target.value)}
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '8px', fontSize: 11.5, marginBottom: 8, boxSizing: 'border-box', fontFamily: 'JetBrains Mono, monospace' }}
+              />
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Payload JSON do Webhook:</div>
+              <textarea
+                ref={textareaRef}
+                rows={6}
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '8px', fontSize: 11.5, marginBottom: 8, boxSizing: 'border-box', fontFamily: 'JetBrains Mono, monospace' }}
+              />
+            </>
+          )}
+
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 5 }}>
+              Clique em uma variável para inserir na posição do cursor:
             </div>
-          ))}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {ALERT_VARS.map((v) => (
+                <button
+                  key={v.token}
+                  type="button"
+                  onClick={() => insertVarAtCursor(v.token)}
+                  title={`Inserir ${v.token}`}
+                  style={{
+                    background: 'rgba(56, 189, 248, 0.12)',
+                    color: '#7dd3fc',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    borderRadius: 999,
+                    padding: '3px 9px',
+                    fontSize: 10.5,
+                    cursor: 'pointer',
+                    fontWeight: 600
+                  }}
+                >
+                  + {v.label} <span style={{ opacity: 0.75, fontFamily: 'JetBrains Mono, monospace', fontSize: 9.5 }}>{v.token}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12, fontSize: 11.5, cursor: 'pointer', color: 'var(--noc-text, #e2e8f0)' }}>
+            <input type="checkbox" checked={isGlobal} onChange={(e) => setIsGlobal(e.target.checked)} />
+            <span>🌐 Disparo Global padrão <span style={{ color: '#94a3b8', fontSize: 10.5 }}>(desmarque para usar apenas em Mapas/Devices específicos)</span></span>
+          </label>
+
+          {msg && <div style={{ fontSize: 11.5, color: msg.includes('❌') ? '#f87171' : '#34d399', marginBottom: 8 }}>{msg}</div>}
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
+            <button onClick={submit} style={{ flex: 1, background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontWeight: 600, cursor: 'pointer' }}>
+              {editingId != null ? 'Salvar Alterações' : 'Adicionar Canal de Alarme'}
+            </button>
+            {editingId != null && (
+              <button onClick={resetForm} style={{ background: '#1e293b', color: '#94a3b8', border: '1px solid #334155', borderRadius: 6, padding: '8px 12px', cursor: 'pointer' }}>
+                Cancelar
+              </button>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

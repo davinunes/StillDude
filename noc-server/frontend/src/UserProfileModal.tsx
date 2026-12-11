@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface Tenant {
   id: number
@@ -68,39 +69,17 @@ export function UserProfileModal({ user, tenants, onClose }: Props) {
   const permEntries = Object.entries(user.permissions || {})
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.78)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 140
-      }}
-      onClick={onClose}
+    <FloatingModal
+      title="👤 Meus Dados & Permissões"
+      initialWidth={480}
+      initialHeight={540}
+      minWidth={360}
+      minHeight={340}
+      zIndex={140}
+      minimizedBottom={16}
+      minimizedLeft={16}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 460,
-          maxWidth: '94vw',
-          maxHeight: '88vh',
-          overflowY: 'auto',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <strong style={{ fontSize: 15, color: '#38bdf8' }}>👤 Meus Dados & Permissões</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
-            ✕
-          </button>
-        </div>
 
         <div style={{ background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #1e293b)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -190,7 +169,6 @@ export function UserProfileModal({ user, tenants, onClose }: Props) {
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </FloatingModal>
   )
 }
