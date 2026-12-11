@@ -39,13 +39,17 @@ func formatDurationS(sec int64) string {
 }
 
 // RenderAlertPayload substitui variáveis de template com escape JSON seguro.
-func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes, msg string) string {
+func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes, msg string, extra ...string) string {
 	emoji := "🔴🔴"
 	if strings.EqualFold(status, "up") {
 		emoji = "✅🟢"
 	}
 	if probeName == "" {
 		probeName = "ICMP Ping"
+	}
+	notesList := ""
+	if len(extra) > 0 {
+		notesList = extra[0]
 	}
 	out := body
 	out = strings.ReplaceAll(out, "{{.DeviceName}}", jsonInnerEscape(devName))
@@ -54,6 +58,8 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	out = strings.ReplaceAll(out, "{{.Status}}", jsonInnerEscape(strings.ToUpper(status)))
 	out = strings.ReplaceAll(out, "{{.Emoji}}", jsonInnerEscape(emoji))
 	out = strings.ReplaceAll(out, "{{.Downtime}}", jsonInnerEscape(downtime))
+	out = strings.ReplaceAll(out, "{{.NotesList}}", jsonInnerEscape(notesList))
+	out = strings.ReplaceAll(out, "{{.TechnicalNotes}}", jsonInnerEscape(notes))
 	out = strings.ReplaceAll(out, "{{.Notes}}", jsonInnerEscape(notes))
 	out = strings.ReplaceAll(out, "{{.Message}}", jsonInnerEscape(msg))
 	return out
@@ -200,10 +206,23 @@ func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg s
 		return
 	}
 
+	var notesList string
+	if nRows, nerr := m.store.Noc.Query(`SELECT content FROM notes WHERE entity_type = 'device' AND entity_id = ? ORDER BY created_at DESC, id DESC LIMIT 10`, deviceID); nerr == nil {
+		var items []string
+		for nRows.Next() {
+			var c string
+			if nRows.Scan(&c) == nil && strings.TrimSpace(c) != "" {
+				items = append(items, "• "+strings.TrimSpace(c))
+			}
+		}
+		_ = nRows.Close()
+		notesList = strings.Join(items, "\n")
+	}
+
 	go func() {
 		client := &http.Client{Timeout: 6 * time.Second}
 		for _, ch := range list {
-			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg)
+			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg, notesList)
 
 			method := ch.method
 			if method == "" {

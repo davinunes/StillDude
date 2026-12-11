@@ -20,6 +20,7 @@ interface LinkItem {
   ddm_vendor?: string
   dst_ddm_enabled?: boolean
   dst_ddm_vendor?: string
+  alert_on_down?: boolean
   rx_bps: number
   tx_bps: number
   lag_id?: number | null
@@ -63,6 +64,7 @@ interface Props {
   dstDeviceId?: number | null
   onClose: () => void
   onChanged: () => void
+  canWrite?: boolean
   onOpenOnuScan?: (devId: number, devName: string, ip: string) => void
 }
 
@@ -77,7 +79,7 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
-export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, onOpenOnuScan }: Props) {
+export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, canWrite = true, onOpenOnuScan }: Props) {
   const [ifName, setIfName] = useState(link.src_if_name)
   const [srcIfLabel, setSrcIfLabel] = useState(link.src_if_label || '')
   const [dstIfName, setDstIfName] = useState(link.dst_if_name || '')
@@ -93,6 +95,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
   const [ddmVendor, setDdmVendor] = useState(link.ddm_vendor || 'auto')
   const [dstDdmEnabled, setDstDdmEnabled] = useState(Boolean(link.dst_ddm_enabled))
   const [dstDdmVendor, setDstDdmVendor] = useState(link.dst_ddm_vendor || 'auto')
+  const [alertOnDown, setAlertOnDown] = useState(Boolean(link.alert_on_down))
   const [devices, setDevices] = useState<DeviceOpt[]>([])
   const [interfaces, setInterfaces] = useState<DiscoveredIf[]>([])
   const [slaveInterfaces, setSlaveInterfaces] = useState<DiscoveredIf[]>([])
@@ -118,6 +121,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
     setLinkType(link.link_type || 'fiber')
     setDdmEnabled(Boolean(link.ddm_enabled))
     setDdmVendor(link.ddm_vendor || 'auto')
+    setAlertOnDown(Boolean(link.alert_on_down))
     setDstDdmEnabled(Boolean(link.dst_ddm_enabled))
     setDstDdmVendor(link.dst_ddm_vendor || 'auto')
     setPickedCableId(link.cable_id || 0)
@@ -295,7 +299,8 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
         ddm_enabled: ddmEnabled,
         ddm_vendor: ddmVendor,
         dst_ddm_enabled: dstDdmEnabled,
-        dst_ddm_vendor: dstDdmVendor
+        dst_ddm_vendor: dstDdmVendor,
+        alert_on_down: alertOnDown
       })
     }).then(() => {
       loadCables()
@@ -584,23 +589,32 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
         )}
       </div>
 
+      <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: '#fbbf24', marginTop: 10, cursor: 'pointer' }}>
+        <input type="checkbox" checked={alertOnDown} onChange={(e) => setAlertOnDown(e.target.checked)} />
+        <span>🔔 Alertar se este cabo/interface cair (DOWN / UP)</span>
+      </label>
+
       <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginTop: 10, marginBottom: 4 }}>
         Curva Bezier (offset: {curve})
       </label>
       <input type="range" min={-120} max={120} step={5} value={curve} onChange={(e) => setCurve(Number(e.target.value))} style={{ width: '100%' }} />
 
-      <button onClick={() => save(false)} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-        Aplicar no Link
-      </button>
-      <button
-        onClick={() => fetch(`/api/links/${link.id}/swap`, { method: 'POST' }).then(() => onChanged())}
-        style={{ marginTop: 8, width: '100%', background: 'var(--noc-input, #0f172a)', color: '#93c5fd', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-      >
-        ⇄ Inverter Pontas (Origem ↔ Destino)
-      </button>
-      <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-        Excluir Link
-      </button>
+      {canWrite && (
+        <>
+          <button onClick={() => save(false)} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Aplicar no Link
+          </button>
+          <button
+            onClick={() => fetch(`/api/links/${link.id}/swap`, { method: 'POST' }).then(() => onChanged())}
+            style={{ marginTop: 8, width: '100%', background: 'var(--noc-input, #0f172a)', color: '#93c5fd', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+          >
+            ⇄ Inverter Pontas (Origem ↔ Destino)
+          </button>
+          <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Excluir Link
+          </button>
+        </>
+      )}
 
       <NotesBox entityType="link" entityId={link.id} />
     </aside>

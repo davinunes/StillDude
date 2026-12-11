@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { playAlertSound } from './soundAlert'
 
 export interface GlobalSettings {
+  noc_name?: string
   lag_display_mode: 'individual' | 'unified' | 'aura'
   link_appearance: 'standard' | 'animated_heat'
   map_refresh_sec: string
@@ -39,7 +40,8 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
   const [form, setForm] = useState<GlobalSettings>(settings)
   const [saving, setSaving] = useState(false)
   const [includeIcons, setIncludeIcons] = useState(true)
-  const [includeMetrics, setIncludeMetrics] = useState(true)
+  const [includeMetrics, setIncludeMetrics] = useState(false)
+  const [includeLogs, setIncludeLogs] = useState(false)
   const [exportBusy, setExportBusy] = useState(false)
   const [dedupMsg, setDedupMsg] = useState<string | null>(null)
   const [dedupBusy, setDedupBusy] = useState(false)
@@ -92,6 +94,27 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>
             ✕
           </button>
+        </div>
+
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--noc-muted, #94a3b8)', marginBottom: 6 }}>
+            Nome do NOC (usado nos arquivos de backup)
+          </div>
+          <input
+            value={form.noc_name ?? 'StillDude'}
+            onChange={(e) => setForm({ ...form, noc_name: e.target.value })}
+            placeholder="StillDude"
+            style={{
+              width: '100%',
+              boxSizing: 'border-box',
+              background: 'var(--noc-input, #0f172a)',
+              color: 'var(--noc-text, #e2e8f0)',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 10px',
+              fontSize: 12
+            }}
+          />
         </div>
 
         <div style={{ marginBottom: 14 }}>
@@ -269,6 +292,10 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
                 <input type="checkbox" checked={includeMetrics} onChange={(e) => setIncludeMetrics(e.target.checked)} />
                 Incluir histórico de métricas (metrics.db)
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={includeLogs} onChange={(e) => setIncludeLogs(e.target.checked)} />
+                Incluir logs de sessões SSH/Telnet
+              </label>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
@@ -278,7 +305,7 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
                   setExportBusy(true)
                   setRestoreMsg(null)
                   try {
-                    const url = `/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}&include_metrics=${includeMetrics ? '1' : '0'}`
+                    const url = `/api/admin/export-backup?include_icons=${includeIcons ? '1' : '0'}&include_metrics=${includeMetrics ? '1' : '0'}&include_logs=${includeLogs ? '1' : '0'}`
                     const res = await fetch(url)
                     if (!res.ok) {
                       const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))

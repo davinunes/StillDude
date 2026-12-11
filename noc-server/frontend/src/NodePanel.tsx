@@ -44,6 +44,7 @@ interface Props {
   onClose: () => void
   onChanged: () => void
   onOpenMap: (mapId: number) => void
+  canWrite?: boolean
 }
 
 const inputStyle: React.CSSProperties = {
@@ -57,10 +58,10 @@ const inputStyle: React.CSSProperties = {
   boxSizing: 'border-box'
 }
 
-export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChanged, onOpenMap }: Props) {
-  const [coordsOpen, setCoordsOpen] = useState(false)
+export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChanged, onOpenMap, canWrite = true }: Props) {
+  const [coordsOpen, setCoordsOpen] = useState(() => localStorage.getItem('noc_sec_node_coords') === '1')
   const [coordPickerKind, setCoordPickerKind] = useState<'submap' | 'hub' | null>(null)
-  const [hubInvOpen, setHubInvOpen] = useState(false)
+  const [hubInvOpen, setHubInvOpen] = useState(() => localStorage.getItem('noc_sec_node_hub_inv') === '1')
   const [label, setLabel] = useState(node.custom_label || '')
   const [targetMapId, setTargetMapId] = useState<number | ''>(node.target_map_id ?? '')
   const [badge, setBadge] = useState(node.badge || '')
@@ -244,7 +245,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
               <div style={{ marginBottom: 10, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 6, background: 'rgba(15, 23, 42, 0.35)' }}>
                 <button
                   type="button"
-                  onClick={() => setCoordsOpen((v) => !v)}
+                  onClick={() => setCoordsOpen((v) => { const n = !v; localStorage.setItem('noc_sec_node_coords', n ? '1' : '0'); return n })}
                   style={{ width: '100%', background: 'transparent', border: 'none', padding: '6px 8px', display: 'flex', alignItems: 'center', gap: 6, color: '#94a3b8', fontSize: 11, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
                 >
                   <span style={{ fontSize: 9 }}>{coordsOpen ? '▾' : '▸'}</span>
@@ -659,7 +660,7 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
         <div style={{ marginTop: 10, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 6, background: 'rgba(15, 23, 42, 0.35)' }}>
           <button
             type="button"
-            onClick={() => setHubInvOpen((v) => !v)}
+            onClick={() => setHubInvOpen((v) => { const n = !v; localStorage.setItem('noc_sec_node_hub_inv', n ? '1' : '0'); return n })}
             style={{ width: '100%', background: 'transparent', border: 'none', padding: '7px 8px', display: 'flex', alignItems: 'center', gap: 6, color: '#38bdf8', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
           >
             <span style={{ fontSize: 9, color: '#94a3b8' }}>{hubInvOpen ? '▾' : '▸'}</span>
@@ -788,12 +789,16 @@ export function NodePanel({ node, maps, connectedLinksCount = 0, onClose, onChan
       )}
 
       {savedMsg && <div style={{ marginTop: 8, fontSize: 11, color: '#34d399', fontWeight: 600 }}>{savedMsg}</div>}
-      <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-        Salvar Alterações
-      </button>
-      <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-        Remover do Mapa
-      </button>
+      {canWrite && (
+        <>
+          <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Salvar Alterações
+          </button>
+          <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Remover do Mapa
+          </button>
+        </>
+      )}
       {coordPickerKind && (
         <CoordPickerModal
           title={label || 'Elemento'}

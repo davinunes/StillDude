@@ -48,6 +48,7 @@ interface Props {
   memberLinks: MemberLink[]
   onClose: () => void
   onChanged: () => void
+  canWrite?: boolean
 }
 
 const inputStyle: React.CSSProperties = {
@@ -68,7 +69,7 @@ function fmtBps(v: number): string {
   return `${Math.round(v)} bps`
 }
 
-export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
+export function LagPanel({ lag, memberLinks, onClose, onChanged, canWrite = true }: Props) {
   const [name, setName] = useState(lag.name)
   const [groupMode, setGroupMode] = useState<'lag' | 'ecmp'>(lag.group_mode === 'ecmp' ? 'ecmp' : 'lag')
   const [color, setColor] = useState(lag.color || '#a855f7')
@@ -318,12 +319,16 @@ export function LagPanel({ lag, memberLinks, onClose, onChanged }: Props) {
         </div>
       )}
 
-      <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#7e22ce', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-        Salvar LAG
-      </button>
-      <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-        Desfazer LAG
-      </button>
+      {canWrite && (
+        <>
+          <button onClick={save} style={{ marginTop: 14, width: '100%', background: '#7e22ce', color: '#fff', border: 'none', borderRadius: 6, padding: '8px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Salvar LAG
+          </button>
+          <button onClick={remove} style={{ marginTop: 8, width: '100%', background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 6, padding: '7px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Desfazer LAG
+          </button>
+        </>
+      )}
     </aside>
   )
 }

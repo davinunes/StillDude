@@ -163,6 +163,7 @@ type Cable struct {
 	DstRxDbm       *float64 `json:"dst_rx_dbm"`
 	DstTxDbm       *float64 `json:"dst_tx_dbm"`
 	OperStatus     string   `json:"oper_status"`
+	AlertOnDown    bool     `json:"alert_on_down"`
 }
 
 // Link conecta dois MapNodes com suporte a múltiplos cabos paralelos e curvas Bezier.
@@ -194,6 +195,7 @@ type Link struct {
 	DstRxDbm       *float64 `json:"dst_rx_dbm"`
 	DstTxDbm       *float64 `json:"dst_tx_dbm"`
 	OperStatus     string   `json:"oper_status"`
+	AlertOnDown    bool     `json:"alert_on_down"`
 	LagID          *int64   `json:"lag_id,omitempty"`
 	LagName        string   `json:"lag_name,omitempty"`
 	LagColor       string   `json:"lag_color,omitempty"`

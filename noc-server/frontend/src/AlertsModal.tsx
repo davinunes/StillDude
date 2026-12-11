@@ -137,7 +137,7 @@ export function AlertsModal({ onClose }: Props) {
         )}
 
         <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 8, lineHeight: 1.5 }}>
-          Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.ProbeName}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
+          Variáveis: <code>{'{{.DeviceName}}'}</code>, <code>{'{{.DeviceIP}}'}</code>, <code>{'{{.ProbeName}}'}</code>, <code>{'{{.Status}}'}</code>, <code>{'{{.Emoji}}'}</code>, <code>{'{{.Downtime}}'}</code>, <code>{'{{.NotesList}}'}</code> (lista de notas), <code>{'{{.TechnicalNotes}}'}</code> (notas/detalhes técnicos), <code>{'{{.Notes}}'}</code>, <code>{'{{.Message}}'}</code>
         </div>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 11.5, cursor: 'pointer', color: '#e2e8f0' }}>

@@ -7,6 +7,7 @@ export interface SshSessionItem {
   key: string
   deviceId: number
   deviceName: string
+  protocol?: 'ssh' | 'telnet'
 }
 
 interface Props {
@@ -58,7 +59,8 @@ function SshSessionPane({
     termRef.current = term
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${proto}//${window.location.host}/api/devices/${session.deviceId}/ssh-ws`)
+    const wsPath = (session.protocol || 'ssh') === 'telnet' ? 'telnet-ws' : 'ssh-ws'
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/devices/${session.deviceId}/${wsPath}`)
 
     ws.onopen = () => onStatusChange(session.key, 'Conectado')
     ws.onclose = () => {
@@ -125,6 +127,7 @@ function SshSessionPane({
 export function SshTerminalModal({ username, sessions, activeKey, onSelectSession, onCloseSession, onCloseAll }: Props) {
   const storageKey = username ? `noc_ssh_size:${username}` : 'noc_ssh_size'
   const [maximized, setMaximized] = useState(false)
+  const [minimized, setMinimized] = useState(false)
   const [statuses, setStatuses] = useState<Record<string, string>>({})
   const [size, setSize] = useState<{ width: number; height: number }>(() => {
     try {
@@ -226,7 +229,24 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
   return (
     <div
       style={
-        maximized
+        minimized
+          ? {
+              position: 'fixed',
+              bottom: 16,
+              left: 16,
+              zIndex: 140,
+              background: '#0b1220',
+              border: '1px solid #334155',
+              borderRadius: 8,
+              padding: '6px 10px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              boxShadow: '0 10px 28px rgba(0,0,0,0.65)',
+              color: '#e2e8f0',
+              fontSize: 12
+            }
+          : maximized
           ? {
               position: 'fixed',
               inset: 8,
@@ -275,7 +295,9 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
         }}
       >
         <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <strong style={{ color: '#86efac' }}>💻 SSH Web</strong>
+          <strong style={{ color: (activeSession.protocol || 'ssh') === 'telnet' ? '#fde047' : '#86efac' }}>
+            {(activeSession.protocol || 'ssh') === 'telnet' ? '📟 Telnet Web' : '💻 SSH Web'}
+          </strong>
           <span style={{ color: '#e2e8f0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             — {activeSession.deviceName}
           </span>
@@ -286,24 +308,42 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }} onMouseDown={(e) => e.stopPropagation()}>
           <button
             type="button"
-            onClick={() => setMaximized((v) => !v)}
-            title={maximized ? 'Restaurar tamanho' : 'Maximizar na tela'}
+            onClick={() => setMinimized((v) => !v)}
+            title={minimized ? 'Restaurar terminal' : 'Minimizar terminal'}
             style={{
               background: '#1e293b',
               border: '1px solid #334155',
               borderRadius: 5,
-              color: '#38bdf8',
+              color: '#cbd5e1',
               cursor: 'pointer',
               padding: '2px 8px',
               fontSize: 12
             }}
           >
-            {maximized ? '🗗 Restaurar' : '⛶ Maximizar'}
+            {minimized ? '🗖 Restaurar' : '─'}
           </button>
+          {!minimized && (
+            <button
+              type="button"
+              onClick={() => setMaximized((v) => !v)}
+              title={maximized ? 'Restaurar tamanho' : 'Maximizar na tela'}
+              style={{
+                background: '#1e293b',
+                border: '1px solid #334155',
+                borderRadius: 5,
+                color: '#38bdf8',
+                cursor: 'pointer',
+                padding: '2px 8px',
+                fontSize: 12
+              }}
+            >
+              {maximized ? '🗗 Restaurar' : '⛶ Maximizar'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onCloseAll}
-            title="Fechar todas as sessões SSH"
+            title="Fechar todas as sessões de terminal"
             style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 15, padding: '0 4px' }}
           >
             ✕
@@ -311,7 +351,7 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
         </div>
       </div>
 
-      {(maximized || sessions.length > 1) && (
+      {!minimized && (maximized || sessions.length > 1) && (
         <div
           style={{
             display: 'flex',
@@ -378,18 +418,20 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
         </div>
       )}
 
-      {sessions.map((s) => (
-        <SshSessionPane
-          key={s.key}
-          session={s}
-          active={s.key === activeSession.key}
-          maximized={maximized}
-          sizeKey={`${size.width}x${size.height}`}
-          onStatusChange={(k, st) => setStatuses((prev) => ({ ...prev, [k]: st }))}
-        />
-      ))}
+      <div style={{ flex: 1, minHeight: 0, display: minimized ? 'none' : 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {sessions.map((s) => (
+          <SshSessionPane
+            key={s.key}
+            session={s}
+            active={!minimized && s.key === activeSession.key}
+            maximized={maximized}
+            sizeKey={`${size.width}x${size.height}`}
+            onStatusChange={(k, st) => setStatuses((prev) => ({ ...prev, [k]: st }))}
+          />
+        ))}
+      </div>
 
-      {!maximized && (
+      {!maximized && !minimized && (
         <div
           onMouseDown={startResize}
           title="Arraste para redimensionar o terminal"

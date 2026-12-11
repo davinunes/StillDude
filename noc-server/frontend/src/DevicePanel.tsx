@@ -67,10 +67,11 @@ interface DeviceProbe {
 
 interface Props {
   deviceId: number
+  canWrite?: boolean
   canAccessVault?: boolean
   onClose: () => void
   onSaved: () => void
-  onOpenSSH: (devId: number, devName: string) => void
+  onOpenSSH: (devId: number, devName: string, protocol?: 'ssh' | 'telnet') => void
   onOpenWinbox?: (devId: number, devName: string, ip: string) => void
   onOpenBrowser?: (devId: number, devName: string, ip: string) => void
   onOpenSnmpWalk?: (devId: number, devName: string, ip: string) => void
@@ -102,20 +103,33 @@ function CollapsibleSection({
   color = '#38bdf8',
   badge,
   defaultOpen = false,
+  storageKey,
   children
 }: {
   title: string
   color?: string
   badge?: string
   defaultOpen?: boolean
+  storageKey?: string
   children: React.ReactNode
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = useState<boolean>(() => {
+    if (storageKey) {
+      const saved = localStorage.getItem(`noc_sec_${storageKey}`)
+      if (saved === '1') return true
+      if (saved === '0') return false
+    }
+    return defaultOpen
+  })
   return (
     <div style={{ marginTop: 10, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 7, background: 'rgba(15, 23, 42, 0.35)' }}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen((v) => {
+          const next = !v
+          if (storageKey) localStorage.setItem(`noc_sec_${storageKey}`, next ? '1' : '0')
+          return next
+        })}
         style={{
           width: '100%',
           background: 'transparent',
@@ -148,7 +162,7 @@ function CollapsibleSection({
   )
 }
 
-export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk, onOpenBgpScan, onOpenOnuScan }: Props) {
+export function DevicePanel({ deviceId, canWrite = true, canAccessVault = true, onClose, onSaved, onOpenSSH, onOpenWinbox, onOpenBrowser, onOpenSnmpWalk, onOpenBgpScan, onOpenOnuScan }: Props) {
   const [dev, setDev] = useState<DeviceDetail | null>(null)
   const [coordPickerOpen, setCoordPickerOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<'props' | 'alarms'>('props')
@@ -398,9 +412,14 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
           </button>
         )}
         {canAccessVault && (
-          <button onClick={() => onOpenSSH(dev.id, dev.name)} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
-            SSH Web
-          </button>
+          <>
+            <button onClick={() => onOpenSSH(dev.id, dev.name, 'ssh')} style={{ background: '#14532d', color: '#86efac', border: '1px solid #166534', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+              SSH Web
+            </button>
+            <button onClick={() => onOpenSSH(dev.id, dev.name, 'telnet')} style={{ background: '#422006', color: '#fde047', border: '1px solid #a16207', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+              Telnet Web
+            </button>
+          </>
         )}
         {canAccessVault && onOpenWinbox && (
           <button onClick={() => onOpenWinbox(dev.id, dev.name, dev.primary_ip)} style={{ background: '#1e3a8a', color: '#93c5fd', border: '1px solid #1d4ed8', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
@@ -409,18 +428,9 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         )}
         {onOpenBrowser && (
           <button onClick={() => onOpenBrowser(dev.id, dev.name, dev.primary_ip)} style={{ background: '#164e63', color: '#67e8f9', border: '1px solid #0891b2', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
-            🌐 Web (Sidecar)
+            🌐 Web (Remoto)
           </button>
         )}
-        <a
-          href={`/_dp/${dev.id}/`}
-          target="_blank"
-          rel="noopener"
-          title="Abrir interface Web do equipamento via Proxy Reverso nativo do servidor"
-          style={{ background: '#064e3b', color: '#6ee7b7', border: '1px solid #059669', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none', fontWeight: 600 }}
-        >
-          🌐 Web (Proxy)
-        </a>
         <a href={`winbox://${dev.primary_ip}:${dev.winbox_port || 8291}`} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 5, padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}>
           Winbox Local
         </a>
@@ -488,7 +498,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         </div>
       )}
 
-      <CollapsibleSection title="📋 Identificação & Rede" color="#38bdf8" defaultOpen={true}>
+      <CollapsibleSection title="📋 Identificação & Rede" color="#38bdf8" defaultOpen={false} storageKey="dev_ident">
         <label style={labelStyle}>Nome</label>
         <input style={inputStyle} value={dev.name} onChange={(e) => setDev({ ...dev, name: e.target.value })} />
 
@@ -532,7 +542,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         <textarea rows={2} style={inputStyle} value={dev.notes} onChange={(e) => setDev({ ...dev, notes: e.target.value })} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="📡 Monitoramento & SNMP" color="#34d399" badge={dev.enabled ? 'Ativo' : 'Pausado'} defaultOpen={true}>
+      <CollapsibleSection title="📡 Monitoramento & SNMP" color="#34d399" badge={dev.enabled ? 'Ativo' : 'Pausado'} defaultOpen={false} storageKey="dev_snmp">
         <div style={{ display: 'flex', gap: 14, marginTop: 8, fontSize: 11 }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
             <input type="checkbox" checked={dev.enabled ?? true} onChange={(e) => setDev({ ...dev, enabled: e.target.checked })} />
@@ -591,7 +601,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="🧪 Serviços / Probes" color="#38bdf8" badge={String(devProbes.length)} defaultOpen={true}>
+      <CollapsibleSection title="🧪 Serviços / Probes" color="#38bdf8" badge={String(devProbes.length)} defaultOpen={false} storageKey="dev_probes">
         {serviceTemplates.length > 0 && (
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
             <select style={{ ...inputStyle, flex: 1 }} value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value ? Number(e.target.value) : '')}>
@@ -719,17 +729,9 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         })}
       </CollapsibleSection>
 
-      <CollapsibleSection title="🏷 Hardware, Portas & Localização" color="#cbd5e1" defaultOpen={false}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
-          <div>
-            <label style={labelStyle}>Nº de Série</label>
-            <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
-          </div>
-          <div>
-            <label style={labelStyle}>Localização / POP</label>
-            <input style={inputStyle} value={dev.location || ''} onChange={(e) => setDev({ ...dev, location: e.target.value })} placeholder="Rack / POP..." />
-          </div>
-        </div>
+      <CollapsibleSection title="📍 Localização & Mapa" color="#38bdf8" defaultOpen={false} storageKey="dev_loc">
+        <label style={labelStyle}>Localização / POP</label>
+        <input style={inputStyle} value={dev.location || ''} onChange={(e) => setDev({ ...dev, location: e.target.value })} placeholder="Rack / POP..." />
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div>
@@ -851,6 +853,11 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
             <option key={ten.id} value={ten.id}>{ten.name}</option>
           ))}
         </select>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="🖥️ Hardware & Portas" color="#cbd5e1" defaultOpen={false} storageKey="dev_hw">
+        <label style={labelStyle}>Nº de Série</label>
+        <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
           <div><label style={labelStyle}>Porta SSH</label><input type="number" style={inputStyle} value={dev.ssh_port} onChange={(e) => setDev({ ...dev, ssh_port: Number(e.target.value) })} /></div>
@@ -864,6 +871,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
         color="#fbbf24"
         badge={dev.alert_mode === 'disabled' ? 'Silenciado' : dev.alert_mode === 'custom' ? `Custom (${alertChannelIds.length})` : 'Herdar'}
         defaultOpen={false}
+        storageKey="dev_alerts"
       >
         <label style={labelStyle}>Regra de Disparo deste Dispositivo</label>
         <select
@@ -907,6 +915,7 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
           color="#93c5fd"
           badge={hasPass || hasKey || sshKeyId > 0 ? 'Configurado' : undefined}
           defaultOpen={false}
+          storageKey="dev_vault"
         >
           <label style={labelStyle}>Usuário</label>
           <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" />
@@ -938,26 +947,28 @@ export function DevicePanel({ deviceId, canAccessVault = true, onClose, onSaved,
 
       {msg && <div style={{ marginTop: 8, fontSize: 11, color: msg.includes('Erro') ? '#f87171' : '#34d399' }}>{msg}</div>}
 
-      <button
-        onClick={save}
-        disabled={saving}
-        style={{
-          marginTop: 12,
-          width: '100%',
-          background: '#1d4ed8',
-          color: '#fff',
-          border: 'none',
-          borderRadius: 6,
-          padding: '8px 12px',
-          fontSize: 12,
-          fontWeight: 600,
-          cursor: 'pointer'
-        }}
-      >
-        {saving ? 'Salvando...' : 'Salvar Alterações'}
-      </button>
+      {canWrite && (
+        <button
+          onClick={save}
+          disabled={saving}
+          style={{
+            marginTop: 12,
+            width: '100%',
+            background: '#1d4ed8',
+            color: '#fff',
+            border: 'none',
+            borderRadius: 6,
+            padding: '8px 12px',
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: 'pointer'
+          }}
+        >
+          {saving ? 'Salvando...' : 'Salvar Alterações'}
+        </button>
+      )}
 
-      <CollapsibleSection title="📝 Notas & Histórico" color="#94a3b8" defaultOpen={false}>
+      <CollapsibleSection title="📝 Notas & Histórico" color="#94a3b8" defaultOpen={false} storageKey="dev_notes">
         <NotesBox entityType="device" entityId={dev.id} />
       </CollapsibleSection>
         </>

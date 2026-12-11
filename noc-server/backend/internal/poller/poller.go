@@ -46,6 +46,9 @@ type linkTarget struct {
 	ddmEnabled     bool
 	ddmVendor      string
 	isDstDDMOnly   bool
+	alertOnDown    bool
+	alertedDown    bool
+	downSince      int64
 }
 
 // Manager coordena a coleta assíncrona de ICMP/TCP, SNMP (64-bit/32-bit) e compactação de séries temporais.
@@ -307,9 +310,32 @@ func probeReachability(ctx context.Context, ip string, sshPort, webPort int) (bo
 	return false, 0
 }
 
+func (m *Manager) checkLinkAlert(lt linkTarget, operStatus string) {
+	if !lt.alertOnDown || lt.linkID <= 0 || lt.masterDeviceID <= 0 || lt.isDstDDMOnly {
+		return
+	}
+	ifName := strings.TrimSpace(lt.ifName)
+	if ifName == "" {
+		ifName = fmt.Sprintf("Cabo #%d", lt.linkID)
+	}
+	now := time.Now().Unix()
+	if operStatus == "down" && !lt.alertedDown {
+		_, _ = m.store.Noc.Exec(`UPDATE cables SET alerted_down = 1, down_since = ? WHERE id = ?`, now, lt.linkID)
+		m.notifyAlert(lt.masterDeviceID, "Cabo "+ifName, "down", "", fmt.Sprintf("ALERTA DE CABO: Interface %s está DOWN", ifName))
+	} else if operStatus == "up" && lt.alertedDown {
+		downtime := ""
+		if lt.downSince > 0 {
+			downtime = formatDurationS(now - lt.downSince)
+		}
+		_, _ = m.store.Noc.Exec(`UPDATE cables SET alerted_down = 0, down_since = 0 WHERE id = ?`, lt.linkID)
+		m.notifyAlert(lt.masterDeviceID, "Cabo "+ifName, "up", downtime, fmt.Sprintf("Cabo/Interface %s voltou a operar (UP)", ifName))
+	}
+}
+
 func (m *Manager) pollLinks(ctx context.Context) {
 	rows, err := m.store.Noc.Query(`
 		SELECT c.id, c.master_device_id, c.src_if_index, COALESCE(c.src_if_name, ''), COALESCE(c.link_type, 'fiber'), LOWER(COALESCE(d.device_type, '')), c.ddm_enabled, COALESCE(c.ddm_vendor, 'auto'), 0,
+		       COALESCE(c.alert_on_down, 0), COALESCE(c.alerted_down, 0), COALESCE(c.down_since, 0),
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM cables c
@@ -318,6 +344,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		WHERE c.master_device_id IS NOT NULL AND c.src_if_index > 0 AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
 		SELECT c.id, c.slave_device_id, c.dst_if_index, COALESCE(c.dst_if_name, ''), COALESCE(c.link_type, 'fiber'), LOWER(COALESCE(d.device_type, '')), c.dst_ddm_enabled, COALESCE(c.dst_ddm_vendor, 'auto'), 1,
+		       0, 0, 0,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM cables c
@@ -326,6 +353,7 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		WHERE c.dst_ddm_enabled = 1 AND c.slave_device_id IS NOT NULL AND (c.dst_if_index > 0 OR TRIM(COALESCE(c.dst_if_name, '')) != '') AND d.primary_ip != '' AND d.primary_ip != '0.0.0.0'
 		UNION ALL
 		SELECT -lg.id, lg.master_device_id, lg.if_index, COALESCE(lg.if_name, ''), 'lag', LOWER(COALESCE(d.device_type, '')), 0, 'auto', 0,
+		       0, 0, 0,
 		       d.primary_ip, d.status,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM lags lg
@@ -342,15 +370,19 @@ func (m *Manager) pollLinks(ctx context.Context) {
 
 	for rows.Next() {
 		var lt linkTarget
-		var ddmInt, dstOnlyInt int
+		var ddmInt, dstOnlyInt, alertOnInt, alertedInt int
+		var downSince int64
 		var ip, status, version string
 		var commEnc []byte
 		var port int
-		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &lt.linkType, &lt.devType, &ddmInt, &lt.ddmVendor, &dstOnlyInt, &ip, &status, &version, &commEnc, &port); err != nil {
+		if err := rows.Scan(&lt.linkID, &lt.masterDeviceID, &lt.ifIndex, &lt.ifName, &lt.linkType, &lt.devType, &ddmInt, &lt.ddmVendor, &dstOnlyInt, &alertOnInt, &alertedInt, &downSince, &ip, &status, &version, &commEnc, &port); err != nil {
 			continue
 		}
 		lt.ddmEnabled = ddmInt == 1
 		lt.isDstDDMOnly = dstOnlyInt == 1
+		lt.alertOnDown = alertOnInt == 1
+		lt.alertedDown = alertedInt == 1
+		lt.downSince = downSince
 		if _, ok := targets[lt.masterDeviceID]; !ok {
 			comm := "public"
 			if len(commEnc) > 0 {
@@ -544,6 +576,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 			} else {
 				_, _ = m.store.Noc.Exec(`UPDATE cables SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
 			}
+			m.checkLinkAlert(lt, operStatus)
 			if rxDbm != nil || txDbm != nil {
 				_, _ = m.store.Noc.Exec(`UPDATE cables SET rx_dbm = ?, tx_dbm = ? WHERE id = ?`, rxDbm, txDbm, lt.linkID)
 				if saveDDMMetrics {
@@ -611,6 +644,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 		if !hasPrev {
 			if lt.linkID > 0 {
 				_, _ = m.store.Noc.Exec(`UPDATE cables SET oper_status = ? WHERE id = ?`, operStatus, lt.linkID)
+				m.checkLinkAlert(lt, operStatus)
 			}
 			continue
 		}
@@ -628,6 +662,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 				`UPDATE cables SET rx_bps = ?, tx_bps = ?, oper_status = ? WHERE id = ?`,
 				rxBps, txBps, operStatus, lt.linkID,
 			)
+			m.checkLinkAlert(lt, operStatus)
 			_, _ = m.store.Metrics.Exec(
 				`INSERT OR REPLACE INTO metrics_raw (source_type, source_id, ts, val) VALUES ('link_rx', ?, ?, ?), ('link_tx', ?, ?, ?)`,
 				lt.linkID, ts, rxBps, lt.linkID, ts, txBps,

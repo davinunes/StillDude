@@ -102,6 +102,11 @@ func Open(dataDir string) (*Store, error) {
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN cable_id INTEGER REFERENCES cables(id) ON DELETE CASCADE`)
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN lag_id INTEGER REFERENCES lags(id) ON DELETE CASCADE`)
 	_, _ = nocDB.Exec(`ALTER TABLE map_nodes ADD COLUMN chart_hours INTEGER NOT NULL DEFAULT 6`)
+	_, _ = nocDB.Exec(`ALTER TABLE cables ADD COLUMN alert_on_down INTEGER NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`ALTER TABLE cables ADD COLUMN alerted_down INTEGER NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`ALTER TABLE cables ADD COLUMN down_since INTEGER NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`ALTER TABLE links ADD COLUMN alert_on_down INTEGER NOT NULL DEFAULT 0`)
+	_, _ = nocDB.Exec(`CREATE TABLE IF NOT EXISTS terminal_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER NOT NULL, device_name TEXT NOT NULL DEFAULT '', device_ip TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL DEFAULT 'ssh', username TEXT NOT NULL DEFAULT '', started_by TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0, file_path TEXT NOT NULL DEFAULT '', size_bytes INTEGER NOT NULL DEFAULT 0, compressed INTEGER NOT NULL DEFAULT 0)`)
 	// Migração automática e idempotente: promove links legados para cabos globais mantendo os mesmos IDs (preserva metrics.db)
 	_, _ = nocDB.Exec(`INSERT OR IGNORE INTO cables (id, master_device_id, slave_device_id, src_if_index, src_if_name, dst_if_name, link_type, speed_mbps, ddm_enabled, ddm_vendor, rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at)
 		SELECT id, master_device_id, slave_device_id, src_if_index, COALESCE(src_if_name, ''), COALESCE(dst_if_name, ''), link_type, speed_mbps, ddm_enabled, COALESCE(ddm_vendor, 'auto'), rx_bps, tx_bps, rx_dbm, tx_dbm, oper_status, created_at
