@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SearchSelect } from './SearchSelect'
 
 interface RackItem {
   id: number
@@ -85,6 +86,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
   const [slotUHeight, setSlotUHeight] = useState<number>(0)
   const [slotColor, setSlotColor] = useState('#1e3a8a')
   const [slotErr, setSlotErr] = useState<string | null>(null)
+  const [rackScope, setRackScope] = useState<'map' | 'all'>('map')
 
   const loadRacks = () => {
     fetch('/api/racks')
@@ -330,7 +332,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
   }
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', background: 'var(--noc-canvas, #070914)', color: 'var(--noc-text, #e2e8f0)' }}>
+    <div style={{ width: '100%', height: '100%', display: 'flex', background: 'var(--noc-canvas, #070914)', color: 'var(--noc-text, #e2e8f0)', paddingTop: 42, boxSizing: 'border-box' }}>
       <div style={{ width: 270, borderRight: '1px solid var(--noc-border, #1e293b)', background: 'var(--noc-panel, #0b1220)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 13.5, color: '#38bdf8' }}>🗄️ Camada de Racks</strong>
@@ -341,6 +343,41 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
             title="Gerenciar Fabricantes, Modelos e Módulos"
           >
             🏭 Catálogo
+          </button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => setRackScope('map')}
+            style={{
+              background: rackScope === 'map' ? 'rgba(56,189,248,0.18)' : 'var(--noc-input, #0f172a)',
+              color: rackScope === 'map' ? '#38bdf8' : '#94a3b8',
+              border: `1px solid ${rackScope === 'map' ? '#38bdf8' : '#334155'}`,
+              borderRadius: 5,
+              padding: '4px 6px',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            Neste Mapa
+          </button>
+          <button
+            type="button"
+            onClick={() => setRackScope('all')}
+            style={{
+              background: rackScope === 'all' ? 'rgba(56,189,248,0.18)' : 'var(--noc-input, #0f172a)',
+              color: rackScope === 'all' ? '#38bdf8' : '#94a3b8',
+              border: `1px solid ${rackScope === 'all' ? '#38bdf8' : '#334155'}`,
+              borderRadius: 5,
+              padding: '4px 6px',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            Todos ({racks.length})
           </button>
         </div>
 
@@ -381,7 +418,9 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-          {racks.map((rk) => {
+          {racks
+            .filter((rk) => rackScope === 'all' || activeMapId == null || rk.map_id == null || rk.map_id === activeMapId)
+            .map((rk) => {
             const sel = rk.id === selectedRackId
             return (
               <div
@@ -464,11 +503,15 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
             </strong>
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <label style={{ fontSize: 11, color: '#94a3b8' }}>Dispositivo do Inventário</label>
-              <select
-                style={inp}
+              <SearchSelect
                 value={slotDevId}
-                onChange={(e) => {
-                  const did = e.target.value ? Number(e.target.value) : ''
+                placeholder="Pesquisar dispositivo por nome ou IP..."
+                options={[
+                  { value: '', label: '-- Item avulso (sem device) --' },
+                  ...devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))
+                ]}
+                onChange={(val) => {
+                  const did = val ? Number(val) : ''
                   setSlotDevId(did)
                   if (did) {
                     const d = devices.find((x) => x.id === did)
@@ -476,12 +519,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                     setSlotUHeight(m?.u_height || 1)
                   }
                 }}
-              >
-                <option value="">-- Item avulso (sem device) --</option>
-                {devices.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name} ({d.primary_ip})</option>
-                ))}
-              </select>
+              />
 
               {!slotDevId && (
                 <>

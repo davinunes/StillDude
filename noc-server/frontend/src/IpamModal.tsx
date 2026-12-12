@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FloatingModal } from './FloatingModal'
 
 interface PrefixItem {
@@ -39,6 +39,20 @@ interface PrefixHostsResp {
   grid?: string[]
 }
 
+interface DeviceCardDetail {
+  id: number
+  name: string
+  primary_ip: string
+  device_type: string
+  vendor: string
+  model: string
+  location: string
+  notes: string
+  status: string
+  latency_ms: number
+  packet_loss: number
+}
+
 interface Props {
   canWrite: boolean
   onOpenDevice: (deviceId: number) => void
@@ -56,6 +70,48 @@ const inp: React.CSSProperties = {
   fontSize: 12
 }
 
+function parseCidrBigInt(cidr: string, family: number): { net: bigint; bits: number; maxBits: number } | null {
+  const [ipStr, bitsStr] = cidr.split('/')
+  const bits = Number(bitsStr)
+  if (!ipStr || Number.isNaN(bits)) return null
+  if (family === 4) {
+    const parts = ipStr.split('.').map(Number)
+    if (parts.length !== 4 || parts.some((x) => Number.isNaN(x) || x < 0 || x > 255)) return null
+    let val = 0n
+    for (const p of parts) val = (val << 8n) | BigInt(p)
+    const mask = bits === 0 ? 0n : (~0n << BigInt(32 - bits)) & 0xffffffffn
+    return { net: val & mask, bits, maxBits: 32 }
+  }
+  const halves = ipStr.split('::')
+  if (halves.length > 2) return null
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : []
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : []
+  const missing = 8 - (left.length + right.length)
+  if (missing < 0) return null
+  const full = [...left, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...right]
+  if (full.length !== 8) return null
+  let val = 0n
+  for (const seg of full) {
+    const n = parseInt(seg, 16)
+    if (Number.isNaN(n) || n < 0 || n > 0xffff) return null
+    val = (val << 16n) | BigInt(n)
+  }
+  const allOnes = (1n << 128n) - 1n
+  const mask = bits === 0 ? 0n : (allOnes << BigInt(128 - bits)) & allOnes
+  return { net: val & mask, bits, maxBits: 128 }
+}
+
+function cidrContains(parent: { net: bigint; bits: number; maxBits: number }, child: { net: bigint; bits: number; maxBits: number }): boolean {
+  if (parent.maxBits !== child.maxBits || parent.bits >= child.bits) return false
+  const shift = BigInt(parent.maxBits - parent.bits)
+  return (parent.net >> shift) === (child.net >> shift)
+}
+
+interface TreeNode {
+  item: PrefixItem
+  children: TreeNode[]
+}
+
 export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const [prefixes, setPrefixes] = useState<PrefixItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -63,6 +119,8 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const [familyFilter, setFamilyFilter] = useState<'all' | '4' | '6'>('all')
   const [search, setSearch] = useState('')
   const [checkedIds, setCheckedIds] = useState<number[]>([])
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
+  const [collapsedNodes, setCollapsedNodes] = useState<Record<number, boolean>>({})
 
   const [newNet, setNewNet] = useState('Core')
   const [newCidr, setNewCidr] = useState('')
@@ -70,7 +128,26 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const [newDesc, setNewDesc] = useState('')
 
   const [addrModal, setAddrModal] = useState<{ ip: string; hostname: string; description: string; status: string; id?: number } | null>(null)
+  const [deviceCard, setDeviceCard] = useState<DeviceCardDetail | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+
+  const gridWrapRef = useRef<HTMLDivElement>(null)
+  const [gridCols, setGridCols] = useState(16)
+
+  useEffect(() => {
+    const el = gridWrapRef.current
+    if (!el) return
+    const updateCols = () => {
+      const w = el.clientWidth
+      if (w > 120) {
+        setGridCols(Math.max(4, Math.floor((w - 22) / 37)))
+      }
+    }
+    updateCols()
+    const ro = new ResizeObserver(updateCols)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [detail?.prefix_id])
 
   const loadPrefixes = () => {
     fetch('/api/ipam/prefixes')
@@ -100,8 +177,20 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   }, [])
 
   useEffect(() => {
-    if (selectedId != null) loadHosts(selectedId)
+    if (selectedId != null) {
+      setDeviceCard(null)
+      loadHosts(selectedId)
+    }
   }, [selectedId])
+
+  const openDeviceCard = (devId: number) => {
+    fetch(`/api/devices/${devId}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.id) setDeviceCard(d)
+      })
+      .catch(() => {})
+  }
 
   const createPrefix = () => {
     if (!newCidr.trim()) return
@@ -191,16 +280,151 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   }
 
   const q = search.trim().toLowerCase()
-  const filteredPrefixes = prefixes.filter((p) => {
-    if (familyFilter === '4' && p.family !== 4) return false
-    if (familyFilter === '6' && p.family !== 6) return false
-    if (!q) return true
-    return `${p.cidr} ${p.network_name} ${p.description} vlan${p.vlan_id}`.toLowerCase().includes(q)
-  })
+  const filteredPrefixes = useMemo(() => {
+    return prefixes.filter((p) => {
+      if (familyFilter === '4' && p.family !== 4) return false
+      if (familyFilter === '6' && p.family !== 6) return false
+      if (!q) return true
+      return `${p.cidr} ${p.network_name} ${p.description} vlan${p.vlan_id}`.toLowerCase().includes(q)
+    })
+  }, [prefixes, familyFilter, q])
+
+  const folderTrees = useMemo(() => {
+    const byFolder = new Map<string, PrefixItem[]>()
+    for (const p of filteredPrefixes) {
+      const folder = p.network_name || 'Default'
+      const arr = byFolder.get(folder) || []
+      arr.push(p)
+      byFolder.set(folder, arr)
+    }
+
+    const result: { folder: string; roots: TreeNode[] }[] = []
+    for (const [folder, items] of byFolder.entries()) {
+      const parsed = new Map<number, { net: bigint; bits: number; maxBits: number } | null>()
+      for (const it of items) parsed.set(it.id, parseCidrBigInt(it.cidr, it.family))
+
+      const nodeMap = new Map<number, TreeNode>()
+      for (const it of items) nodeMap.set(it.id, { item: it, children: [] })
+
+      const roots: TreeNode[] = []
+      for (const it of items) {
+        const myP = parsed.get(it.id)
+        let bestParent: PrefixItem | null = null
+        let bestBits = -1
+        if (myP) {
+          for (const cand of items) {
+            if (cand.id === it.id) continue
+            const cp = parsed.get(cand.id)
+            if (cp && cidrContains(cp, myP) && cp.bits > bestBits) {
+              bestBits = cp.bits
+              bestParent = cand
+            }
+          }
+        }
+        const node = nodeMap.get(it.id)!
+        if (bestParent) {
+          nodeMap.get(bestParent.id)!.children.push(node)
+        } else {
+          roots.push(node)
+        }
+      }
+      result.push({ folder, roots })
+    }
+    return result.sort((a, b) => a.folder.localeCompare(b.folder))
+  }, [filteredPrefixes])
 
   const hostMap = new Map<string, HostItem>()
   if (detail?.hosts) {
     for (const h of detail.hosts) hostMap.set(h.ip, h)
+  }
+
+  const renderTreeNode = (node: TreeNode, depth: number) => {
+    const p = node.item
+    const sel = p.id === selectedId
+    const chk = checkedIds.includes(p.id)
+    const hasChildren = node.children.length > 0
+    const isCollapsed = Boolean(collapsedNodes[p.id])
+
+    return (
+      <div key={p.id}>
+        <div
+          onClick={() => setSelectedId(p.id)}
+          style={{
+            marginLeft: depth * 14,
+            padding: '6px 8px',
+            borderRadius: 6,
+            cursor: 'pointer',
+            background: sel ? 'rgba(56, 189, 248, 0.16)' : 'var(--noc-input, #0f172a)',
+            border: `1px solid ${sel ? '#38bdf8' : 'var(--noc-border, #1e293b)'}`,
+            marginBottom: 4
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+              {hasChildren ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setCollapsedNodes((prev) => ({ ...prev, [p.id]: !prev[p.id] }))
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0, fontSize: 10, width: 12 }}
+                >
+                  {isCollapsed ? '▸' : '▾'}
+                </button>
+              ) : (
+                <span style={{ width: 12, textAlign: 'center', fontSize: 10, color: '#475569' }}>{depth > 0 ? '└' : '•'}</span>
+              )}
+              {canWrite && (
+                <input
+                  type="checkbox"
+                  checked={chk}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    setCheckedIds((prev) => (e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id)))
+                  }}
+                  title="Selecionar para sumarização"
+                />
+              )}
+              <strong style={{ fontSize: 12, fontFamily: 'JetBrains Mono, monospace', color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {p.cidr}
+              </strong>
+            </div>
+            <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: p.family === 6 ? '#3b0764' : '#0c4a6e', color: p.family === 6 ? '#d8b4fe' : '#7dd3fc', fontWeight: 700, flexShrink: 0 }}>
+              v{p.family}
+            </span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: '#94a3b8', marginTop: 3, paddingLeft: 17 }}>
+            <span>{p.vlan_id > 0 ? `VLAN ${p.vlan_id}` : p.description || (hasChildren ? `${node.children.length} sub-rede(s)` : 'Sub-rede')}</span>
+            <span style={{ color: p.used_count > 0 ? '#4ade80' : '#64748b', fontWeight: 600 }}>
+              {p.used_count} / {p.total_hosts}
+            </span>
+          </div>
+          {canWrite && sel && (
+            <div style={{ display: 'flex', gap: 6, marginTop: 5, paddingLeft: 17 }} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => splitPrefix(p)}
+                style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 4, padding: '2px 7px', fontSize: 10, cursor: 'pointer' }}
+              >
+                ✂️ Dividir
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!window.confirm(`Excluir prefixo ${p.cidr}?`)) return
+                  fetch(`/api/ipam/prefixes/${p.id}`, { method: 'DELETE' }).then(loadPrefixes)
+                }}
+                style={{ background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 4, padding: '2px 7px', fontSize: 10, cursor: 'pointer' }}
+              >
+                🗑
+              </button>
+            </div>
+          )}
+        </div>
+        {hasChildren && !isCollapsed && node.children.map((ch) => renderTreeNode(ch, depth + 1))}
+      </div>
+    )
   }
 
   return (
@@ -215,16 +439,16 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       initialMaximized={true}
       onClose={onClose}
     >
-      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '360px 1fr', gap: 14 }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '350px 1fr', gap: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: '1px solid var(--noc-border, #1e293b)', paddingRight: 12, gap: 8 }}>
           {canWrite && (
             <div style={{ padding: 10, borderRadius: 8, background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ fontWeight: 700, fontSize: 11.5, color: '#38bdf8' }}>+ Cadastrar Rede / Prefixo</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 6 }}>
-                <input style={inp} placeholder="Rede / VRF (ex: Core)" value={newNet} onChange={(e) => setNewNet(e.target.value)} />
+                <input style={inp} placeholder="Rede / Pasta (ex: IP · Públicos)" value={newNet} onChange={(e) => setNewNet(e.target.value)} />
                 <input type="number" min={0} style={inp} placeholder="VLAN" value={newVlan || ''} onChange={(e) => setNewVlan(Number(e.target.value) || 0)} />
               </div>
-              <input style={inp} placeholder="CIDR (ex: 10.10.0.0/24 ou 2804:1234::/48)" value={newCidr} onChange={(e) => setNewCidr(e.target.value)} />
+              <input style={inp} placeholder="CIDR (ex: 45.185.112.0/22 ou 2804:1234::/48)" value={newCidr} onChange={(e) => setNewCidr(e.target.value)} />
               <div style={{ display: 'flex', gap: 6 }}>
                 <input style={{ ...inp, flex: 1 }} placeholder="Descrição (opcional)" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
                 <button type="button" onClick={createPrefix} style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontWeight: 600, cursor: 'pointer' }}>
@@ -255,73 +479,38 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
             </button>
           )}
 
-          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {filteredPrefixes.map((p) => {
-              const sel = p.id === selectedId
-              const chk = checkedIds.includes(p.id)
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {folderTrees.map(({ folder, roots }) => {
+              const fCollapsed = Boolean(collapsedFolders[folder])
               return (
-                <div
-                  key={p.id}
-                  onClick={() => setSelectedId(p.id)}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: 7,
-                    cursor: 'pointer',
-                    background: sel ? 'rgba(56, 189, 248, 0.14)' : 'var(--noc-input, #0f172a)',
-                    border: `1px solid ${sel ? '#38bdf8' : 'var(--noc-border, #1e293b)'}`
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      {canWrite && (
-                        <input
-                          type="checkbox"
-                          checked={chk}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => {
-                            setCheckedIds((prev) => (e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id)))
-                          }}
-                          title="Selecionar para sumarização"
-                        />
-                      )}
-                      <strong style={{ fontSize: 12.5, fontFamily: 'JetBrains Mono, monospace', color: '#e2e8f0' }}>{p.cidr}</strong>
-                    </div>
-                    <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: p.family === 6 ? '#3b0764' : '#0c4a6e', color: p.family === 6 ? '#d8b4fe' : '#7dd3fc', fontWeight: 700 }}>
-                      IPv{p.family}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, color: '#94a3b8', marginTop: 4 }}>
-                    <span>{p.network_name}{p.vlan_id > 0 ? ` · VLAN ${p.vlan_id}` : ''}</span>
-                    <span style={{ color: p.used_count > 0 ? '#4ade80' : '#64748b', fontWeight: 600 }}>
-                      {p.used_count} / {p.total_hosts}
-                    </span>
-                  </div>
-                  {p.description && <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>{p.description}</div>}
-                  {canWrite && (
-                    <div style={{ display: 'flex', gap: 6, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => splitPrefix(p)}
-                        style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 4, padding: '2px 7px', fontSize: 10, cursor: 'pointer' }}
-                      >
-                        ✂️ Dividir
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!window.confirm(`Excluir prefixo ${p.cidr}?`)) return
-                          fetch(`/api/ipam/prefixes/${p.id}`, { method: 'DELETE' }).then(loadPrefixes)
-                        }}
-                        style={{ background: '#3f151d', color: '#fca5a5', border: '1px solid #7f1d1d', borderRadius: 4, padding: '2px 7px', fontSize: 10, cursor: 'pointer' }}
-                      >
-                        🗑
-                      </button>
-                    </div>
-                  )}
+                <div key={folder}>
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))}
+                    style={{
+                      width: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      padding: '4px 2px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      color: '#cbd5e1',
+                      fontWeight: 700,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      marginBottom: 4
+                    }}
+                  >
+                    <span style={{ fontSize: 10, color: '#94a3b8' }}>{fCollapsed ? '▸' : '▾'}</span>
+                    <span>📁 {folder}</span>
+                  </button>
+                  {!fCollapsed && roots.map((r) => renderTreeNode(r, 0))}
                 </div>
               )
             })}
-            {filteredPrefixes.length === 0 && (
+            {folderTrees.length === 0 && (
               <div style={{ padding: 18, textAlign: 'center', color: '#64748b', fontSize: 11.5 }}>
                 Nenhum prefixo encontrado.
               </div>
@@ -329,7 +518,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'auto', paddingRight: 4 }}>
+        <div ref={gridWrapRef} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'auto', paddingRight: 4 }}>
           {!detail ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13 }}>
               Selecione um prefixo à esquerda para visualizar a colmeia de endereços e hosts detectados.
@@ -354,6 +543,46 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                 )}
               </div>
 
+              {deviceCard && (
+                <div style={{ marginBottom: 14, padding: 12, borderRadius: 8, background: 'var(--noc-input, #0f172a)', border: '1px solid #38bdf8', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ width: 9, height: 9, borderRadius: '50%', background: deviceCard.status === 'up' ? '#22c55e' : '#ef4444' }} />
+                      <strong style={{ fontSize: 14, color: '#f8fafc' }}>{deviceCard.name}</strong>
+                      <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#38bdf8' }}>{deviceCard.primary_ip}</span>
+                      <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 4, background: deviceCard.status === 'up' ? '#14532d' : '#7f1d1d', color: '#fff', fontWeight: 700 }}>
+                        {deviceCard.status.toUpperCase()}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                      {[deviceCard.device_type, deviceCard.vendor, deviceCard.model, deviceCard.location ? `📍 ${deviceCard.location}` : '', deviceCard.latency_ms > 0 ? `${deviceCard.latency_ms.toFixed(1)} ms` : ''].filter(Boolean).join(' · ')}
+                    </div>
+                    {deviceCard.notes && (
+                      <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 4 }}>{deviceCard.notes}</div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenDevice(deviceCard.id)
+                        onClose()
+                      }}
+                      style={{ background: '#0284c7', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      ⚙️ Abrir Propriedades
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeviceCard(null)}
+                      style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 15 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 11, marginBottom: 12 }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#16a34a' }} /> Device UP</span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#dc2626' }} /> Device DOWN</span>
@@ -364,20 +593,19 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
               {detail.grid && detail.grid.length > 0 && (
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 8 }}>
-                    🐝 Colmeia de Endereços ({detail.grid.length} IPs)
+                    🐝 Colmeia de Endereços ({detail.grid.length} IPs · {gridCols} colunas)
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                     {(() => {
-                      const cols = 16
                       const rows: string[][] = []
-                      for (let i = 0; i < detail.grid.length; i += cols) {
-                        rows.push(detail.grid.slice(i, i + cols))
+                      for (let i = 0; i < detail.grid.length; i += gridCols) {
+                        rows.push(detail.grid.slice(i, i + gridCols))
                       }
                       return rows.map((row, rIdx) => (
                         <div key={rIdx} style={{ display: 'flex', gap: 3, marginLeft: rIdx % 2 === 1 ? 18 : 0 }}>
                           {row.map((ip, cIdx) => {
                             const h = hostMap.get(ip)
-                            const idx = rIdx * cols + cIdx
+                            const idx = rIdx * gridCols + cIdx
                             const isNetOrBcast = detail.bits <= 30 && (idx === 0 || idx === detail.grid!.length - 1)
                             const lastOct = ip.split('.').pop() || ip
                             let bg = '#0f172a'
@@ -408,7 +636,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                                 }
                                 onClick={() => {
                                   if (h?.source === 'device' && h.device_id) {
-                                    onOpenDevice(h.device_id)
+                                    openDeviceCard(h.device_id)
                                   } else if (canWrite && !isNetOrBcast) {
                                     setAddrModal({
                                       id: h?.id,
@@ -483,10 +711,10 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                             {h.source === 'device' && h.device_id ? (
                               <button
                                 type="button"
-                                onClick={() => onOpenDevice(h.device_id!)}
+                                onClick={() => openDeviceCard(h.device_id!)}
                                 style={{ background: '#1e293b', color: '#38bdf8', border: '1px solid #334155', borderRadius: 4, padding: '2px 7px', cursor: 'pointer', fontSize: 10.5 }}
                               >
-                                Abrir Device
+                                Ver Card
                               </button>
                             ) : (
                               canWrite && h.id && (

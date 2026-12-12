@@ -1270,28 +1270,6 @@ export default function App() {
             {geoMode ? '🕸️ Topologia' : '🛰️ Geo'}
           </button>
           <button
-            onClick={() => {
-              setRacksMode((v) => {
-                const next = !v
-                if (next) setGeoMode(false)
-                return next
-              })
-            }}
-            title="Camada de Racks (19&quot; / 10&quot;, Frente e Verso)"
-            style={{
-              background: racksMode ? '#1e3a8a' : t.inputBg,
-              color: racksMode ? '#93c5fd' : t.text,
-              border: `1px solid ${racksMode ? '#3b82f6' : t.border}`,
-              borderRadius: 6,
-              padding: '4px 9px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            {racksMode ? '🕸️ Topologia' : '🗄️ Racks'}
-          </button>
-          <button
             onClick={() => setShowIpamModal(true)}
             title="IPAM — Gestão de Redes, Prefixos IPv4/IPv6 e Colmeia"
             style={{
@@ -2011,11 +1989,14 @@ export default function App() {
               gap: 4,
               padding: '2px 7px',
               borderRadius: 5,
-              background: activeLayerId == null ? 'rgba(56,189,248,0.16)' : 'transparent',
-              border: `1px solid ${activeLayerId == null ? '#38bdf8' : t.border}`,
+              background: !racksMode && activeLayerId == null ? 'rgba(56,189,248,0.16)' : 'transparent',
+              border: `1px solid ${!racksMode && activeLayerId == null ? '#38bdf8' : t.border}`,
               cursor: 'pointer'
             }}
-            onClick={() => setActiveLayerId(null)}
+            onClick={() => {
+              setRacksMode(false)
+              setActiveLayerId(null)
+            }}
           >
             <button
               onClick={(e) => {
@@ -2027,7 +2008,7 @@ export default function App() {
             >
               {baseLayerVisible ? '👁' : '🚫'}
             </button>
-            <span style={{ color: activeLayerId == null ? '#38bdf8' : t.text }}>Base</span>
+            <span style={{ color: !racksMode && activeLayerId == null ? '#38bdf8' : t.text }}>Base</span>
           </span>
           {(topo?.layers || []).map((ly) => (
             <span
@@ -2038,11 +2019,14 @@ export default function App() {
                 gap: 4,
                 padding: '2px 7px',
                 borderRadius: 5,
-                background: activeLayerId === ly.id ? 'rgba(168,85,247,0.18)' : 'transparent',
-                border: `1px solid ${activeLayerId === ly.id ? '#a855f7' : t.border}`,
+                background: !racksMode && activeLayerId === ly.id ? 'rgba(168,85,247,0.18)' : 'transparent',
+                border: `1px solid ${!racksMode && activeLayerId === ly.id ? '#a855f7' : t.border}`,
                 cursor: 'pointer'
               }}
-              onClick={() => setActiveLayerId(ly.id)}
+              onClick={() => {
+                setRacksMode(false)
+                setActiveLayerId(ly.id)
+              }}
             >
               <button
                 onClick={(e) => {
@@ -2072,6 +2056,27 @@ export default function App() {
               </button>
             </span>
           ))}
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '2px 7px',
+              borderRadius: 5,
+              background: racksMode ? 'rgba(59,130,246,0.22)' : 'transparent',
+              border: `1px solid ${racksMode ? '#3b82f6' : t.border}`,
+              cursor: 'pointer',
+              color: racksMode ? '#93c5fd' : t.text,
+              fontWeight: racksMode ? 700 : 500
+            }}
+            onClick={() => {
+              setGeoMode(false)
+              setRacksMode(true)
+            }}
+            title="Camada padrão de Racks (19&quot; / 10&quot;, Frente e Verso)"
+          >
+            🗄️ Racks
+          </span>
           {activeMapId != null && (
             <button
               onClick={() => {
