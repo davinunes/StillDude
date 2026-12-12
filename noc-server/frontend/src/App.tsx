@@ -1667,6 +1667,7 @@ export default function App() {
           onOpenTools={() => setShowTools(true)}
           onOpenProbes={() => setShowProbesModal(true)}
           onOpenSettings={() => setShowSettings(true)}
+          onOpenCatalog={() => setShowCatalogModal(true)}
           onHoverMap={scheduleSubmapPreview}
           stats={
             topo

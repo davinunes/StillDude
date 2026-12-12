@@ -543,6 +543,92 @@ export function DevicePanel({ deviceId, canWrite = true, canAccessVault = true, 
           </div>
         </div>
 
+        <label style={labelStyle}>Modelo do Catálogo (Opcional — padrão 1U)</label>
+        <select
+          style={inputStyle}
+          value={dev.model_id ?? 0}
+          onChange={(e) => {
+            const mid = Number(e.target.value) || null
+            const found = catalogModels.find((m) => m.id === mid)
+            setDev({
+              ...dev,
+              model_id: mid,
+              vendor: found ? found.manufacturer_name : dev.vendor,
+              model: found ? found.name : dev.model,
+              u_height: found ? found.u_height : 1
+            })
+          }}
+        >
+          <option value={0}>Sem modelo vinculado (1U padrão)</option>
+          {catalogModels.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.manufacturer_name} — {m.name} ({m.u_height}U · {m.interface_count}p{m.is_chassis ? ' · Chassis' : ''})
+            </option>
+          ))}
+        </select>
+
+        {(() => {
+          const linked = catalogModels.find((m) => m.id === dev.model_id)
+          if (!linked?.is_chassis) return null
+          return (
+            <div style={{ marginTop: 8, padding: 8, borderRadius: 6, background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(167, 139, 250, 0.3)' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#d8b4fe', marginBottom: 6 }}>
+                🧩 Módulos Instalados no Chassis ({installedModules.length})
+              </div>
+              {installedModules.map((im) => (
+                <div key={im.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, padding: '3px 0', borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                  <span>
+                    <strong style={{ color: '#c4b5fd' }}>{im.slot_label || 'Slot'}</strong>: {im.module_name} ({im.interface_count}p)
+                  </span>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      onClick={() => fetch(`/api/device-modules/${im.id}`, { method: 'DELETE' }).then(loadInstalledModules)}
+                      style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12 }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {canWrite && moduleTypes.length > 0 && (
+                <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
+                  <input
+                    style={{ ...inputStyle, width: 70 }}
+                    placeholder="Slot 1"
+                    value={pickModSlot}
+                    onChange={(e) => setPickModSlot(e.target.value)}
+                  />
+                  <select style={{ ...inputStyle, flex: 1 }} value={pickModId} onChange={(e) => setPickModId(e.target.value ? Number(e.target.value) : '')}>
+                    <option value="">Selecionar módulo...</option>
+                    {moduleTypes.map((mt) => (
+                      <option key={mt.id} value={mt.id}>{mt.name} ({mt.interface_count}p)</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!pickModId) return
+                      fetch(`/api/devices/${dev.id}/modules`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ module_type_id: Number(pickModId), slot_label: pickModSlot.trim() })
+                      }).then(() => {
+                        setPickModId('')
+                        setPickModSlot('')
+                        loadInstalledModules()
+                      })
+                    }}
+                    style={{ background: '#7e22ce', color: '#fff', border: 'none', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        })()}
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
           <div>
             <label style={labelStyle}>Fabricante</label>
@@ -872,92 +958,6 @@ export function DevicePanel({ deviceId, canWrite = true, canAccessVault = true, 
       </CollapsibleSection>
 
       <CollapsibleSection title="🖥️ Hardware & Portas" color="#cbd5e1" defaultOpen={false} storageKey="dev_hw">
-        <label style={labelStyle}>Modelo do Catálogo (Opcional — padrão 1U)</label>
-        <select
-          style={inputStyle}
-          value={dev.model_id ?? 0}
-          onChange={(e) => {
-            const mid = Number(e.target.value) || null
-            const found = catalogModels.find((m) => m.id === mid)
-            setDev({
-              ...dev,
-              model_id: mid,
-              vendor: found ? found.manufacturer_name : dev.vendor,
-              model: found ? found.name : dev.model,
-              u_height: found ? found.u_height : 1
-            })
-          }}
-        >
-          <option value={0}>Sem modelo vinculado (1U padrão)</option>
-          {catalogModels.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.manufacturer_name} — {m.name} ({m.u_height}U · {m.interface_count}p{m.is_chassis ? ' · Chassis' : ''})
-            </option>
-          ))}
-        </select>
-
-        {(() => {
-          const linked = catalogModels.find((m) => m.id === dev.model_id)
-          if (!linked?.is_chassis) return null
-          return (
-            <div style={{ marginTop: 8, padding: 8, borderRadius: 6, background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(167, 139, 250, 0.3)' }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#d8b4fe', marginBottom: 6 }}>
-                🧩 Módulos Instalados no Chassis ({installedModules.length})
-              </div>
-              {installedModules.map((im) => (
-                <div key={im.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, padding: '3px 0', borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
-                  <span>
-                    <strong style={{ color: '#c4b5fd' }}>{im.slot_label || 'Slot'}</strong>: {im.module_name} ({im.interface_count}p)
-                  </span>
-                  {canWrite && (
-                    <button
-                      type="button"
-                      onClick={() => fetch(`/api/device-modules/${im.id}`, { method: 'DELETE' }).then(loadInstalledModules)}
-                      style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 12 }}
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              ))}
-              {canWrite && moduleTypes.length > 0 && (
-                <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                  <input
-                    style={{ ...inputStyle, width: 70 }}
-                    placeholder="Slot 1"
-                    value={pickModSlot}
-                    onChange={(e) => setPickModSlot(e.target.value)}
-                  />
-                  <select style={{ ...inputStyle, flex: 1 }} value={pickModId} onChange={(e) => setPickModId(e.target.value ? Number(e.target.value) : '')}>
-                    <option value="">Selecionar módulo...</option>
-                    {moduleTypes.map((mt) => (
-                      <option key={mt.id} value={mt.id}>{mt.name} ({mt.interface_count}p)</option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!pickModId) return
-                      fetch(`/api/devices/${dev.id}/modules`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ module_type_id: Number(pickModId), slot_label: pickModSlot.trim() })
-                      }).then(() => {
-                        setPickModId('')
-                        setPickModSlot('')
-                        loadInstalledModules()
-                      })
-                    }}
-                    style={{ background: '#7e22ce', color: '#fff', border: 'none', borderRadius: 5, padding: '4px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
-                  >
-                    +
-                  </button>
-                </div>
-              )}
-            </div>
-          )
-        })()}
-
         <label style={labelStyle}>Nº de Série</label>
         <input style={inputStyle} value={dev.serial_number || ''} onChange={(e) => setDev({ ...dev, serial_number: e.target.value })} placeholder="SN..." />
 

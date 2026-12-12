@@ -43,6 +43,7 @@ interface Props {
   onOpenTools: () => void
   onOpenProbes: () => void
   onOpenSettings: () => void
+  onOpenCatalog?: () => void
   onHoverMap?: (info: { mapId: number; title: string; x: number; y: number } | null) => void
   stats?: { nodes: number; links: number; lags: number; down: number }
 }
@@ -71,6 +72,7 @@ export function Sidebar({
   onOpenTools,
   onOpenProbes,
   onOpenSettings,
+  onOpenCatalog,
   onHoverMap,
   stats
 }: Props) {
@@ -612,6 +614,30 @@ export function Sidebar({
         >
           ⚙ Config
         </button>
+        {onOpenCatalog && (
+          <button
+            onClick={() => {
+              onOpenCatalog()
+              if (isMobile) onCloseMobile?.()
+            }}
+            title="Catálogo DCIM (Fabricantes, Modelos e Módulos)"
+            style={{
+              textAlign: 'left',
+              background: 'var(--noc-input, #0f172a)',
+              color: '#c084fc',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 8px',
+              fontSize: 11.5,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis'
+            }}
+          >
+            🏭 Catálogo
+          </button>
+        )}
       </div>
     </aside>
   )
