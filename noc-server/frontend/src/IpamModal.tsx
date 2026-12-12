@@ -135,6 +135,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const [newDesc, setNewDesc] = useState('')
 
   const [addrModal, setAddrModal] = useState<{ ip: string; hostname: string; description: string; status: string; id?: number } | null>(null)
+  const [editPrefix, setEditPrefix] = useState<{ id: number; network_name: string; cidr: string; vlan_id: number; description: string; status: string } | null>(null)
   const [deviceCard, setDeviceCard] = useState<DeviceCardDetail | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
@@ -286,10 +287,36 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
         const d = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(d.error || 'Erro ao salvar IP')
         setAddrModal(null)
-        loadHosts(detail.prefix_id)
+        loadHosts(detail.prefix_id, gridPage)
         loadPrefixes()
       })
       .catch((e) => window.alert(e instanceof Error ? e.message : 'Erro'))
+  }
+
+  const saveEditPrefix = () => {
+    if (!editPrefix) return
+    setMsg(null)
+    fetch(`/api/ipam/prefixes/${editPrefix.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        network_name: editPrefix.network_name.trim() || 'Default',
+        cidr: editPrefix.cidr.trim(),
+        vlan_id: Number(editPrefix.vlan_id) || 0,
+        description: editPrefix.description.trim(),
+        status: editPrefix.status || 'active'
+      })
+    })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(d.error || 'Erro ao editar prefixo')
+        const editedId = editPrefix.id
+        setEditPrefix(null)
+        setMsg(`✓ Prefixo ${d.cidr} atualizado`)
+        loadPrefixes()
+        if (detail?.prefix_id === editedId) loadHosts(editedId, gridPage)
+      })
+      .catch((e) => setMsg(`❌ ${e instanceof Error ? e.message : 'Erro'}`))
   }
 
   const q = search.trim().toLowerCase()
@@ -415,6 +442,22 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
           </div>
           {canWrite && sel && (
             <div style={{ display: 'flex', gap: 6, marginTop: 5, paddingLeft: 17 }} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() =>
+                  setEditPrefix({
+                    id: p.id,
+                    network_name: p.network_name,
+                    cidr: p.cidr,
+                    vlan_id: p.vlan_id,
+                    description: p.description,
+                    status: p.status || 'active'
+                  })
+                }
+                style={{ background: '#1e293b', color: '#fcd34d', border: '1px solid #334155', borderRadius: 4, padding: '2px 7px', fontSize: 10, cursor: 'pointer' }}
+              >
+                ✏️ Editar
+              </button>
               <button
                 type="button"
                 onClick={() => splitPrefix(p)}
@@ -546,13 +589,31 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                   </div>
                 </div>
                 {canWrite && (
-                  <button
-                    type="button"
-                    onClick={() => setAddrModal({ ip: '', hostname: '', description: '', status: 'reserved' })}
-                    style={{ background: '#0284c7', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-                  >
-                    + Reservar / Alocar IP
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditPrefix({
+                          id: detail.prefix_id,
+                          network_name: detail.network_name,
+                          cidr: detail.cidr,
+                          vlan_id: detail.vlan_id,
+                          description: detail.description,
+                          status: detail.status || 'active'
+                        })
+                      }
+                      style={{ background: '#1e293b', color: '#fcd34d', border: '1px solid #334155', borderRadius: 6, padding: '6px 10px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      ✏️ Editar Rede / Prefixo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddrModal({ ip: '', hostname: '', description: '', status: 'reserved' })}
+                      style={{ background: '#0284c7', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      + Reservar / Alocar IP
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -851,6 +912,50 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                 </button>
                 <button type="button" onClick={saveAddress} style={{ background: '#0284c7', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 14px', fontWeight: 600, cursor: 'pointer' }}>
                   Salvar IP
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {editPrefix && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 160 }}
+          onClick={() => setEditPrefix(null)}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 16, width: 400, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#fcd34d' }}>✏️ Editar Rede / Sub-rede</strong>
+            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>Rede / Pasta</label>
+              <input style={inp} placeholder="Rede / Pasta (ex: Core)" value={editPrefix.network_name} onChange={(e) => setEditPrefix({ ...editPrefix, network_name: e.target.value })} />
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>CIDR (IPv4 ou IPv6)</label>
+              <input style={inp} placeholder="CIDR (ex: 10.0.0.0/24)" value={editPrefix.cidr} onChange={(e) => setEditPrefix({ ...editPrefix, cidr: e.target.value })} />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: '#94a3b8' }}>VLAN</label>
+                  <input style={inp} type="number" placeholder="VLAN" value={editPrefix.vlan_id || ''} onChange={(e) => setEditPrefix({ ...editPrefix, vlan_id: Number(e.target.value) || 0 })} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: '#94a3b8' }}>Status</label>
+                  <select style={inp} value={editPrefix.status} onChange={(e) => setEditPrefix({ ...editPrefix, status: e.target.value })}>
+                    <option value="active">Ativo</option>
+                    <option value="container">Container</option>
+                    <option value="reserved">Reservado</option>
+                    <option value="deprecated">Obsoleto</option>
+                  </select>
+                </div>
+              </div>
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>Descrição</label>
+              <input style={inp} placeholder="Descrição" value={editPrefix.description} onChange={(e) => setEditPrefix({ ...editPrefix, description: e.target.value })} />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" onClick={() => setEditPrefix(null)} style={{ background: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: 6, padding: '6px 12px', cursor: 'pointer' }}>
+                  Cancelar
+                </button>
+                <button type="button" onClick={saveEditPrefix} style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 14px', fontWeight: 600, cursor: 'pointer' }}>
+                  Salvar Alterações
                 </button>
               </div>
             </div>

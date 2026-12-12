@@ -745,6 +745,51 @@ func (s *Server) handleCreateIpamPrefix(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "cidr": pfx.String(), "family": fam})
 }
 
+func (s *Server) handleUpdateIpamPrefix(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "prefixID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "prefixID inválido")
+		return
+	}
+	var req struct {
+		NetworkName string `json:"network_name"`
+		CIDR        string `json:"cidr"`
+		Description string `json:"description"`
+		VlanID      int    `json:"vlan_id"`
+		Status      string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	pfx, err := netip.ParsePrefix(strings.TrimSpace(req.CIDR))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "CIDR inválido (ex: 10.0.0.0/24 ou 2804:1234::/48)")
+		return
+	}
+	pfx = pfx.Masked()
+	fam := 4
+	if pfx.Addr().Is6() {
+		fam = 6
+	}
+	netName := strings.TrimSpace(req.NetworkName)
+	if netName == "" {
+		netName = "Default"
+	}
+	st := strings.TrimSpace(req.Status)
+	if st == "" {
+		st = "active"
+	}
+	if _, err := s.store.Noc.Exec(
+		`UPDATE ipam_prefixes SET network_name=?, cidr=?, family=?, description=?, vlan_id=?, status=? WHERE id=?`,
+		netName, pfx.String(), fam, strings.TrimSpace(req.Description), req.VlanID, st, id,
+	); err != nil {
+		writeErr(w, http.StatusConflict, "erro ao atualizar prefixo: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "cidr": pfx.String(), "family": fam})
+}
+
 func (s *Server) handleDeleteIpamPrefix(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "prefixID"), 10, 64)
 	if err != nil || id <= 0 {

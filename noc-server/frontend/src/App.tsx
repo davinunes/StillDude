@@ -476,6 +476,11 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('noc_ipam_open', showIpamModal ? '1' : '0')
   }, [showIpamModal])
+  useEffect(() => {
+    if (showIpamModal || showAlerts || showDevicesModal || showOutagesModal || showDeviceTypes || showTools || showProbesModal || showSettings || showCatalogModal) {
+      setGeoMode(false)
+    }
+  }, [showIpamModal, showAlerts, showDevicesModal, showOutagesModal, showDeviceTypes, showTools, showProbesModal, showSettings, showCatalogModal])
   const [propsDetached, setPropsDetached] = useState(false)
   const [propsFloatPos, setPropsFloatPos] = useState<{ x: number; y: number }>({ x: Math.max(40, window.innerWidth - 420), y: 80 })
   const longPressTimerRef = useRef<number | null>(null)
@@ -1950,7 +1955,7 @@ export default function App() {
             position: 'absolute',
             top: 10,
             left: 10,
-            zIndex: 20,
+            zIndex: 30,
             display: 'flex',
             alignItems: 'center',
             gap: 6,

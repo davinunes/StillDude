@@ -182,6 +182,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 
 				// IPAM: Redes / Prefixos / Colmeia / Split / Summarize
 				r.Post("/ipam/prefixes", s.handleCreateIpamPrefix)
+				r.Put("/ipam/prefixes/{prefixID}", s.handleUpdateIpamPrefix)
 				r.Delete("/ipam/prefixes/{prefixID}", s.handleDeleteIpamPrefix)
 				r.Post("/ipam/prefixes/{prefixID}/addresses", s.handleUpsertIpamAddress)
 				r.Delete("/ipam/addresses/{addrID}", s.handleDeleteIpamAddress)

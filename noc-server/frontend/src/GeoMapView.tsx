@@ -158,8 +158,9 @@ export function GeoMapView({
     const map = L.map(containerRef.current, {
       center: [initLat, initLng],
       zoom: 12,
-      zoomControl: true,
+      zoomControl: false,
     })
+    L.control.zoom({ position: 'bottomright' }).addTo(map)
 
     // Camadas Base do Google (sem API Key) + Trânsito (Overlay)
     const subdomains = ['0', '1', '2', '3']
@@ -415,7 +416,7 @@ export function GeoMapView({
   ).length
 
   return (
-    <div style={{ flex: 1, position: 'relative', height: '100%', width: '100%' }}>
+    <div style={{ flex: 1, position: 'relative', height: '100%', width: '100%', isolation: 'isolate', zIndex: 1 }}>
       <style>{`.stilldude-geo-flow { animation: nocFlow 0.9s linear infinite; }`}</style>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       <div
