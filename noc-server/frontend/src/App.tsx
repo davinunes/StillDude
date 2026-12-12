@@ -472,7 +472,10 @@ export default function App() {
   const [propsMinimized, setPropsMinimized] = useState(false)
   const [racksMode, setRacksMode] = useState(false)
   const [showCatalogModal, setShowCatalogModal] = useState(false)
-  const [showIpamModal, setShowIpamModal] = useState(false)
+  const [showIpamModal, setShowIpamModal] = useState(() => localStorage.getItem('noc_ipam_open') === '1')
+  useEffect(() => {
+    localStorage.setItem('noc_ipam_open', showIpamModal ? '1' : '0')
+  }, [showIpamModal])
   const [propsDetached, setPropsDetached] = useState(false)
   const [propsFloatPos, setPropsFloatPos] = useState<{ x: number; y: number }>({ x: Math.max(40, window.innerWidth - 420), y: 80 })
   const longPressTimerRef = useRef<number | null>(null)
@@ -1248,28 +1251,6 @@ export default function App() {
             )}
           </div>
           <button
-            onClick={() => {
-              setGeoMode((v) => {
-                const next = !v
-                if (next) setRacksMode(false)
-                return next
-              })
-            }}
-            title="Alternar entre Topologia Lógica e Camada Geográfica (Google Híbrido)"
-            style={{
-              background: geoMode ? '#065f46' : t.inputBg,
-              color: geoMode ? '#6ee7b7' : '#93c5fd',
-              border: `1px solid ${geoMode ? '#10b981' : t.border}`,
-              borderRadius: 6,
-              padding: '4px 9px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            {geoMode ? '🕸️ Topologia' : '🛰️ Geo'}
-          </button>
-          <button
             onClick={() => setShowIpamModal(true)}
             title="IPAM — Gestão de Redes, Prefixos IPv4/IPv6 e Colmeia"
             style={{
@@ -1990,11 +1971,12 @@ export default function App() {
               gap: 4,
               padding: '2px 7px',
               borderRadius: 5,
-              background: !racksMode && activeLayerId == null ? 'rgba(56,189,248,0.16)' : 'transparent',
-              border: `1px solid ${!racksMode && activeLayerId == null ? '#38bdf8' : t.border}`,
+              background: !racksMode && !geoMode && activeLayerId == null ? 'rgba(56,189,248,0.16)' : 'transparent',
+              border: `1px solid ${!racksMode && !geoMode && activeLayerId == null ? '#38bdf8' : t.border}`,
               cursor: 'pointer'
             }}
             onClick={() => {
+              setGeoMode(false)
               setRacksMode(false)
               setActiveLayerId(null)
             }}
@@ -2009,7 +1991,7 @@ export default function App() {
             >
               {baseLayerVisible ? '👁' : '🚫'}
             </button>
-            <span style={{ color: !racksMode && activeLayerId == null ? '#38bdf8' : t.text }}>Base</span>
+            <span style={{ color: !racksMode && !geoMode && activeLayerId == null ? '#38bdf8' : t.text }}>Base</span>
           </span>
           {(topo?.layers || []).map((ly) => (
             <span
@@ -2020,11 +2002,12 @@ export default function App() {
                 gap: 4,
                 padding: '2px 7px',
                 borderRadius: 5,
-                background: !racksMode && activeLayerId === ly.id ? 'rgba(168,85,247,0.18)' : 'transparent',
-                border: `1px solid ${!racksMode && activeLayerId === ly.id ? '#a855f7' : t.border}`,
+                background: !racksMode && !geoMode && activeLayerId === ly.id ? 'rgba(168,85,247,0.18)' : 'transparent',
+                border: `1px solid ${!racksMode && !geoMode && activeLayerId === ly.id ? '#a855f7' : t.border}`,
                 cursor: 'pointer'
               }}
               onClick={() => {
+                setGeoMode(false)
                 setRacksMode(false)
                 setActiveLayerId(ly.id)
               }}
@@ -2057,6 +2040,27 @@ export default function App() {
               </button>
             </span>
           ))}
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '2px 7px',
+              borderRadius: 5,
+              background: geoMode ? 'rgba(16,185,129,0.22)' : 'transparent',
+              border: `1px solid ${geoMode ? '#10b981' : t.border}`,
+              cursor: 'pointer',
+              color: geoMode ? '#6ee7b7' : t.text,
+              fontWeight: geoMode ? 700 : 500
+            }}
+            onClick={() => {
+              setRacksMode(false)
+              setGeoMode(true)
+            }}
+            title="Camada Geográfica (Google Híbrido)"
+          >
+            🛰️ Geo
+          </span>
           <span
             style={{
               display: 'inline-flex',

@@ -37,6 +37,9 @@ interface PrefixHostsResp {
   total_hosts: string
   hosts: HostItem[]
   grid?: string[]
+  grid_page?: number
+  grid_total_pages?: number
+  grid_slice_cidr?: string
 }
 
 interface DeviceCardDetail {
@@ -114,8 +117,12 @@ interface TreeNode {
 
 export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const [prefixes, setPrefixes] = useState<PrefixItem[]>([])
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(() => {
+    const v = Number(localStorage.getItem('noc_ipam_selected_id') || 0)
+    return v > 0 ? v : null
+  })
   const [detail, setDetail] = useState<PrefixHostsResp | null>(null)
+  const [gridPage, setGridPage] = useState(0)
   const [familyFilter, setFamilyFilter] = useState<'all' | '4' | '6'>('all')
   const [search, setSearch] = useState('')
   const [checkedIds, setCheckedIds] = useState<number[]>([])
@@ -165,10 +172,13 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       .catch(() => {})
   }
 
-  const loadHosts = (id: number) => {
-    fetch(`/api/ipam/prefixes/${id}/hosts`)
+  const loadHosts = (id: number, page = 0) => {
+    fetch(`/api/ipam/prefixes/${id}/hosts?page=${page}`)
       .then((r) => r.json())
-      .then((d: PrefixHostsResp) => setDetail(d))
+      .then((d: PrefixHostsResp) => {
+        setDetail(d)
+        setGridPage(d.grid_page ?? page)
+      })
       .catch(() => {})
   }
 
@@ -178,8 +188,10 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
 
   useEffect(() => {
     if (selectedId != null) {
+      localStorage.setItem('noc_ipam_selected_id', String(selectedId))
       setDeviceCard(null)
-      loadHosts(selectedId)
+      setGridPage(0)
+      loadHosts(selectedId, 0)
     }
   }, [selectedId])
 
@@ -187,7 +199,8 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
     fetch(`/api/devices/${devId}`)
       .then((r) => r.json())
       .then((d) => {
-        if (d?.id) setDeviceCard(d)
+        const dev = d?.device ?? d
+        if (dev?.id) setDeviceCard(dev)
       })
       .catch(() => {})
   }
@@ -544,7 +557,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
               </div>
 
               {deviceCard && (
-                <div style={{ marginBottom: 14, padding: 12, borderRadius: 8, background: 'var(--noc-input, #0f172a)', border: '1px solid #38bdf8', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ position: 'sticky', top: 0, zIndex: 25, marginBottom: 14, padding: 12, borderRadius: 8, background: 'var(--noc-input, #0f172a)', border: '1px solid #38bdf8', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ width: 9, height: 9, borderRadius: '50%', background: deviceCard.status === 'up' ? '#22c55e' : '#ef4444' }} />
@@ -592,9 +605,76 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
 
               {detail.grid && detail.grid.length > 0 && (
                 <div style={{ marginBottom: 16 }}>
-                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 8 }}>
-                    🐝 Colmeia de Endereços ({detail.grid.length} IPs · {gridCols} colunas)
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1' }}>
+                      🐝 Colmeia de Endereços ({detail.grid_slice_cidr || detail.cidr} · {detail.grid.length} IPs · {gridCols} colunas)
+                    </div>
+                    {(detail.grid_total_pages ?? 1) > 1 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          disabled={gridPage <= 0}
+                          onClick={() => loadHosts(detail.prefix_id, Math.max(0, gridPage - 1))}
+                          style={{ background: '#1e293b', color: gridPage <= 0 ? '#475569' : '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '3px 8px', fontSize: 11, cursor: gridPage <= 0 ? 'default' : 'pointer' }}
+                        >
+                          ◀ Anterior
+                        </button>
+                        <span style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>
+                          Bloco {gridPage + 1} / {detail.grid_total_pages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={gridPage >= (detail.grid_total_pages ?? 1) - 1}
+                          onClick={() => loadHosts(detail.prefix_id, Math.min((detail.grid_total_pages ?? 1) - 1, gridPage + 1))}
+                          style={{ background: '#1e293b', color: gridPage >= (detail.grid_total_pages ?? 1) - 1 ? '#475569' : '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '3px 8px', fontSize: 11, cursor: gridPage >= (detail.grid_total_pages ?? 1) - 1 ? 'default' : 'pointer' }}
+                        >
+                          Próxima ▶
+                        </button>
+                      </div>
+                    )}
                   </div>
+                  {(detail.grid_total_pages ?? 1) > 1 && detail.hosts.length > 0 && (() => {
+                    const baseParts = detail.cidr.split('/')[0].split('.').map(Number)
+                    if (baseParts.length !== 4) return null
+                    const baseU32 = ((baseParts[0] << 24) | (baseParts[1] << 16) | (baseParts[2] << 8) | baseParts[3]) >>> 0
+                    const sliceMap = new Map<number, { label: string; count: number }>()
+                    for (const h of detail.hosts) {
+                      const hp = h.ip.split('.').map(Number)
+                      if (hp.length !== 4) continue
+                      const hU32 = ((hp[0] << 24) | (hp[1] << 16) | (hp[2] << 8) | hp[3]) >>> 0
+                      const pageIdx = Math.floor((hU32 - baseU32) / 256)
+                      if (pageIdx >= 0 && pageIdx < (detail.grid_total_pages ?? 1)) {
+                        const prev = sliceMap.get(pageIdx)
+                        sliceMap.set(pageIdx, { label: `${hp[0]}.${hp[1]}.${hp[2]}.0/24`, count: (prev?.count || 0) + 1 })
+                      }
+                    }
+                    const slices = Array.from(sliceMap.entries()).sort((a, b) => a[0] - b[0]).slice(0, 16)
+                    if (slices.length === 0) return null
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
+                        <span style={{ fontSize: 10.5, color: '#94a3b8' }}>Blocos ocupados:</span>
+                        {slices.map(([pg, info]) => (
+                          <button
+                            key={pg}
+                            type="button"
+                            onClick={() => loadHosts(detail.prefix_id, pg)}
+                            style={{
+                              background: pg === gridPage ? '#0284c7' : '#0f172a',
+                              color: pg === gridPage ? '#fff' : '#38bdf8',
+                              border: `1px solid ${pg === gridPage ? '#38bdf8' : '#334155'}`,
+                              borderRadius: 4,
+                              padding: '2px 7px',
+                              fontSize: 10.5,
+                              fontFamily: 'JetBrains Mono, monospace',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {info.label} ({info.count})
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  })()}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                     {(() => {
                       const rows: string[][] = []

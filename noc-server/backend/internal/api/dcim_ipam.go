@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -822,28 +823,63 @@ func (s *Server) handleGetIpamPrefixHosts(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// Se IPv4 <= /22 (máx 1024 IPs), gera lista completa para visualização em colmeia
+	// Se IPv4 <= /22 (máx 1024 IPs), gera lista completa; para redes maiores (/21../8), pagina em fatias /24 (256 IPs)
 	var grid []string
-	if fam == 4 && pfx.Bits() >= 22 {
-		cur := pfx.Masked().Addr()
-		for pfx.Contains(cur) {
-			grid = append(grid, cur.String())
-			cur = cur.Next()
+	gridPage := 0
+	gridTotalPages := 1
+	gridSliceCIDR := pfx.String()
+	if fam == 4 {
+		if pfx.Bits() >= 22 {
+			cur := pfx.Masked().Addr()
+			for pfx.Contains(cur) {
+				grid = append(grid, cur.String())
+				cur = cur.Next()
+			}
+		} else {
+			totalIPs := uint64(1) << (32 - pfx.Bits())
+			const pageSize = 256
+			gridTotalPages = int(totalIPs / pageSize)
+			if gridTotalPages < 1 {
+				gridTotalPages = 1
+			}
+			if p, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && p >= 0 {
+				gridPage = p
+			}
+			if gridPage >= gridTotalPages {
+				gridPage = gridTotalPages - 1
+			}
+			a4 := pfx.Masked().Addr().As4()
+			baseU32 := binary.BigEndian.Uint32(a4[:])
+			startU32 := baseU32 + uint32(uint64(gridPage)*pageSize)
+			grid = make([]string, 0, pageSize)
+			for i := 0; i < pageSize; i++ {
+				v := startU32 + uint32(i)
+				ip := netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+				if pfx.Contains(ip) {
+					grid = append(grid, ip.String())
+				}
+			}
+			if len(grid) > 0 {
+				gridSliceCIDR = fmt.Sprintf("%s/24", grid[0])
+			}
 		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"prefix_id":    id,
-		"cidr":         pfx.String(),
-		"bits":         pfx.Bits(),
-		"network_name": netName,
-		"family":       fam,
-		"description":  desc,
-		"vlan_id":      vlan,
-		"status":       st,
-		"total_hosts":  prefixTotalHosts(pfx),
-		"hosts":        hosts,
-		"grid":         grid,
+		"prefix_id":        id,
+		"cidr":             pfx.String(),
+		"bits":             pfx.Bits(),
+		"network_name":     netName,
+		"family":           fam,
+		"description":      desc,
+		"vlan_id":          vlan,
+		"status":           st,
+		"total_hosts":      prefixTotalHosts(pfx),
+		"hosts":            hosts,
+		"grid":             grid,
+		"grid_page":        gridPage,
+		"grid_total_pages": gridTotalPages,
+		"grid_slice_cidr":  gridSliceCIDR,
 	})
 }
 
