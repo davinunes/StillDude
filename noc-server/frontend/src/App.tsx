@@ -39,6 +39,9 @@ import { THEMES, ThemeMode } from './theme'
 import { ContextMenuBox } from './ContextMenuBox'
 import { UserProfileModal } from './UserProfileModal'
 import { TerminalSessionsModal } from './TerminalSessionsModal'
+import { RacksView } from './RacksView'
+import { CatalogModal } from './CatalogModal'
+import { IpamModal } from './IpamModal'
 
 interface NocMap {
   id: number
@@ -467,6 +470,9 @@ export default function App() {
   const [showUserProfile, setShowUserProfile] = useState(false)
   const [showTerminalSessions, setShowTerminalSessions] = useState(false)
   const [propsMinimized, setPropsMinimized] = useState(false)
+  const [racksMode, setRacksMode] = useState(false)
+  const [showCatalogModal, setShowCatalogModal] = useState(false)
+  const [showIpamModal, setShowIpamModal] = useState(false)
   const [propsDetached, setPropsDetached] = useState(false)
   const [propsFloatPos, setPropsFloatPos] = useState<{ x: number; y: number }>({ x: Math.max(40, window.innerWidth - 420), y: 80 })
   const longPressTimerRef = useRef<number | null>(null)
@@ -1242,7 +1248,13 @@ export default function App() {
             )}
           </div>
           <button
-            onClick={() => setGeoMode((v) => !v)}
+            onClick={() => {
+              setGeoMode((v) => {
+                const next = !v
+                if (next) setRacksMode(false)
+                return next
+              })
+            }}
             title="Alternar entre Topologia Lógica e Camada Geográfica (Google Híbrido)"
             style={{
               background: geoMode ? '#065f46' : t.inputBg,
@@ -1256,6 +1268,44 @@ export default function App() {
             }}
           >
             {geoMode ? '🕸️ Topologia' : '🛰️ Geo'}
+          </button>
+          <button
+            onClick={() => {
+              setRacksMode((v) => {
+                const next = !v
+                if (next) setGeoMode(false)
+                return next
+              })
+            }}
+            title="Camada de Racks (19&quot; / 10&quot;, Frente e Verso)"
+            style={{
+              background: racksMode ? '#1e3a8a' : t.inputBg,
+              color: racksMode ? '#93c5fd' : t.text,
+              border: `1px solid ${racksMode ? '#3b82f6' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 9px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            {racksMode ? '🕸️ Topologia' : '🗄️ Racks'}
+          </button>
+          <button
+            onClick={() => setShowIpamModal(true)}
+            title="IPAM — Gestão de Redes, Prefixos IPv4/IPv6 e Colmeia"
+            style={{
+              background: showIpamModal ? '#164e63' : t.inputBg,
+              color: '#67e8f9',
+              border: `1px solid ${showIpamModal ? '#06b6d4' : t.border}`,
+              borderRadius: 6,
+              padding: '4px 9px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            🌐 IPAM
           </button>
           {!canEditActiveMap && (
             <span style={{ fontSize: 11, background: 'rgba(234, 179, 8, 0.16)', color: '#fde047', border: '1px solid #ca8a04', borderRadius: 5, padding: '3px 8px', fontWeight: 600 }}>
@@ -1483,6 +1533,24 @@ export default function App() {
                     <div style={{ borderTop: `1px solid ${t.border}`, margin: '2px 0' }} />
                   </>
                 )}
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
+                    setShowCatalogModal(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#d8b4fe',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🏭 Catálogo DCIM (Modelos/Módulos)
+                </button>
                 {(currentUser.is_superuser || currentUser.can_access_vault) && (
                   <button
                     onClick={() => {
@@ -2160,7 +2228,19 @@ export default function App() {
             )
           })()}
         </div>
-        {geoMode && topo ? (
+        {racksMode ? (
+          <RacksView
+            activeMapId={activeMapId}
+            canWrite={canEditActiveMap}
+            onSelectDevice={(devId) => {
+              setSelectedLinkId(null)
+              setSelectedNodeId(null)
+              setSelectedLagId(null)
+              setSelectedDevId(devId)
+            }}
+            onOpenCatalog={() => setShowCatalogModal(true)}
+          />
+        ) : geoMode && topo ? (
           <GeoMapView
             mapId={topo.map.id}
             mapLat={topo.map.latitude}
@@ -3830,6 +3910,24 @@ export default function App() {
                 )}
 
                 <div style={{ padding: '4px 8px 2px', fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', borderTop: '1px solid #1e293b', marginTop: 3 }}>Ações de Acesso</div>
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
+                    setShowCatalogModal(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#d8b4fe',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🏭 Catálogo DCIM (Modelos/Módulos)
+                </button>
                 {(currentUser.is_superuser || currentUser.can_access_vault) && (
                   <>
                     <div
@@ -3876,6 +3974,24 @@ export default function App() {
                     🌐 Navegador Web (Remoto)
                   </div>
                 )}
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
+                    setShowCatalogModal(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#d8b4fe',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🏭 Catálogo DCIM (Modelos/Módulos)
+                </button>
                 {(currentUser.is_superuser || currentUser.can_access_vault) && (
                   <>
                     <a
@@ -5684,6 +5800,24 @@ export default function App() {
         <TerminalSessionsModal
           canDelete={currentUser.is_superuser || canEditActiveMap}
           onClose={() => setShowTerminalSessions(false)}
+        />
+      )}
+      {showCatalogModal && (
+        <CatalogModal
+          canWrite={canEditActiveMap}
+          onClose={() => setShowCatalogModal(false)}
+        />
+      )}
+      {showIpamModal && (
+        <IpamModal
+          canWrite={canEditActiveMap}
+          onOpenDevice={(devId) => {
+            setSelectedLinkId(null)
+            setSelectedNodeId(null)
+            setSelectedLagId(null)
+            setSelectedDevId(devId)
+          }}
+          onClose={() => setShowIpamModal(false)}
         />
       )}
       {soundToast && (

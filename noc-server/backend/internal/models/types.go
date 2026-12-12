@@ -15,6 +15,8 @@ type Device struct {
 	DeviceType    string  `json:"device_type"`
 	Vendor        string  `json:"vendor"`
 	Model         string  `json:"model"`
+	ModelID       *int64  `json:"model_id"`
+	UHeight       int     `json:"u_height,omitempty"`
 	SerialNumber  string  `json:"serial_number"`
 	Location      string  `json:"location"`
 	Notes         string  `json:"notes"`

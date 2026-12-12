@@ -10,6 +10,7 @@ interface Props {
   zIndex?: number
   minimizedBottom?: number
   minimizedLeft?: number
+  initialMaximized?: boolean
   headerExtra?: ReactNode
   onClose: () => void
   children: ReactNode
@@ -25,13 +26,14 @@ export function FloatingModal({
   zIndex = 135,
   minimizedBottom = 16,
   minimizedLeft = 16,
+  initialMaximized = false,
   headerExtra,
   onClose,
   children
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [minimized, setMinimized] = useState(false)
-  const [maximized, setMaximized] = useState(false)
+  const [maximized, setMaximized] = useState(initialMaximized)
   const [size, setSize] = useState<{ w: number; h: number }>(() => ({
     w: Math.min(initialWidth, window.innerWidth - 24),
     h: Math.min(initialHeight, window.innerHeight - 24)

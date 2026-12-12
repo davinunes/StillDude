@@ -98,6 +98,14 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/gallery/{imageID}/raw", s.handleGetGalleryRaw)
 			r.Get("/tools", s.handleListTools)
 			r.Get("/outages", s.handleListOutages)
+			r.Get("/manufacturers", s.handleListManufacturers)
+			r.Get("/device-models", s.handleListDeviceModels)
+			r.Get("/module-types", s.handleListModuleTypes)
+			r.Get("/devices/{deviceID}/modules", s.handleListDeviceModules)
+			r.Get("/racks", s.handleListRacks)
+			r.Get("/racks/{rackID}/units", s.handleListRackUnits)
+			r.Get("/ipam/prefixes", s.handleListIpamPrefixes)
+			r.Get("/ipam/prefixes/{prefixID}/hosts", s.handleGetIpamPrefixHosts)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
 			r.Post("/devices/{deviceID}/snmp-walk", s.handleDeviceSNMPWalk)
 			r.Post("/devices/{deviceID}/bgp-scan", s.handleDeviceBGPScan)
@@ -154,6 +162,31 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/notes", s.handleCreateNote)
 				r.Patch("/notes/{noteID}", s.handleUpdateNote)
 				r.Delete("/notes/{noteID}", s.handleDeleteNote)
+
+				// DCIM: Fabricantes, Modelos, Módulos & Racks
+				r.Post("/manufacturers", s.handleCreateManufacturer)
+				r.Put("/manufacturers/{id}", s.handleUpdateManufacturer)
+				r.Delete("/manufacturers/{id}", s.handleDeleteManufacturer)
+				r.Post("/device-models", s.handleCreateDeviceModel)
+				r.Put("/device-models/{id}", s.handleUpdateDeviceModel)
+				r.Delete("/device-models/{id}", s.handleDeleteDeviceModel)
+				r.Post("/module-types", s.handleCreateModuleType)
+				r.Delete("/module-types/{id}", s.handleDeleteModuleType)
+				r.Post("/devices/{deviceID}/modules", s.handleInstallDeviceModule)
+				r.Delete("/device-modules/{id}", s.handleRemoveDeviceModule)
+				r.Post("/racks", s.handleCreateRack)
+				r.Put("/racks/{rackID}", s.handleUpdateRack)
+				r.Delete("/racks/{rackID}", s.handleDeleteRack)
+				r.Post("/racks/{rackID}/units", s.handleAddRackUnit)
+				r.Delete("/rack-units/{unitID}", s.handleDeleteRackUnit)
+
+				// IPAM: Redes / Prefixos / Colmeia / Split / Summarize
+				r.Post("/ipam/prefixes", s.handleCreateIpamPrefix)
+				r.Delete("/ipam/prefixes/{prefixID}", s.handleDeleteIpamPrefix)
+				r.Post("/ipam/prefixes/{prefixID}/addresses", s.handleUpsertIpamAddress)
+				r.Delete("/ipam/addresses/{addrID}", s.handleDeleteIpamAddress)
+				r.Post("/ipam/prefixes/{prefixID}/split", s.handleSplitIpamPrefix)
+				r.Post("/ipam/prefixes/summarize", s.handleSummarizeIpamPrefixes)
 			})
 
 			// Administração Global (exclusivo Superuser)
@@ -1851,19 +1884,25 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var d models.Device
-	var snmpID, tenantID sql.NullInt64
+	var snmpID, tenantID, modelID sql.NullInt64
 	var enabledInt, webHTTPSInt int
 	err = s.store.Noc.QueryRow(`
-		SELECT id, name, primary_ip, device_type, vendor, model, serial_number, location, notes,
-		       snmp_profile_id, tenant_id, latitude, longitude, poll_interval_s, COALESCE(NULLIF(fail_threshold, 0), 3), enabled, COALESCE(NULLIF(alert_mode, ''), 'inherit'), ssh_port, winbox_port, web_port, web_https,
-		       status, last_seen_at, latency_ms, packet_loss
-		FROM devices WHERE id = ?`, devID,
-	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location, &d.Notes,
+		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.model_id, COALESCE(dm.u_height, 1), d.serial_number, d.location, d.notes,
+		       d.snmp_profile_id, d.tenant_id, d.latitude, d.longitude, d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled, COALESCE(NULLIF(d.alert_mode, ''), 'inherit'), d.ssh_port, d.winbox_port, d.web_port, d.web_https,
+		       d.status, d.last_seen_at, d.latency_ms, d.packet_loss
+		FROM devices d
+		LEFT JOIN device_models dm ON dm.id = d.model_id
+		WHERE d.id = ?`, devID,
+	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &modelID, &d.UHeight, &d.SerialNumber, &d.Location, &d.Notes,
 		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &enabledInt, &d.AlertMode, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
 		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
 		return
+	}
+	if modelID.Valid {
+		v := modelID.Int64
+		d.ModelID = &v
 	}
 	if snmpID.Valid {
 		v := snmpID.Int64
@@ -1945,6 +1984,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		DeviceType    string `json:"device_type"`
 		Vendor        string `json:"vendor"`
 		Model         string `json:"model"`
+		ModelID       *int64 `json:"model_id"`
 		SerialNumber  string `json:"serial_number"`
 		Location      string `json:"location"`
 		Notes         string `json:"notes"`
@@ -2001,19 +2041,19 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	if req.AlertMode != "" {
 		_, err = s.store.Noc.Exec(`
 			UPDATE devices
-			SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
+			SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, model_id = ?, serial_number = ?, location = ?, notes = ?,
 			    poll_interval_s = ?, fail_threshold = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, alert_mode = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
 			WHERE id = ?`,
-			req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
+			req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.ModelID, req.SerialNumber, req.Location, req.Notes,
 			req.PollIntervalS, req.FailThreshold, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.AlertMode, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
 		)
 	} else {
 		_, err = s.store.Noc.Exec(`
 			UPDATE devices
-			SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, serial_number = ?, location = ?, notes = ?,
+			SET name = ?, primary_ip = ?, device_type = ?, vendor = ?, model = ?, model_id = ?, serial_number = ?, location = ?, notes = ?,
 			    poll_interval_s = ?, fail_threshold = ?, snmp_profile_id = ?, tenant_id = ?, latitude = ?, longitude = ?, enabled = ?, ssh_port = ?, winbox_port = ?, web_port = ?, web_https = ?, updated_at = ?
 			WHERE id = ?`,
-			req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.SerialNumber, req.Location, req.Notes,
+			req.Name, req.PrimaryIP, req.DeviceType, req.Vendor, req.Model, req.ModelID, req.SerialNumber, req.Location, req.Notes,
 			req.PollIntervalS, req.FailThreshold, req.SNMPProfileID, req.TenantID, req.Latitude, req.Longitude, enabledInt, req.SSHPort, req.WinboxPort, req.WebPort, webHTTPSInt, time.Now().Unix(), devID,
 		)
 	}
