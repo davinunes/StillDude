@@ -1006,7 +1006,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                       </div>
                     )
                   })()}
-                  <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 22, paddingLeft: 2 }}>
+                  <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingBottom: 22, paddingLeft: 2 }}>
                     {rows.map((row, rIdx) => (
                       <div key={rIdx} style={{ display: 'flex', alignItems: 'flex-start', marginTop: rIdx === 0 ? 0 : -15 }}>
                         {row.map((ip, cIdx) => {
@@ -1016,8 +1016,8 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                           const lastOct = ip.split('.').pop() || ip
                           const cs = findChildSubnet(ip)
                           let bg = 'var(--noc-input, #0f172a)'
-                          let border = cs ? cs.color : 'var(--noc-border, #334155)'
-                          let fg = cs ? 'var(--noc-text, #e2e8f0)' : 'var(--noc-muted, #64748b)'
+                          let border = 'var(--noc-border, #334155)'
+                          let fg = 'var(--noc-muted, #64748b)'
                           if (h?.source === 'device') {
                             bg = h.device_status === 'down' ? '#7f1d1d' : '#14532d'
                             border = h.device_status === 'down' ? '#ef4444' : '#22c55e'
@@ -1028,7 +1028,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                             fg = '#fef3c7'
                           } else if (isNetOrBcast) {
                             bg = '#1e293b'
-                            border = cs ? cs.color : '#475569'
+                            border = '#475569'
                             fg = '#94a3b8'
                           }
                           return (
@@ -1067,12 +1067,11 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                                 justifyContent: 'center',
                                 color: fg,
                                 fontSize: 10,
-                                fontWeight: h || cs ? 700 : 500,
+                                fontWeight: h ? 700 : 500,
                                 fontFamily: 'JetBrains Mono, monospace',
                                 cursor: h?.device_id || (canWrite && !isNetOrBcast) ? 'pointer' : 'default',
                                 userSelect: 'none',
-                                filter: cs ? `drop-shadow(0 0 4px ${cs.color}aa)` : undefined,
-                                zIndex: cs ? 2 : 1
+                                zIndex: 1
                               }}
                             >
                               <svg
@@ -1085,17 +1084,8 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                                   points="10,1.5 32,1.5 40.5,17 32,32.5 10,32.5 1.5,17"
                                   fill={bg}
                                   stroke={border}
-                                  strokeWidth={cs ? 2 : 1.2}
+                                  strokeWidth={1.2}
                                 />
-                                {cs && h && (
-                                  <polygon
-                                    points="10,1.5 32,1.5 40.5,17 32,32.5 10,32.5 1.5,17"
-                                    fill="none"
-                                    stroke={cs.color}
-                                    strokeWidth={1.2}
-                                    strokeDasharray="3 2"
-                                  />
-                                )}
                               </svg>
                               <span style={{ position: 'relative', zIndex: 1 }}>.{lastOct}</span>
                             </div>
@@ -1103,6 +1093,75 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                         })}
                       </div>
                     ))}
+                    {childSubnets.length > 0 && (() => {
+                      const perimeterPaths = childSubnets.map((cs) => {
+                        const cellSet = new Set<number>()
+                        detail.grid!.forEach((ipStr, i) => {
+                          const ipP = parseCidrBigInt(`${ipStr}/${detail.family === 6 ? 128 : 32}`, detail.family)
+                          if (ipP && cidrContains(cs.parsed, ipP)) cellSet.add(i)
+                        })
+                        if (cellSet.size === 0) return null
+                        const parts: string[] = []
+                        const hasCell = (r: number, c: number) => {
+                          if (r < 0 || c < 0 || c >= gridCols) return false
+                          const ni = r * gridCols + c
+                          return ni < detail.grid!.length && cellSet.has(ni)
+                        }
+                        cellSet.forEach((idx) => {
+                          const r = Math.floor(idx / gridCols)
+                          const c = idx % gridCols
+                          const x0 = c * 34
+                          const y0 = r * 38 + (c % 2 === 1 ? 19 : 0)
+                          const v: [number, number][] = [
+                            [x0 + 10, y0 + 0.5],
+                            [x0 + 32, y0 + 0.5],
+                            [x0 + 41.5, y0 + 17],
+                            [x0 + 32, y0 + 33.5],
+                            [x0 + 10, y0 + 33.5],
+                            [x0 + 0.5, y0 + 17]
+                          ]
+                          const odd = c % 2 === 1
+                          const neighbors: [number, number][] = [
+                            [r - 1, c],
+                            [odd ? r : r - 1, c + 1],
+                            [odd ? r + 1 : r, c + 1],
+                            [r + 1, c],
+                            [odd ? r + 1 : r, c - 1],
+                            [odd ? r : r - 1, c - 1]
+                          ]
+                          for (let e = 0; e < 6; e++) {
+                            const [nr, nc] = neighbors[e]
+                            if (!hasCell(nr, nc)) {
+                              const p1 = v[e]
+                              const p2 = v[(e + 1) % 6]
+                              parts.push(`M${p1[0]} ${p1[1]}L${p2[0]} ${p2[1]}`)
+                            }
+                          }
+                        })
+                        return { id: cs.p.id, color: cs.color, d: parts.join(' ') }
+                      }).filter((x): x is { id: number; color: string; d: string } => Boolean(x && x.d))
+                      if (perimeterPaths.length === 0) return null
+                      return (
+                        <svg
+                          width={gridCols * 34 + 10}
+                          height={rows.length * 38 + 24}
+                          style={{ position: 'absolute', top: 0, left: 2, pointerEvents: 'none', zIndex: 5, overflow: 'visible' }}
+                        >
+                          {perimeterPaths.map((pp) => (
+                            <path
+                              key={pp.id}
+                              d={pp.d}
+                              fill="none"
+                              stroke={pp.color}
+                              strokeWidth={2.5}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              style={{ filter: `drop-shadow(0 0 4px ${pp.color}99)` }}
+                            />
+                          ))}
+                        </svg>
+                      )
+                    })()}
                   </div>
                 </div>
                 )
