@@ -167,7 +167,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
     const updateCols = () => {
       const w = el.clientWidth
       if (w > 120) {
-        setGridCols(Math.max(4, Math.floor((w - 22) / 37)))
+        setGridCols(Math.max(4, Math.floor((w - 36) / 34)))
       }
     }
     updateCols()
@@ -822,7 +822,39 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                 <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#1e293b', border: '1px solid #334155' }} /> Livre</span>
               </div>
 
-              {detail.grid && detail.grid.length > 0 && (
+              {detail.grid && detail.grid.length > 0 && (() => {
+                const CHILD_COLORS = ['#38bdf8', '#c084fc', '#f472b6', '#2dd4bf', '#fb923c', '#818cf8']
+                const detailParsed = parseCidrBigInt(detail.cidr, detail.family)
+                const childSubnets = detailParsed
+                  ? prefixes
+                      .filter((p) => p.id !== detail.prefix_id && p.family === detail.family)
+                      .map((p) => ({ p, parsed: parseCidrBigInt(p.cidr, p.family) }))
+                      .filter((x): x is { p: PrefixItem; parsed: { net: bigint; bits: number; maxBits: number } } =>
+                        Boolean(x.parsed && cidrContains(detailParsed, x.parsed) && x.parsed.bits > detailParsed.bits)
+                      )
+                      .sort((a, b) => a.parsed.bits - b.parsed.bits || a.p.cidr.localeCompare(b.p.cidr))
+                      .map((x, idx) => ({ ...x, color: CHILD_COLORS[idx % CHILD_COLORS.length] }))
+                  : []
+
+                const findChildSubnet = (ipStr: string) => {
+                  if (childSubnets.length === 0) return null
+                  const ipParsed = parseCidrBigInt(`${ipStr}/${detail.family === 6 ? 128 : 32}`, detail.family)
+                  if (!ipParsed) return null
+                  let best: (typeof childSubnets)[number] | null = null
+                  for (const cs of childSubnets) {
+                    if (cidrContains(cs.parsed, ipParsed)) {
+                      if (!best || cs.parsed.bits > best.parsed.bits) best = cs
+                    }
+                  }
+                  return best
+                }
+
+                const rows: string[][] = []
+                for (let i = 0; i < detail.grid.length; i += gridCols) {
+                  rows.push(detail.grid.slice(i, i + gridCols))
+                }
+
+                return (
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                     <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1' }}>
@@ -852,6 +884,37 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                       </div>
                     )}
                   </div>
+                  {childSubnets.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                      <span style={{ fontSize: 10.5, color: '#94a3b8' }}>Sub-redes filhas:</span>
+                      {childSubnets.map((cs) => (
+                        <button
+                          key={cs.p.id}
+                          type="button"
+                          onClick={() => setSelectedId(cs.p.id)}
+                          title={`Abrir sub-rede ${cs.p.cidr}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            background: 'rgba(15, 23, 42, 0.9)',
+                            color: '#e2e8f0',
+                            border: `1px solid ${cs.color}`,
+                            boxShadow: `0 0 8px ${cs.color}44`,
+                            borderRadius: 5,
+                            padding: '2px 8px',
+                            fontSize: 10.5,
+                            fontFamily: 'JetBrains Mono, monospace',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <span style={{ width: 8, height: 8, borderRadius: 2, background: cs.color }} />
+                          <span>{cs.p.cidr}</span>
+                          {cs.p.vlan_id > 0 && <span style={{ color: '#fbbf24' }}>V{cs.p.vlan_id}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {(detail.grid_total_pages ?? 1) > 1 && detail.hosts.length > 0 && (() => {
                     const baseParts = detail.cidr.split('/')[0].split('.').map(Number)
                     if (baseParts.length !== 4) return null
@@ -894,85 +957,107 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                       </div>
                     )
                   })()}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                    {(() => {
-                      const rows: string[][] = []
-                      for (let i = 0; i < detail.grid.length; i += gridCols) {
-                        rows.push(detail.grid.slice(i, i + gridCols))
-                      }
-                      return rows.map((row, rIdx) => (
-                        <div key={rIdx} style={{ display: 'flex', gap: 3, marginLeft: rIdx % 2 === 1 ? 18 : 0 }}>
-                          {row.map((ip, cIdx) => {
-                            const h = hostMap.get(ip)
-                            const idx = rIdx * gridCols + cIdx
-                            const isNetOrBcast = detail.bits <= 30 && (idx === 0 || idx === detail.grid!.length - 1)
-                            const lastOct = ip.split('.').pop() || ip
-                            let bg = '#0f172a'
-                            let border = '#334155'
-                            let fg = '#64748b'
-                            if (h?.source === 'device') {
-                              bg = h.device_status === 'down' ? '#7f1d1d' : '#14532d'
-                              border = h.device_status === 'down' ? '#ef4444' : '#22c55e'
-                              fg = '#f8fafc'
-                            } else if (h?.source === 'manual') {
-                              bg = '#78350f'
-                              border = '#f59e0b'
-                              fg = '#fef3c7'
-                            } else if (isNetOrBcast) {
-                              bg = '#1e293b'
-                              border = '#475569'
-                              fg = '#94a3b8'
-                            }
-                            return (
-                              <div
-                                key={ip}
-                                title={
-                                  h
-                                    ? `${ip} — ${h.hostname || h.status} (${h.source === 'device' ? 'Device' : 'Manual'})`
-                                    : isNetOrBcast
-                                      ? `${ip} (Rede/Broadcast)`
-                                      : `${ip} — Livre (clique para reservar)`
+                  <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 22, paddingLeft: 2 }}>
+                    {rows.map((row, rIdx) => (
+                      <div key={rIdx} style={{ display: 'flex', alignItems: 'flex-start', marginTop: rIdx === 0 ? 0 : -15 }}>
+                        {row.map((ip, cIdx) => {
+                          const h = hostMap.get(ip)
+                          const idx = rIdx * gridCols + cIdx
+                          const isNetOrBcast = detail.bits <= 30 && (idx === 0 || idx === detail.grid!.length - 1)
+                          const lastOct = ip.split('.').pop() || ip
+                          const cs = findChildSubnet(ip)
+                          let bg = cs ? `${cs.color}18` : '#0f172a'
+                          let border = cs ? cs.color : '#334155'
+                          let fg = cs ? '#e2e8f0' : '#64748b'
+                          if (h?.source === 'device') {
+                            bg = h.device_status === 'down' ? '#7f1d1d' : '#14532d'
+                            border = h.device_status === 'down' ? '#ef4444' : '#22c55e'
+                            fg = '#f8fafc'
+                          } else if (h?.source === 'manual') {
+                            bg = '#78350f'
+                            border = '#f59e0b'
+                            fg = '#fef3c7'
+                          } else if (isNetOrBcast) {
+                            bg = '#1e293b'
+                            border = cs ? cs.color : '#475569'
+                            fg = '#94a3b8'
+                          }
+                          return (
+                            <div
+                              key={ip}
+                              title={
+                                (h
+                                  ? `${ip} — ${h.hostname || h.status} (${h.source === 'device' ? 'Device' : 'Manual'})`
+                                  : isNetOrBcast
+                                    ? `${ip} (Rede/Broadcast)`
+                                    : `${ip} — Livre (clique para reservar)`) +
+                                (cs ? ` • Sub-rede: ${cs.p.cidr}` : '')
+                              }
+                              onClick={() => {
+                                if (h?.source === 'device' && h.device_id) {
+                                  openDeviceCard(h.device_id)
+                                } else if (canWrite && !isNetOrBcast) {
+                                  setAddrModal({
+                                    id: h?.id,
+                                    ip,
+                                    hostname: h?.hostname || '',
+                                    description: h?.description || '',
+                                    status: h?.status || 'reserved'
+                                  })
                                 }
-                                onClick={() => {
-                                  if (h?.source === 'device' && h.device_id) {
-                                    openDeviceCard(h.device_id)
-                                  } else if (canWrite && !isNetOrBcast) {
-                                    setAddrModal({
-                                      id: h?.id,
-                                      ip,
-                                      hostname: h?.hostname || '',
-                                      description: h?.description || '',
-                                      status: h?.status || 'reserved'
-                                    })
-                                  }
-                                }}
-                                style={{
-                                  width: 34,
-                                  height: 30,
-                                  borderRadius: 7,
-                                  background: bg,
-                                  border: `1px solid ${border}`,
-                                  color: fg,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: 10,
-                                  fontWeight: h ? 700 : 500,
-                                  fontFamily: 'JetBrains Mono, monospace',
-                                  cursor: h?.device_id || (canWrite && !isNetOrBcast) ? 'pointer' : 'default',
-                                  userSelect: 'none'
-                                }}
+                              }}
+                              style={{
+                                position: 'relative',
+                                width: 42,
+                                height: 34,
+                                flexShrink: 0,
+                                marginLeft: cIdx === 0 ? 0 : -8,
+                                marginTop: cIdx % 2 === 1 ? 19 : 0,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: fg,
+                                fontSize: 10,
+                                fontWeight: h || cs ? 700 : 500,
+                                fontFamily: 'JetBrains Mono, monospace',
+                                cursor: h?.device_id || (canWrite && !isNetOrBcast) ? 'pointer' : 'default',
+                                userSelect: 'none',
+                                filter: cs ? `drop-shadow(0 0 4px ${cs.color}aa)` : undefined,
+                                zIndex: cs ? 2 : 1
+                              }}
+                            >
+                              <svg
+                                viewBox="0 0 42 34"
+                                width={42}
+                                height={34}
+                                style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
                               >
-                                .{lastOct}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      ))
-                    })()}
+                                <polygon
+                                  points="10,1.5 32,1.5 40.5,17 32,32.5 10,32.5 1.5,17"
+                                  fill={bg}
+                                  stroke={border}
+                                  strokeWidth={cs ? 2 : 1.2}
+                                />
+                                {cs && h && (
+                                  <polygon
+                                    points="10,1.5 32,1.5 40.5,17 32,32.5 10,32.5 1.5,17"
+                                    fill="none"
+                                    stroke={cs.color}
+                                    strokeWidth={1.2}
+                                    strokeDasharray="3 2"
+                                  />
+                                )}
+                              </svg>
+                              <span style={{ position: 'relative', zIndex: 1 }}>.{lastOct}</span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ))}
                   </div>
                 </div>
-              )}
+                )
+              })()}
 
               <div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: '#cbd5e1', marginBottom: 6 }}>
