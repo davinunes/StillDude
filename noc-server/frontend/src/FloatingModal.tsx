@@ -68,9 +68,9 @@ export function FloatingModal({
           type="button"
           onClick={() => setMinimized(false)}
           style={{
-            background: '#1e293b',
-            color: '#e2e8f0',
-            border: '1px solid #334155',
+            background: 'var(--noc-input, #1e293b)',
+            color: 'var(--noc-text, #e2e8f0)',
+            border: '1px solid var(--noc-border, #334155)',
             borderRadius: 4,
             padding: '2px 8px',
             fontSize: 11,

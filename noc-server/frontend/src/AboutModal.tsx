@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { StillDudeLogo } from './StillDudeLogo'
+import { APP_VERSION } from './version'
 
 const PIX_KEY = 'add68b02-adfc-49a8-be03-9f24d2dfe86c'
 const PIX_DESC = 'Contribuicao projeto StillDude'
@@ -100,8 +101,11 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <StillDudeLogo size={40} />
             <div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: '#f8fafc' }}>
-                Still<span style={{ color: '#22D3EE' }}>Dude</span> — NOC Topology
+              <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--noc-text, #f8fafc)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span>Still<span style={{ color: '#22D3EE' }}>Dude</span> — NOC Topology</span>
+                <span style={{ fontSize: 11, padding: '2px 7px', borderRadius: 999, background: 'rgba(34, 211, 238, 0.16)', color: '#22D3EE', border: '1px solid rgba(34, 211, 238, 0.35)', fontFamily: 'JetBrains Mono, monospace' }}>
+                  {APP_VERSION}
+                </span>
               </div>
               <div style={{ fontSize: 11, color: '#A855F7', fontWeight: 600 }}>
                 Sucessor Espiritual do The Dude • Engenharia Colaborativa Humano + IA
@@ -116,7 +120,7 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <div style={{ background: 'rgba(15, 23, 42, 0.75)', border: '1px solid #1e293b', borderRadius: 8, padding: 14, marginBottom: 12 }}>
+        <div style={{ background: 'var(--noc-input, rgba(15, 23, 42, 0.75))', border: '1px solid var(--noc-border, #1e293b)', borderRadius: 8, padding: 14, marginBottom: 12 }}>
           <p style={{ margin: '0 0 8px 0' }}>
             O <strong>StillDude</strong> nasceu como um <strong>sucessor espiritual do The Dude da MikroTik</strong>, após a própria fabricante divulgar a descontinuidade definitiva da ferramenta. O objetivo é preservar a agilidade visual da topologia em mapas, a descoberta SNMP e a compatibilidade com bancos <code>dude.db</code>, trazendo uma arquitetura moderna em <strong>Go + SQLite WAL + React/SVG + Docker</strong> com métricas 64-bit, DDM multi-vendor, RBAC por Tenant, Terminal SSH Web, WinBox v4 Web e Navegador Remoto.
           </p>

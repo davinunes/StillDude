@@ -30,6 +30,7 @@ import (
 	"noc-server/internal/importer"
 	"noc-server/internal/models"
 	"noc-server/internal/poller"
+	"noc-server/internal/version"
 	"noc-server/internal/vault"
 )
 
@@ -316,8 +317,9 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok",
-		"time":   time.Now().Unix(),
+		"status":  "ok",
+		"version": version.Version,
+		"time":    time.Now().Unix(),
 	})
 }
 

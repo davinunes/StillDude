@@ -90,6 +90,18 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
   const [slotColor, setSlotColor] = useState('#1e3a8a')
   const [slotErr, setSlotErr] = useState<string | null>(null)
   const [rackScope, setRackScope] = useState<'map' | 'all'>('map')
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768)
+  const [mobileShowSidebar, setMobileShowSidebar] = useState(false)
+  const [winH, setWinH] = useState(() => window.innerHeight)
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsMobile(window.innerWidth <= 768)
+      setWinH(window.innerHeight)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const loadRacks = () => {
     fetch('/api/racks')
@@ -208,8 +220,12 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
   const renderFace = (face: 'front' | 'rear', title: string) => {
     if (!selectedRack) return null
     const faceUnits = units.filter((u) => u.face === face)
-    const rowH = 28
-    const rackW = selectedRack.width_inches === 10 ? 235 : 390
+    const availH = Math.max(360, winH - (isMobile ? 210 : 155))
+    const rowH = Math.max(13, Math.min(26, Math.floor(availH / Math.max(1, selectedRack.u_height))))
+    const compact = rowH < 20
+    const rackW = isMobile
+      ? Math.min(selectedRack.width_inches === 10 ? 220 : 300, window.innerWidth - 76)
+      : selectedRack.width_inches === 10 ? 235 : 390
     const uList: number[] = []
     if (selectedRack.numbering_dir === 'desc') {
       for (let u = 1; u <= selectedRack.u_height; u++) uList.push(u)
@@ -290,12 +306,14 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                       <span style={{ width: 8, height: 8, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 11.5, fontWeight: 700, color: '#f8fafc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ fontSize: compact ? 9.5 : 11.5, fontWeight: 700, color: '#f8fafc', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.1 }}>
                           {occ.device_id ? occ.device_name : occ.custom_label}
                         </div>
-                        <div style={{ fontSize: 9.5, color: '#cbd5e1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {occ.device_id ? `${occ.device_ip} · ${occ.model_name || 'Genérico'} (${occ.u_height}U)` : `${occ.u_height}U`}
-                        </div>
+                        {(!compact || occ.u_height > 1) && (
+                          <div style={{ fontSize: 9.5, color: '#cbd5e1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.1 }}>
+                            {occ.device_id ? `${occ.device_ip} · ${occ.model_name || 'Genérico'} (${occ.u_height}U)` : `${occ.u_height}U`}
+                          </div>
+                        )}
                       </div>
                     </div>
                     {canWrite && (
@@ -387,8 +405,20 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
   }
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', background: 'var(--noc-canvas, #070914)', color: 'var(--noc-text, #e2e8f0)', paddingTop: 42, boxSizing: 'border-box' }}>
-      <div style={{ width: 270, borderRight: '1px solid var(--noc-border, #1e293b)', background: 'var(--noc-panel, #0b1220)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: isMobile ? 'column' : 'row', background: 'var(--noc-bg, #070914)', color: 'var(--noc-text, #e2e8f0)', paddingTop: 42, boxSizing: 'border-box' }}>
+      {isMobile && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderBottom: '1px solid var(--noc-border, #1e293b)', background: 'var(--noc-panel, #0b1220)' }}>
+          <button
+            type="button"
+            onClick={() => setMobileShowSidebar((v) => !v)}
+            style={{ background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '4px 10px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
+          >
+            {mobileShowSidebar ? '✕ Fechar Lista de Racks' : `🗄️ Racks (${racks.length})`}
+          </button>
+          {selectedRack && <span style={{ fontSize: 11.5, fontWeight: 700, color: '#38bdf8' }}>{selectedRack.name} ({selectedRack.u_height}U)</span>}
+        </div>
+      )}
+      <div style={{ width: isMobile ? '100%' : 270, maxHeight: isMobile ? '55vh' : undefined, display: isMobile && !mobileShowSidebar ? 'none' : 'flex', borderRight: isMobile ? 'none' : '1px solid var(--noc-border, #1e293b)', borderBottom: isMobile ? '1px solid var(--noc-border, #1e293b)' : 'none', background: 'var(--noc-panel, #0b1220)', padding: 12, flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 13.5, color: '#38bdf8' }}>🗄️ Camada de Racks</strong>
           <button
@@ -480,7 +510,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
             return (
               <div
                 key={rk.id}
-                onClick={() => setSelectedRackId(rk.id)}
+                onClick={() => { setSelectedRackId(rk.id); if (isMobile) setMobileShowSidebar(false) }}
                 style={{
                   padding: '8px 10px',
                   borderRadius: 7,
@@ -520,12 +550,12 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
         </div>
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto', padding: 20 }}>
+      <div style={{ flex: 1, overflow: 'auto', padding: isMobile ? 10 : 14 }}>
         {selectedRack ? (
           <div>
-            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h2 style={{ margin: 0, fontSize: 17, color: '#e2e8f0' }}>{selectedRack.name}</h2>
+                <h2 style={{ margin: 0, fontSize: 16, color: 'var(--noc-text, #e2e8f0)' }}>{selectedRack.name}</h2>
                 <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
                   {selectedRack.u_height}U · Padrão {selectedRack.width_inches} polegadas · Numeração {selectedRack.numbering_dir === 'asc' ? 'de baixo para cima (1U na base)' : 'de cima para baixo (1U no topo)'}
                   {selectedRack.location ? ` · 📍 ${selectedRack.location}` : ''}

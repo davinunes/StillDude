@@ -14,9 +14,9 @@ export function ContextMenuBox({
   x,
   y,
   minWidth = 200,
-  background = '#0f172a',
-  border = '1px solid #334155',
-  color = '#e2e8f0',
+  background = 'var(--noc-panel, #0f172a)',
+  border = '1px solid var(--noc-border, #334155)',
+  color = 'var(--noc-text, #e2e8f0)',
   children
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)

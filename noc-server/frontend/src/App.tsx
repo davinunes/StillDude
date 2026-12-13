@@ -35,6 +35,7 @@ import { parseCoordPair } from './coordParser'
 import { playAlertSound } from './soundAlert'
 import { SearchSelect } from './SearchSelect'
 import { StillDudeLogo } from './StillDudeLogo'
+import { APP_VERSION } from './version'
 import { THEMES, ThemeMode } from './theme'
 import { ContextMenuBox } from './ContextMenuBox'
 import { UserProfileModal } from './UserProfileModal'
@@ -1128,7 +1129,7 @@ export default function App() {
                 Still<span style={{ color: '#22D3EE' }}>Dude</span>
               </strong>
               {!isMobile && (
-                <span style={{ fontSize: 9, color: '#A855F7', letterSpacing: 1.1, fontWeight: 600 }}>NOC TOPOLOGY</span>
+                <span style={{ fontSize: 9, color: '#A855F7', letterSpacing: 1.1, fontWeight: 600 }}>NOC TOPOLOGY · {APP_VERSION}</span>
               )}
             </div>
           </div>

@@ -29,6 +29,14 @@ const ALERT_VARS: { token: string; label: string }[] = [
   { token: '{{.Message}}', label: 'Mensagem' }
 ]
 
+const ALERT_SNIPPETS: { token: string; label: string }[] = [
+  { token: '{{ if .IsDown }}🔴 CAIU{{ else }}🟢 VOLTOU{{ end }}', label: 'if/else IsDown' },
+  { token: '{{ iif .IsDown "CRÍTICO" "NORMAL" }}', label: 'iif(cond, A, B)' },
+  { token: '{{ if .Downtime }}Fora há: {{.Downtime}}{{ end }}', label: 'if Downtime' },
+  { token: '{{ default .TechnicalNotes "Sem observações" }}', label: 'default(val, texto)' },
+  { token: '{{ upper .DeviceName }}', label: 'upper()' }
+]
+
 export function AlertsModal({ onClose }: Props) {
   const [channels, setChannels] = useState<Channel[]>([])
   const [name, setName] = useState('')
@@ -338,6 +346,31 @@ export function AlertsModal({ onClose }: Props) {
                   }}
                 >
                   + {v.label} <span style={{ opacity: 0.75, fontFamily: 'JetBrains Mono, monospace', fontSize: 9.5 }}>{v.token}</span>
+                </button>
+              ))}
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--noc-muted, #94a3b8)', marginTop: 8, marginBottom: 5 }}>
+              Condicionais & programação (estilo The Dude / Go Template):
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {ALERT_SNIPPETS.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => insertVarAtCursor(s.token)}
+                  title={`Inserir ${s.token}`}
+                  style={{
+                    background: 'rgba(168, 85, 247, 0.14)',
+                    color: '#a855f7',
+                    border: '1px solid rgba(168, 85, 247, 0.35)',
+                    borderRadius: 999,
+                    padding: '3px 9px',
+                    fontSize: 10.5,
+                    cursor: 'pointer',
+                    fontWeight: 600
+                  }}
+                >
+                  + {s.label}
                 </button>
               ))}
             </div>

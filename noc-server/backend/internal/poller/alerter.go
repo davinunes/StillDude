@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"text/template"
 	"time"
 )
 
@@ -38,10 +39,49 @@ func formatDurationS(sec int64) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-// RenderAlertPayload substitui variáveis de template com escape JSON seguro.
+// AlertTplData contém os campos disponíveis nos templates programáveis de alerta.
+type AlertTplData struct {
+	DeviceName     string
+	DeviceIP       string
+	ProbeName      string
+	Status         string
+	IsDown         bool
+	IsUp           bool
+	Emoji          string
+	Downtime       string
+	NotesList      string
+	TechnicalNotes string
+	Notes          string
+	Message        string
+}
+
+var alertTplFuncs = template.FuncMap{
+	"upper":     strings.ToUpper,
+	"lower":     strings.ToLower,
+	"trim":      strings.TrimSpace,
+	"contains":  strings.Contains,
+	"hasPrefix": strings.HasPrefix,
+	"hasSuffix": strings.HasSuffix,
+	"replace":   strings.ReplaceAll,
+	"iif": func(cond bool, a, b any) any {
+		if cond {
+			return a
+		}
+		return b
+	},
+	"default": func(val, fallback string) string {
+		if strings.TrimSpace(val) == "" {
+			return fallback
+		}
+		return val
+	},
+}
+
+// RenderAlertPayload substitui variáveis e executa lógica programável (if/else, iif, etc.) com escape JSON seguro.
 func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes, msg string, extra ...string) string {
 	emoji := "🔴🔴"
-	if strings.EqualFold(status, "up") {
+	isDown := !strings.EqualFold(status, "up")
+	if !isDown {
 		emoji = "✅🟢"
 	}
 	if probeName == "" {
@@ -51,6 +91,36 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	if len(extra) > 0 {
 		notesList = extra[0]
 	}
+	trimmed := strings.TrimSpace(body)
+	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	esc := func(s string) string {
+		if isJSON {
+			return jsonInnerEscape(s)
+		}
+		return s
+	}
+	data := AlertTplData{
+		DeviceName:     esc(devName),
+		DeviceIP:       esc(devIP),
+		ProbeName:      esc(probeName),
+		Status:         esc(strings.ToUpper(status)),
+		IsDown:         isDown,
+		IsUp:           !isDown,
+		Emoji:          esc(emoji),
+		Downtime:       esc(downtime),
+		NotesList:      esc(notesList),
+		TechnicalNotes: esc(notes),
+		Notes:          esc(notes),
+		Message:        esc(msg),
+	}
+
+	if tpl, err := template.New("alert").Funcs(alertTplFuncs).Parse(body); err == nil {
+		var buf bytes.Buffer
+		if err := tpl.Execute(&buf, data); err == nil {
+			return buf.String()
+		}
+	}
+
 	out := body
 	out = strings.ReplaceAll(out, "{{.DeviceName}}", jsonInnerEscape(devName))
 	out = strings.ReplaceAll(out, "{{.DeviceIP}}", jsonInnerEscape(devIP))

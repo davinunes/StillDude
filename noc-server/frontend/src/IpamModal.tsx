@@ -160,6 +160,14 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
 
   const gridWrapRef = useRef<HTMLDivElement>(null)
   const [gridCols, setGridCols] = useState(16)
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768)
+  const [mobileTab, setMobileTab] = useState<'list' | 'detail'>('list')
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   useEffect(() => {
     const el = gridWrapRef.current
@@ -475,7 +483,10 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
     return (
       <div key={p.id}>
         <div
-          onClick={() => setSelectedId(p.id)}
+          onClick={() => {
+            setSelectedId(p.id)
+            if (isMobile) setMobileTab('detail')
+          }}
           style={{
             marginLeft: depth * 14,
             padding: '6px 8px',
@@ -513,7 +524,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                   title="Selecionar para sumarização"
                 />
               )}
-              <strong style={{ fontSize: 12, fontFamily: 'JetBrains Mono, monospace', color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <strong style={{ fontSize: 12, fontFamily: 'JetBrains Mono, monospace', color: 'var(--noc-text, #e2e8f0)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {p.cidr}
               </strong>
             </div>
@@ -595,14 +606,52 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       titleColor="#38bdf8"
       initialWidth={1200}
       initialHeight={720}
-      minWidth={680}
+      minWidth={isMobile ? 300 : 680}
       minHeight={420}
       zIndex={142}
       initialMaximized={true}
       onClose={onClose}
     >
-      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '350px 1fr', gap: 14 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: '1px solid var(--noc-border, #1e293b)', paddingRight: 12, gap: 8 }}>
+      {isMobile && (
+        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          <button
+            type="button"
+            onClick={() => setMobileTab('list')}
+            style={{
+              flex: 1,
+              padding: '7px 10px',
+              borderRadius: 6,
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+              background: mobileTab === 'list' ? '#0284c7' : 'var(--noc-input, #0f172a)',
+              color: mobileTab === 'list' ? '#fff' : 'var(--noc-text, #e2e8f0)',
+              border: `1px solid ${mobileTab === 'list' ? '#38bdf8' : 'var(--noc-border, #334155)'}`
+            }}
+          >
+            📁 Prefixos ({prefixes.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab('detail')}
+            style={{
+              flex: 1,
+              padding: '7px 10px',
+              borderRadius: 6,
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+              background: mobileTab === 'detail' ? '#0284c7' : 'var(--noc-input, #0f172a)',
+              color: mobileTab === 'detail' ? '#fff' : 'var(--noc-text, #e2e8f0)',
+              border: `1px solid ${mobileTab === 'detail' ? '#38bdf8' : 'var(--noc-border, #334155)'}`
+            }}
+          >
+            🐝 Colmeia {detail ? `(${detail.cidr})` : ''}
+          </button>
+        </div>
+      )}
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '350px 1fr', gap: 14 }}>
+        <div style={{ display: isMobile && mobileTab !== 'list' ? 'none' : 'flex', flexDirection: 'column', minHeight: 0, borderRight: isMobile ? 'none' : '1px solid var(--noc-border, #1e293b)', paddingRight: isMobile ? 0 : 12, gap: 8 }}>
           {canWrite && (
             <div style={{ padding: 10, borderRadius: 8, background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
@@ -675,7 +724,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                         display: 'flex',
                         alignItems: 'center',
                         gap: 6,
-                        color: '#cbd5e1',
+                        color: 'var(--noc-text, #cbd5e1)',
                         fontWeight: 700,
                         fontSize: 12,
                         cursor: 'pointer',
@@ -732,7 +781,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
           </div>
         </div>
 
-        <div ref={gridWrapRef} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'auto', paddingRight: 4 }}>
+        <div ref={gridWrapRef} style={{ display: isMobile && mobileTab !== 'detail' ? 'none' : 'flex', flexDirection: 'column', minHeight: 0, overflow: 'auto', paddingRight: 4 }}>
           {!detail ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13 }}>
               Selecione um prefixo à esquerda para visualizar a colmeia de endereços e hosts detectados.
@@ -966,9 +1015,9 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                           const isNetOrBcast = detail.bits <= 30 && (idx === 0 || idx === detail.grid!.length - 1)
                           const lastOct = ip.split('.').pop() || ip
                           const cs = findChildSubnet(ip)
-                          let bg = cs ? `${cs.color}18` : '#0f172a'
-                          let border = cs ? cs.color : '#334155'
-                          let fg = cs ? '#e2e8f0' : '#64748b'
+                          let bg = 'var(--noc-input, #0f172a)'
+                          let border = cs ? cs.color : 'var(--noc-border, #334155)'
+                          let fg = cs ? 'var(--noc-text, #e2e8f0)' : 'var(--noc-muted, #64748b)'
                           if (h?.source === 'device') {
                             bg = h.device_status === 'down' ? '#7f1d1d' : '#14532d'
                             border = h.device_status === 'down' ? '#ef4444' : '#22c55e'
