@@ -82,6 +82,8 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
   const [rkLoc, setRkLoc] = useState('')
 
   const [slotModal, setSlotModal] = useState<{ face: 'front' | 'rear'; uStart: number } | null>(null)
+  const [dragUnit, setDragUnit] = useState<RackUnitItem | null>(null)
+  const [dragOverTarget, setDragOverTarget] = useState<{ face: 'front' | 'rear'; uStart: number } | null>(null)
   const [slotDevId, setSlotDevId] = useState<number | ''>('')
   const [slotCustomLabel, setSlotCustomLabel] = useState('')
   const [slotUHeight, setSlotUHeight] = useState<number>(0)
@@ -186,6 +188,23 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
       .catch((e) => setSlotErr(e instanceof Error ? e.message : 'Erro ao alocar'))
   }
 
+  const moveUnitTo = (unit: RackUnitItem, face: 'front' | 'rear', uStart: number) => {
+    if (!selectedRack || !canWrite) return
+    if (unit.face === face && unit.u_start === uStart) return
+    fetch(`/api/rack-units/${unit.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ face, u_start: uStart })
+    })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(d.error || 'Erro ao mover equipamento')
+        loadUnits(selectedRack.id)
+        loadRacks()
+      })
+      .catch((e) => window.alert(e instanceof Error ? e.message : 'Erro ao mover equipamento'))
+  }
+
   const renderFace = (face: 'front' | 'rear', title: string) => {
     if (!selectedRack) return null
     const faceUnits = units.filter((u) => u.face === face)
@@ -239,7 +258,19 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                     {uNum}
                   </div>
                   <div
+                    draggable={canWrite}
+                    onDragStart={(e) => {
+                      if (!canWrite) return
+                      setDragUnit(occ)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', String(occ.id))
+                    }}
+                    onDragEnd={() => {
+                      setDragUnit(null)
+                      setDragOverTarget(null)
+                    }}
                     onClick={() => { if (occ.device_id) onSelectDevice(occ.device_id) }}
+                    title={canWrite ? 'Arraste para mover de U ou clique para abrir propriedades' : undefined}
                     style={{
                       flex: 1,
                       background: occ.color || '#1e3a8a',
@@ -251,7 +282,8 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 6,
-                      cursor: occ.device_id ? 'pointer' : 'default',
+                      cursor: canWrite ? 'grab' : occ.device_id ? 'pointer' : 'default',
+                      opacity: dragUnit?.id === occ.id ? 0.5 : 1,
                       overflow: 'hidden'
                     }}
                   >
@@ -272,6 +304,8 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                         title="Remover do rack"
                         onClick={(e) => {
                           e.stopPropagation()
+                          const label = occ.device_id ? occ.device_name : occ.custom_label
+                          if (!window.confirm(`Remover "${label}" (${occ.u_start}U) do rack?`)) return
                           fetch(`/api/rack-units/${occ.id}`, { method: 'DELETE' }).then(() => {
                             loadUnits(selectedRack.id)
                             loadRacks()
@@ -296,6 +330,25 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                   {uNum}
                 </div>
                 <div
+                  onDragOver={(e) => {
+                    if (!canWrite || !dragUnit) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    if (dragOverTarget?.face !== face || dragOverTarget?.uStart !== uNum) {
+                      setDragOverTarget({ face, uStart: uNum })
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverTarget?.face === face && dragOverTarget?.uStart === uNum) {
+                      setDragOverTarget(null)
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (dragUnit) moveUnitTo(dragUnit, face, uNum)
+                    setDragUnit(null)
+                    setDragOverTarget(null)
+                  }}
                   onClick={() => {
                     if (!canWrite) return
                     setSlotErr(null)
@@ -309,7 +362,8 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                     height: rowH - 4,
                     margin: '0 2px',
                     borderRadius: 3,
-                    border: '1px dashed rgba(51, 65, 85, 0.55)',
+                    background: dragOverTarget?.face === face && dragOverTarget?.uStart === uNum ? 'rgba(56, 189, 248, 0.22)' : 'transparent',
+                    border: dragOverTarget?.face === face && dragOverTarget?.uStart === uNum ? '1px solid #38bdf8' : '1px dashed rgba(51, 65, 85, 0.55)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',

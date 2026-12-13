@@ -179,6 +179,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Put("/racks/{rackID}", s.handleUpdateRack)
 				r.Delete("/racks/{rackID}", s.handleDeleteRack)
 				r.Post("/racks/{rackID}/units", s.handleAddRackUnit)
+				r.Patch("/rack-units/{unitID}", s.handleMoveRackUnit)
 				r.Delete("/rack-units/{unitID}", s.handleDeleteRackUnit)
 
 				// IPAM: Pastas / Redes / Prefixos / Colmeia / Split / Summarize

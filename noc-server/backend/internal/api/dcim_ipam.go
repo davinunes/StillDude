@@ -594,6 +594,58 @@ func (s *Server) handleAddRackUnit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
+func (s *Server) handleMoveRackUnit(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "unitID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "unitID inválido")
+		return
+	}
+	var req struct {
+		Face   string `json:"face"`
+		UStart int    `json:"u_start"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	var rackID int64
+	var curFace string
+	var uHeight int
+	if err := s.store.Noc.QueryRow(`SELECT rack_id, face, u_height FROM rack_units WHERE id = ?`, id).Scan(&rackID, &curFace, &uHeight); err != nil {
+		writeErr(w, http.StatusNotFound, "item do rack não encontrado")
+		return
+	}
+	face := curFace
+	if req.Face == "front" || req.Face == "rear" {
+		face = req.Face
+	}
+	var rackMaxU int
+	if err := s.store.Noc.QueryRow(`SELECT u_height FROM racks WHERE id = ?`, rackID).Scan(&rackMaxU); err != nil {
+		writeErr(w, http.StatusNotFound, "rack não encontrado")
+		return
+	}
+	if req.UStart < 1 || req.UStart+uHeight-1 > rackMaxU {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("posição fora dos limites do rack (1..%dU para %dU)", rackMaxU, uHeight))
+		return
+	}
+	var overlap int
+	_ = s.store.Noc.QueryRow(`
+		SELECT COUNT(*) FROM rack_units
+		WHERE rack_id = ? AND face = ? AND id != ?
+		  AND NOT (u_start + u_height - 1 < ? OR u_start > ?)`,
+		rackID, face, id, req.UStart, req.UStart+uHeight-1,
+	).Scan(&overlap)
+	if overlap > 0 {
+		writeErr(w, http.StatusConflict, "já existe um equipamento ocupando parte desse slot")
+		return
+	}
+	if _, err := s.store.Noc.Exec(`UPDATE rack_units SET face = ?, u_start = ? WHERE id = ?`, face, req.UStart, id); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleDeleteRackUnit(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "unitID"), 10, 64)
 	if err != nil || id <= 0 {
