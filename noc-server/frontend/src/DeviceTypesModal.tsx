@@ -110,7 +110,7 @@ export function DeviceTypesModal({ types, onChanged, onClose }: Props) {
   return (
     <div
       style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 85 }}
-      onClick={onClose}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
         style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 12, padding: 18, width: 640, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}

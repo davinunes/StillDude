@@ -104,6 +104,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/devices/{deviceID}/modules", s.handleListDeviceModules)
 			r.Get("/racks", s.handleListRacks)
 			r.Get("/racks/{rackID}/units", s.handleListRackUnits)
+			r.Get("/ipam/folders", s.handleListIpamFolders)
 			r.Get("/ipam/prefixes", s.handleListIpamPrefixes)
 			r.Get("/ipam/prefixes/{prefixID}/hosts", s.handleGetIpamPrefixHosts)
 			r.Post("/devices/{deviceID}/ping", s.handlePingDevice)
@@ -180,7 +181,10 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/racks/{rackID}/units", s.handleAddRackUnit)
 				r.Delete("/rack-units/{unitID}", s.handleDeleteRackUnit)
 
-				// IPAM: Redes / Prefixos / Colmeia / Split / Summarize
+				// IPAM: Pastas / Redes / Prefixos / Colmeia / Split / Summarize
+				r.Post("/ipam/folders", s.handleCreateIpamFolder)
+				r.Put("/ipam/folders/{folderID}", s.handleUpdateIpamFolder)
+				r.Delete("/ipam/folders/{folderID}", s.handleDeleteIpamFolder)
 				r.Post("/ipam/prefixes", s.handleCreateIpamPrefix)
 				r.Put("/ipam/prefixes/{prefixID}", s.handleUpdateIpamPrefix)
 				r.Delete("/ipam/prefixes/{prefixID}", s.handleDeleteIpamPrefix)

@@ -492,7 +492,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
       {slotModal && selectedRack && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 140 }}
-          onClick={() => setSlotModal(null)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setSlotModal(null) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 16, width: 400, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}

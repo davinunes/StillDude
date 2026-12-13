@@ -635,6 +635,123 @@ func prefixTotalHosts(pfx netip.Prefix) string {
 	return fmt.Sprintf("%d", uint64(1)<<hostBits)
 }
 
+type IpamFolder struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	PrefixCount int    `json:"prefix_count"`
+}
+
+func (s *Server) handleListIpamFolders(w http.ResponseWriter, r *http.Request) {
+	_, _ = s.store.Noc.Exec(`INSERT OR IGNORE INTO ipam_folders (name, created_at) SELECT DISTINCT network_name, strftime('%s','now') FROM ipam_prefixes WHERE network_name != ''`)
+	rows, err := s.store.Noc.Query(`
+		SELECT f.id, f.name, f.description,
+		       (SELECT COUNT(*) FROM ipam_prefixes p WHERE p.network_name = f.name) AS prefix_count
+		FROM ipam_folders f
+		ORDER BY f.name ASC`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	list := make([]IpamFolder, 0)
+	for rows.Next() {
+		var f IpamFolder
+		if rows.Scan(&f.ID, &f.Name, &f.Description, &f.PrefixCount) == nil {
+			list = append(list, f)
+		}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateIpamFolder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "nome da pasta é obrigatório")
+		return
+	}
+	res, err := s.store.Noc.Exec(`INSERT INTO ipam_folders (name, description, created_at) VALUES (?, ?, ?)`, name, strings.TrimSpace(req.Description), time.Now().Unix())
+	if err != nil {
+		writeErr(w, http.StatusConflict, "pasta já existe ou erro: "+err.Error())
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": name})
+}
+
+func (s *Server) handleUpdateIpamFolder(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "folderID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "folderID inválido")
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	newName := strings.TrimSpace(req.Name)
+	if newName == "" {
+		writeErr(w, http.StatusBadRequest, "nome da pasta é obrigatório")
+		return
+	}
+	var oldName string
+	if err := s.store.Noc.QueryRow(`SELECT name FROM ipam_folders WHERE id = ?`, id).Scan(&oldName); err != nil {
+		writeErr(w, http.StatusNotFound, "pasta não encontrada")
+		return
+	}
+	tx, err := s.store.Noc.Begin()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`UPDATE ipam_folders SET name = ?, description = ? WHERE id = ?`, newName, strings.TrimSpace(req.Description), id); err != nil {
+		writeErr(w, http.StatusConflict, "já existe uma pasta com este nome")
+		return
+	}
+	if oldName != newName {
+		_, _ = tx.Exec(`UPDATE ipam_prefixes SET network_name = ? WHERE network_name = ?`, newName, oldName)
+	}
+	if err := tx.Commit(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": newName})
+}
+
+func (s *Server) handleDeleteIpamFolder(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "folderID"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "folderID inválido")
+		return
+	}
+	var name string
+	if err := s.store.Noc.QueryRow(`SELECT name FROM ipam_folders WHERE id = ?`, id).Scan(&name); err != nil {
+		writeErr(w, http.StatusNotFound, "pasta não encontrada")
+		return
+	}
+	var cnt int
+	_ = s.store.Noc.QueryRow(`SELECT COUNT(*) FROM ipam_prefixes WHERE network_name = ?`, name).Scan(&cnt)
+	if cnt > 0 {
+		writeErr(w, http.StatusConflict, fmt.Sprintf("existem %d sub-rede(s) nesta pasta; mova ou exclua-as antes", cnt))
+		return
+	}
+	_, _ = s.store.Noc.Exec(`DELETE FROM ipam_folders WHERE id = ?`, id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) loadAllDeviceIPs() []struct {
 	id     int64
 	name   string
@@ -993,8 +1110,12 @@ func (s *Server) handleSplitIpamPrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		NewPrefixLen int  `json:"new_prefix_len"`
-		DeleteParent bool `json:"delete_parent"`
+		SubCIDR      string `json:"sub_cidr"`
+		Description  string `json:"description"`
+		VlanID       *int   `json:"vlan_id"`
+		Status       string `json:"status"`
+		NewPrefixLen int    `json:"new_prefix_len"`
+		DeleteParent bool   `json:"delete_parent"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -1011,6 +1132,42 @@ func (s *Server) handleSplitIpamPrefix(w http.ResponseWriter, r *http.Request) {
 	pfx, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if subStr := strings.TrimSpace(req.SubCIDR); subStr != "" {
+		subPfx, err := netip.ParsePrefix(subStr)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "sub-rede CIDR inválida")
+			return
+		}
+		subPfx = subPfx.Masked()
+		if subPfx.Addr().BitLen() != pfx.Addr().BitLen() || subPfx.Bits() <= pfx.Bits() || !pfx.Contains(subPfx.Addr()) {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("a sub-rede %s precisa estar contida dentro de %s e ser mais específica", subPfx.String(), pfx.String()))
+			return
+		}
+		subDesc := strings.TrimSpace(req.Description)
+		if subDesc == "" {
+			subDesc = desc
+		}
+		subVlan := vlan
+		if req.VlanID != nil {
+			subVlan = *req.VlanID
+		}
+		subStatus := strings.TrimSpace(req.Status)
+		if subStatus == "" {
+			subStatus = "active"
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE ipam_prefixes SET status = 'container' WHERE id = ? AND status = 'active'`, id)
+		res, err := s.store.Noc.Exec(
+			`INSERT INTO ipam_prefixes (network_name, cidr, family, parent_id, description, tenant_id, vlan_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			netName, subPfx.String(), fam, id, subDesc, tenantID, subVlan, subStatus, time.Now().Unix(),
+		)
+		if err != nil {
+			writeErr(w, http.StatusConflict, "sub-rede já cadastrada ou erro: "+err.Error())
+			return
+		}
+		subID, _ := res.LastInsertId()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": subID, "created": []string{subPfx.String()}})
 		return
 	}
 	maxBits := 32

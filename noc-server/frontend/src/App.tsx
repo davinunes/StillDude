@@ -4805,7 +4805,7 @@ export default function App() {
       {showSubmapModal && activeMapId != null && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 60 }}
-          onClick={() => setShowSubmapModal(false)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSubmapModal(false) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 360, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
@@ -4950,7 +4950,7 @@ export default function App() {
       {deleteNodeConfirm && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 90 }}
-          onClick={() => setDeleteNodeConfirm(null)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setDeleteNodeConfirm(null) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 420, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
@@ -4997,7 +4997,7 @@ export default function App() {
       {deleteMapConfirm && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 90 }}
-          onClick={() => setDeleteMapConfirm(null)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setDeleteMapConfirm(null) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 430, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
@@ -5067,7 +5067,7 @@ export default function App() {
       {showReplaceModal && topo && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 90 }}
-          onClick={() => setShowReplaceModal(false)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setShowReplaceModal(false) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 760, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
@@ -5287,7 +5287,7 @@ export default function App() {
       {showCableChartModal && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 85 }}
-          onClick={() => setShowCableChartModal(false)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCableChartModal(false) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 420, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}

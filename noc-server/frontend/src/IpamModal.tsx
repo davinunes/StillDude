@@ -115,7 +115,15 @@ interface TreeNode {
   children: TreeNode[]
 }
 
+interface IpamFolder {
+  id: number
+  name: string
+  description: string
+  prefix_count: number
+}
+
 export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
+  const [folders, setFolders] = useState<IpamFolder[]>([])
   const [prefixes, setPrefixes] = useState<PrefixItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const v = Number(localStorage.getItem('noc_ipam_selected_id') || 0)
@@ -129,13 +137,24 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
   const [collapsedNodes, setCollapsedNodes] = useState<Record<number, boolean>>({})
 
-  const [newNet, setNewNet] = useState('Core')
+  const [newNet, setNewNet] = useState('Default')
   const [newCidr, setNewCidr] = useState('')
   const [newVlan, setNewVlan] = useState(0)
   const [newDesc, setNewDesc] = useState('')
 
   const [addrModal, setAddrModal] = useState<{ ip: string; hostname: string; description: string; status: string; id?: number } | null>(null)
   const [editPrefix, setEditPrefix] = useState<{ id: number; network_name: string; cidr: string; vlan_id: number; description: string; status: string } | null>(null)
+  const [folderModal, setFolderModal] = useState<{ id?: number; name: string; description: string } | null>(null)
+  const [splitModal, setSplitModal] = useState<{
+    prefix: PrefixItem
+    mode: 'single' | 'all'
+    subCidr: string
+    subDesc: string
+    subVlan: number
+    subStatus: string
+    newLen: number
+    deleteParent: boolean
+  } | null>(null)
   const [deviceCard, setDeviceCard] = useState<DeviceCardDetail | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
@@ -157,7 +176,21 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
     return () => ro.disconnect()
   }, [detail?.prefix_id])
 
+  const loadFolders = () => {
+    fetch('/api/ipam/folders')
+      .then((r) => r.json())
+      .then((list: IpamFolder[]) => {
+        const arr = Array.isArray(list) ? list : []
+        setFolders(arr)
+        if (arr.length > 0 && !arr.some((f) => f.name === newNet)) {
+          setNewNet(arr[0].name)
+        }
+      })
+      .catch(() => {})
+  }
+
   const loadPrefixes = () => {
+    loadFolders()
     fetch('/api/ipam/prefixes')
       .then((r) => r.json())
       .then((list: PrefixItem[]) => {
@@ -234,24 +267,72 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
   const splitPrefix = (p: PrefixItem) => {
     const maxB = p.family === 6 ? 128 : 32
     const currentB = Number(p.cidr.split('/')[1] || 24)
-    const suggested = Math.min(maxB, currentB + 1)
-    const raw = window.prompt(`Dividir ${p.cidr} em qual máscara? (atual /${currentB}, máximo /${Math.min(maxB, currentB + 8)}):`, String(suggested))
-    if (!raw) return
-    const targetLen = Number(raw)
-    if (!Number.isInteger(targetLen) || targetLen <= currentB || targetLen > maxB) {
-      window.alert('Tamanho de prefixo inválido')
-      return
-    }
-    const delParent = window.confirm('Remover o prefixo pai após dividir? (OK = remover pai, Cancelar = manter pai como container)')
+    const baseAddr = p.cidr.split('/')[0]
+    const defaultSubLen = p.family === 4 ? Math.min(maxB, currentB + 4) : Math.min(maxB, currentB + 16)
+    setSplitModal({
+      prefix: p,
+      mode: 'single',
+      subCidr: `${baseAddr}/${defaultSubLen}`,
+      subDesc: p.description || '',
+      subVlan: p.vlan_id || 0,
+      subStatus: 'active',
+      newLen: Math.min(maxB, currentB + 1),
+      deleteParent: false
+    })
+  }
+
+  const submitSplit = () => {
+    if (!splitModal) return
+    const p = splitModal.prefix
+    setMsg(null)
+    const payload =
+      splitModal.mode === 'single'
+        ? {
+            sub_cidr: splitModal.subCidr.trim(),
+            description: splitModal.subDesc.trim(),
+            vlan_id: Number(splitModal.subVlan) || 0,
+            status: splitModal.subStatus || 'active'
+          }
+        : {
+            new_prefix_len: Number(splitModal.newLen),
+            delete_parent: splitModal.deleteParent
+          }
     fetch(`/api/ipam/prefixes/${p.id}/split`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_prefix_len: targetLen, delete_parent: delParent })
+      body: JSON.stringify(payload)
     })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(d.error || 'Erro ao dividir')
-        setMsg(`✓ ${p.cidr} dividido em ${d.created?.length || 0} sub-redes`)
+        setSplitModal(null)
+        setMsg(
+          splitModal.mode === 'single'
+            ? `✓ Sub-rede ${d.created?.[0] || ''} criada dentro de ${p.cidr}`
+            : `✓ ${p.cidr} dividido em ${d.created?.length || 0} sub-redes`
+        )
+        loadPrefixes()
+        if (d.id) setSelectedId(d.id)
+      })
+      .catch((e) => setMsg(`❌ ${e instanceof Error ? e.message : 'Erro'}`))
+  }
+
+  const saveFolder = () => {
+    if (!folderModal || !folderModal.name.trim()) return
+    setMsg(null)
+    const isEdit = Boolean(folderModal.id)
+    fetch(isEdit ? `/api/ipam/folders/${folderModal.id}` : '/api/ipam/folders', {
+      method: isEdit ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: folderModal.name.trim(), description: folderModal.description.trim() })
+    })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(d.error || 'Erro ao salvar pasta')
+        const savedName = folderModal.name.trim()
+        setFolderModal(null)
+        setNewNet(savedName)
+        setMsg(`✓ Pasta "${savedName}" salva`)
         loadPrefixes()
       })
       .catch((e) => setMsg(`❌ ${e instanceof Error ? e.message : 'Erro'}`))
@@ -338,6 +419,12 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       byFolder.set(folder, arr)
     }
 
+    for (const f of folders) {
+      if (!q && familyFilter === 'all' && !byFolder.has(f.name)) {
+        byFolder.set(f.name, [])
+      }
+    }
+
     const result: { folder: string; roots: TreeNode[] }[] = []
     for (const [folder, items] of byFolder.entries()) {
       const parsed = new Map<number, { net: bigint; bits: number; maxBits: number } | null>()
@@ -371,7 +458,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       result.push({ folder, roots })
     }
     return result.sort((a, b) => a.folder.localeCompare(b.folder))
-  }, [filteredPrefixes])
+  }, [filteredPrefixes, folders, q, familyFilter])
 
   const hostMap = new Map<string, HostItem>()
   if (detail?.hosts) {
@@ -430,9 +517,28 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
                 {p.cidr}
               </strong>
             </div>
-            <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: p.family === 6 ? '#3b0764' : '#0c4a6e', color: p.family === 6 ? '#d8b4fe' : '#7dd3fc', fontWeight: 700, flexShrink: 0 }}>
-              v{p.family}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              {p.vlan_id > 0 && (
+                <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: '#1e293b', color: '#fbbf24', border: '1px solid #475569', fontWeight: 600 }}>
+                  V{p.vlan_id}
+                </span>
+              )}
+              <span
+                style={{
+                  fontSize: 9.5,
+                  padding: '1px 5px',
+                  borderRadius: 4,
+                  background: p.status === 'container' ? '#3b0764' : p.status === 'reserved' ? '#78350f' : p.status === 'deprecated' ? '#334155' : '#14532d',
+                  color: p.status === 'container' ? '#e9d5ff' : p.status === 'reserved' ? '#fde68a' : p.status === 'deprecated' ? '#cbd5e1' : '#86efac',
+                  fontWeight: 700
+                }}
+              >
+                {p.status === 'container' ? 'Container' : p.status === 'reserved' ? 'Reserv.' : p.status === 'deprecated' ? 'Obsol.' : 'Ativo'}
+              </span>
+              <span style={{ fontSize: 9.5, padding: '1px 5px', borderRadius: 4, background: p.family === 6 ? '#3b0764' : '#0c4a6e', color: p.family === 6 ? '#d8b4fe' : '#7dd3fc', fontWeight: 700 }}>
+                v{p.family}
+              </span>
+            </div>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: '#94a3b8', marginTop: 3, paddingLeft: 17 }}>
             <span>{p.vlan_id > 0 ? `VLAN ${p.vlan_id}` : p.description || (hasChildren ? `${node.children.length} sub-rede(s)` : 'Sub-rede')}</span>
@@ -499,9 +605,25 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: '1px solid var(--noc-border, #1e293b)', paddingRight: 12, gap: 8 }}>
           {canWrite && (
             <div style={{ padding: 10, borderRadius: 8, background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontWeight: 700, fontSize: 11.5, color: '#38bdf8' }}>+ Cadastrar Rede / Prefixo</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 6 }}>
-                <input style={inp} placeholder="Rede / Pasta (ex: IP · Públicos)" value={newNet} onChange={(e) => setNewNet(e.target.value)} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontWeight: 700, fontSize: 11.5, color: '#38bdf8' }}>+ Cadastrar Sub-rede</span>
+                <button
+                  type="button"
+                  onClick={() => setFolderModal({ name: '', description: '' })}
+                  style={{ background: '#1e293b', color: '#fcd34d', border: '1px solid #334155', borderRadius: 5, padding: '2px 8px', fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  📁 + Nova Pasta
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 82px', gap: 6 }}>
+                <select style={inp} value={newNet} onChange={(e) => setNewNet(e.target.value)} title="Pasta de destino">
+                  {folders.length === 0 && <option value="Default">Default</option>}
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.name}>
+                      📁 {f.name}
+                    </option>
+                  ))}
+                </select>
                 <input type="number" min={0} style={inp} placeholder="VLAN" value={newVlan || ''} onChange={(e) => setNewVlan(Number(e.target.value) || 0)} />
               </div>
               <input style={inp} placeholder="CIDR (ex: 45.185.112.0/22 ou 2804:1234::/48)" value={newCidr} onChange={(e) => setNewCidr(e.target.value)} />
@@ -538,31 +660,67 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
           <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {folderTrees.map(({ folder, roots }) => {
               const fCollapsed = Boolean(collapsedFolders[folder])
+              const fObj = folders.find((f) => f.name === folder)
               return (
                 <div key={folder}>
-                  <button
-                    type="button"
-                    onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))}
-                    style={{
-                      width: '100%',
-                      background: 'transparent',
-                      border: 'none',
-                      padding: '4px 2px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      color: '#cbd5e1',
-                      fontWeight: 700,
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      marginBottom: 4
-                    }}
-                  >
-                    <span style={{ fontSize: 10, color: '#94a3b8' }}>{fCollapsed ? '▸' : '▾'}</span>
-                    <span>📁 {folder}</span>
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, marginBottom: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))}
+                      style={{
+                        flex: 1,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: '4px 2px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        color: '#cbd5e1',
+                        fontWeight: 700,
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        textAlign: 'left'
+                      }}
+                    >
+                      <span style={{ fontSize: 10, color: '#94a3b8' }}>{fCollapsed ? '▸' : '▾'}</span>
+                      <span>📁 {folder}</span>
+                    </button>
+                    {canWrite && fObj && (
+                      <div style={{ display: 'flex', gap: 3 }}>
+                        <button
+                          type="button"
+                          title="Renomear pasta"
+                          onClick={() => setFolderModal({ id: fObj.id, name: fObj.name, description: fObj.description || '' })}
+                          style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, padding: '2px 4px' }}
+                        >
+                          ✏️
+                        </button>
+                        {roots.length === 0 && (
+                          <button
+                            type="button"
+                            title="Excluir pasta vazia"
+                            onClick={() => {
+                              if (!window.confirm(`Excluir pasta "${fObj.name}"?`)) return
+                              fetch(`/api/ipam/folders/${fObj.id}`, { method: 'DELETE' })
+                                .then(async (r) => {
+                                  const d = await r.json().catch(() => ({}))
+                                  if (!r.ok) throw new Error(d.error || 'Erro ao excluir pasta')
+                                  loadPrefixes()
+                                })
+                                .catch((e) => setMsg(`❌ ${e instanceof Error ? e.message : 'Erro'}`))
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 11, padding: '2px 4px' }}
+                          >
+                            🗑
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   {!fCollapsed && roots.map((r) => renderTreeNode(r, 0))}
+                  {!fCollapsed && roots.length === 0 && (
+                    <div style={{ fontSize: 10.5, color: '#64748b', paddingLeft: 18, marginBottom: 4 }}>Pasta vazia</div>
+                  )}
                 </div>
               )
             })}
@@ -890,7 +1048,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       {addrModal && detail && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 160 }}
-          onClick={() => setAddrModal(null)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setAddrModal(null) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 16, width: 380, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
@@ -921,7 +1079,7 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
       {editPrefix && (
         <div
           style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 160 }}
-          onClick={() => setEditPrefix(null)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setEditPrefix(null) }}
         >
           <div
             style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 16, width: 400, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
@@ -929,8 +1087,15 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
           >
             <strong style={{ fontSize: 14, color: '#fcd34d' }}>✏️ Editar Rede / Sub-rede</strong>
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <label style={{ fontSize: 11, color: '#94a3b8' }}>Rede / Pasta</label>
-              <input style={inp} placeholder="Rede / Pasta (ex: Core)" value={editPrefix.network_name} onChange={(e) => setEditPrefix({ ...editPrefix, network_name: e.target.value })} />
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>Pasta</label>
+              <select style={inp} value={editPrefix.network_name} onChange={(e) => setEditPrefix({ ...editPrefix, network_name: e.target.value })}>
+                {!folders.some((f) => f.name === editPrefix.network_name) && (
+                  <option value={editPrefix.network_name}>{editPrefix.network_name}</option>
+                )}
+                {folders.map((f) => (
+                  <option key={f.id} value={f.name}>📁 {f.name}</option>
+                ))}
+              </select>
               <label style={{ fontSize: 11, color: '#94a3b8' }}>CIDR (IPv4 ou IPv6)</label>
               <input style={inp} placeholder="CIDR (ex: 10.0.0.0/24)" value={editPrefix.cidr} onChange={(e) => setEditPrefix({ ...editPrefix, cidr: e.target.value })} />
               <div style={{ display: 'flex', gap: 8 }}>
@@ -962,6 +1127,157 @@ export function IpamModal({ canWrite, onOpenDevice, onClose }: Props) {
           </div>
         </div>
       )}
+      {folderModal && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 160 }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setFolderModal(null) }}
+        >
+          <div
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 16, width: 380, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <strong style={{ fontSize: 14, color: '#fcd34d' }}>{folderModal.id ? '✏️ Renomear Pasta' : '📁 Nova Pasta IPAM'}</strong>
+            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>Nome da Pasta</label>
+              <input style={inp} placeholder="Ex: IP · Públicos, Backbone, Clientes" value={folderModal.name} onChange={(e) => setFolderModal({ ...folderModal, name: e.target.value })} />
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>Descrição (opcional)</label>
+              <input style={inp} placeholder="Descrição" value={folderModal.description} onChange={(e) => setFolderModal({ ...folderModal, description: e.target.value })} />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" onClick={() => setFolderModal(null)} style={{ background: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: 6, padding: '6px 12px', cursor: 'pointer' }}>
+                  Cancelar
+                </button>
+                <button type="button" onClick={saveFolder} style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 14px', fontWeight: 600, cursor: 'pointer' }}>
+                  Salvar Pasta
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {splitModal && (() => {
+        const p = splitModal.prefix
+        const maxB = p.family === 6 ? 128 : 32
+        const curB = Number(p.cidr.split('/')[1] || 24)
+        const baseAddr = p.cidr.split('/')[0]
+        const stepChoices = p.family === 4
+          ? [1, 2, 3, 4, 5, 6].map((d) => curB + d).filter((b) => b <= maxB)
+          : [4, 8, 16, 32].map((d) => curB + d).filter((b) => b <= maxB)
+        return (
+          <div
+            style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 160 }}
+            onMouseDown={(e) => { if (e.target === e.currentTarget) setSplitModal(null) }}
+          >
+            <div
+              style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 16, width: 440, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <strong style={{ fontSize: 14, color: '#93c5fd' }}>✂️ Dividir / Criar Sub-rede em {p.cidr}</strong>
+              <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setSplitModal({ ...splitModal, mode: 'single' })}
+                  style={{
+                    flex: 1,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    background: splitModal.mode === 'single' ? '#0284c7' : '#0f172a',
+                    color: splitModal.mode === 'single' ? '#fff' : '#94a3b8',
+                    border: `1px solid ${splitModal.mode === 'single' ? '#38bdf8' : '#334155'}`
+                  }}
+                >
+                  ➕ Criar 1 Sub-rede Dentro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSplitModal({ ...splitModal, mode: 'all' })}
+                  style={{
+                    flex: 1,
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    background: splitModal.mode === 'all' ? '#7e22ce' : '#0f172a',
+                    color: splitModal.mode === 'all' ? '#fff' : '#94a3b8',
+                    border: `1px solid ${splitModal.mode === 'all' ? '#a855f7' : '#334155'}`
+                  }}
+                >
+                  ✂️ Dividir em Blocos Iguais
+                </button>
+              </div>
+
+              {splitModal.mode === 'single' ? (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                    Cria uma sub-rede específica dentro de <strong>{p.cidr}</strong> (pasta <strong>{p.network_name}</strong>):
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {stepChoices.map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        onClick={() => setSplitModal({ ...splitModal, subCidr: `${baseAddr}/${b}` })}
+                        style={{ background: '#1e293b', color: '#7dd3fc', border: '1px solid #334155', borderRadius: 4, padding: '2px 7px', fontSize: 10.5, cursor: 'pointer' }}
+                      >
+                        /{b}
+                      </button>
+                    ))}
+                  </div>
+                  <label style={{ fontSize: 11, color: '#94a3b8' }}>CIDR da Sub-rede</label>
+                  <input style={inp} placeholder={`Ex: ${baseAddr}/${Math.min(maxB, curB + 4)}`} value={splitModal.subCidr} onChange={(e) => setSplitModal({ ...splitModal, subCidr: e.target.value })} />
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: 11, color: '#94a3b8' }}>VLAN</label>
+                      <input style={inp} type="number" value={splitModal.subVlan || ''} onChange={(e) => setSplitModal({ ...splitModal, subVlan: Number(e.target.value) || 0 })} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: 11, color: '#94a3b8' }}>Status</label>
+                      <select style={inp} value={splitModal.subStatus} onChange={(e) => setSplitModal({ ...splitModal, subStatus: e.target.value })}>
+                        <option value="active">Ativo</option>
+                        <option value="reserved">Reservado</option>
+                        <option value="container">Container</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label style={{ fontSize: 11, color: '#94a3b8' }}>Descrição</label>
+                  <input style={inp} placeholder="Descrição da sub-rede" value={splitModal.subDesc} onChange={(e) => setSplitModal({ ...splitModal, subDesc: e.target.value })} />
+                </div>
+              ) : (
+                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                    Divide todo o bloco <strong>{p.cidr}</strong> em sub-redes iguais (máximo 256 blocos):
+                  </div>
+                  <label style={{ fontSize: 11, color: '#94a3b8' }}>Nova máscara (atual /{curB})</label>
+                  <select style={inp} value={splitModal.newLen} onChange={(e) => setSplitModal({ ...splitModal, newLen: Number(e.target.value) })}>
+                    {Array.from({ length: Math.min(8, maxB - curB) }, (_, i) => curB + i + 1).map((b) => (
+                      <option key={b} value={b}>
+                        /{b} ({1 << (b - curB)} sub-redes)
+                      </option>
+                    ))}
+                  </select>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#cbd5e1', cursor: 'pointer', marginTop: 4 }}>
+                    <input type="checkbox" checked={splitModal.deleteParent} onChange={(e) => setSplitModal({ ...splitModal, deleteParent: e.target.checked })} />
+                    Remover prefixo pai após dividir (desmarcado = manter como Container)
+                  </label>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setSplitModal(null)} style={{ background: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: 6, padding: '6px 12px', cursor: 'pointer' }}>
+                  Cancelar
+                </button>
+                <button type="button" onClick={submitSplit} style={{ background: '#0284c7', color: '#fff', border: 'none', borderRadius: 6, padding: '6px 14px', fontWeight: 600, cursor: 'pointer' }}>
+                  Confirmar
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </FloatingModal>
   )
 }

@@ -124,7 +124,7 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
   return (
     <div
       style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 145 }}
-      onClick={onClose}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
         style={{
