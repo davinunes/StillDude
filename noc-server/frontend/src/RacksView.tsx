@@ -36,6 +36,7 @@ interface DeviceOpt {
   name: string
   primary_ip: string
   model_id?: number | null
+  u_height?: number
 }
 
 interface ModelOpt {
@@ -508,7 +509,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                 placeholder="Pesquisar dispositivo por nome ou IP..."
                 options={[
                   { value: '', label: '-- Item avulso (sem device) --' },
-                  ...devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})` }))
+                  ...devices.map((d) => ({ value: d.id, label: `${d.name} (${d.primary_ip})${d.u_height && d.u_height > 1 ? ` · ${d.u_height}U` : ''}` }))
                 ]}
                 onChange={(val) => {
                   const did = val ? Number(val) : ''
@@ -516,7 +517,7 @@ export function RacksView({ activeMapId, canWrite, onSelectDevice, onOpenCatalog
                   if (did) {
                     const d = devices.find((x) => x.id === did)
                     const m = d?.model_id ? models.find((x) => x.id === d.model_id) : null
-                    setSlotUHeight(m?.u_height || 1)
+                    setSlotUHeight(m?.u_height || d?.u_height || 1)
                   }
                 }}
               />

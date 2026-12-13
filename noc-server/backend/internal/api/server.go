@@ -877,13 +877,15 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.Noc.Query(`
-		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.serial_number, d.location,
+		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.model_id, COALESCE(dm.u_height, 1), d.serial_number, d.location,
 		       d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled,
 		       d.ssh_port, d.winbox_port, d.web_port, d.web_https, d.status, d.last_seen_at, d.latency_ms, d.packet_loss,
 		       EXISTS(SELECT 1 FROM device_credentials dc WHERE dc.device_id = d.id) AS has_creds,
 		       (SELECT COUNT(*) FROM device_probes dp WHERE dp.device_id = d.id AND dp.enabled = 1) AS probe_count,
 		       COALESCE((SELECT GROUP_CONCAT(DISTINCT m.name) FROM map_nodes mn JOIN maps m ON m.id = mn.map_id WHERE mn.device_id = d.id), '') AS map_names
-		FROM devices d ORDER BY d.name ASC`)
+		FROM devices d
+		LEFT JOIN device_models dm ON dm.id = d.model_id
+		ORDER BY d.name ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -893,14 +895,19 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	list := make([]models.Device, 0)
 	for rows.Next() {
 		var d models.Device
+		var modelID sql.NullInt64
 		var enabledInt, webHTTPSInt, hasCreds int
 		var mapNamesStr string
-		if err := rows.Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &d.SerialNumber, &d.Location,
+		if err := rows.Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &modelID, &d.UHeight, &d.SerialNumber, &d.Location,
 			&d.PollIntervalS, &d.FailThreshold, &enabledInt,
 			&d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt, &d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss,
 			&hasCreds, &d.ProbeCount, &mapNamesStr); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if modelID.Valid {
+			v := modelID.Int64
+			d.ModelID = &v
 		}
 		d.Enabled = enabledInt == 1
 		d.WebHTTPS = webHTTPSInt == 1
