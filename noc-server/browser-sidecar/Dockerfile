@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
          [ -f "$f" ] && sed -i -E 's/^(jdk\.(tls|jar|certpath)\.disabledAlgorithms=)/#\1/' "$f"; \
        done \
     && mkdir -p /etc/xdg /etc/chromium/policies/managed \
-    && printf '[Default Applications]\napplication/x-java-jnlp-file=itweb-javaws.desktop\n' > /etc/xdg/mimeapps.list \
-    && xdg-mime default itweb-javaws.desktop application/x-java-jnlp-file \
+    && printf '[Default Applications]\napplication/x-java-jnlp-file=icedtea-netx-javaws.desktop\n' > /etc/xdg/mimeapps.list \
+    && xdg-mime default icedtea-netx-javaws.desktop application/x-java-jnlp-file \
     && echo '{"AutoOpenFileTypes": ["jnlp"], "DownloadRestrictions": 0, "SafeBrowsingEnabled": false}' > /etc/chromium/policies/managed/jnlp_policy.json
 
 WORKDIR /opt/browser

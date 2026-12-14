@@ -258,7 +258,71 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def is_jnlp_file(path):
+    name = os.path.basename(path).lower()
+    if name.endswith(".crdownload") or name.endswith(".tmp") or name.endswith(".part"):
+        return False
+    if ".jnlp" in name:
+        return True
+    try:
+        with open(path, "rb") as f:
+            head = f.read(256)
+        return b"<jnlp" in head.lower()
+    except Exception:
+        return False
+
+
+def jnlp_watcher_loop():
+    seen = set()
+    while True:
+        time.sleep(1.0)
+        with SESSIONS_LOCK:
+            snapshot = [(uid, s["display"], s["home"]) for uid, s in SESSIONS.items()]
+        for uid, disp, home_dir in snapshot:
+            dl_dir = os.path.join(home_dir, "Downloads")
+            if not os.path.isdir(dl_dir):
+                continue
+            try:
+                entries = os.listdir(dl_dir)
+            except OSError:
+                continue
+            for fname in entries:
+                fpath = os.path.join(dl_dir, fname)
+                if fpath in seen or not os.path.isfile(fpath):
+                    continue
+                try:
+                    if os.path.getsize(fpath) == 0:
+                        continue
+                except OSError:
+                    continue
+                if not is_jnlp_file(fpath):
+                    seen.add(fpath)
+                    continue
+                seen.add(fpath)
+                env = os.environ.copy()
+                env["DISPLAY"] = disp
+                env["HOME"] = home_dir
+                itw_cfg = os.path.join(home_dir, ".config", "icedtea-web")
+                os.makedirs(itw_cfg, exist_ok=True)
+                dep_prop = os.path.join(itw_cfg, "deployment.properties")
+                if not os.path.exists(dep_prop):
+                    try:
+                        with open(dep_prop, "w", encoding="utf-8") as df:
+                            df.write("deployment.security.level=ALLOW_UNSIGNED\n")
+                            df.write("deployment.security.askgrantdialog.notinca=false\n")
+                            df.write("deployment.security.askgrantdialog.show=false\n")
+                    except OSError:
+                        pass
+                subprocess.Popen(
+                    ["/usr/bin/javaws", "-Xtrustall", fpath],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+
 if __name__ == "__main__":
     threading.Thread(target=reaper_loop, daemon=True).start()
+    threading.Thread(target=jnlp_watcher_loop, daemon=True).start()
     server = HTTPServer(("0.0.0.0", 6081), Handler)
     server.serve_forever()
