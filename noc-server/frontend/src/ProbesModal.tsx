@@ -295,7 +295,7 @@ export function ProbesModal({ onClose, onChanged }: Props) {
         justifyContent: 'center',
         zIndex: 135
       }}
-      onClick={onClose}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
         style={{

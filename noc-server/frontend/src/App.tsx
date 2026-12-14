@@ -4706,10 +4706,10 @@ export default function App() {
             justifyContent: 'center',
             zIndex: 60
           }}
-          onClick={() => setShowAddModal(false)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setShowAddModal(false) }}
         >
           <div
-            style={{ background: '#0b1220', border: '1px solid #334155', borderRadius: 10, padding: 18, width: 380, color: '#e2e8f0', fontSize: 12 }}
+            style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 380, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
             onClick={(e) => e.stopPropagation()}
           >
             <strong style={{ fontSize: 14, color: '#38bdf8' }}>Adicionar Dispositivo ao Mapa</strong>
@@ -5545,7 +5545,7 @@ export default function App() {
             justifyContent: 'center',
             zIndex: 130
           }}
-          onClick={() => setAttachLagTarget(null)}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setAttachLagTarget(null) }}
         >
           <div
             style={{

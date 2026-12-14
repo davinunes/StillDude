@@ -84,61 +84,66 @@ export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
 
   useEffect(() => {
     let cancel = false
-    fetch(`/api/metrics/series?type=${activeTarget.type}&id=${activeTarget.id}&hours=${win.hours}`)
-      .then((r) => r.json())
-      .then(async (d) => {
-        if (cancel) return
-        const baseRx: Pt[] = d.rx || []
-        const baseTx: Pt[] = d.tx || []
-        // Para ECMP (ou LAG sem série própria), empilha/soma as séries individuais dos cabos membros
-        if (
-          activeTarget.type === 'lag' &&
-          childrenLinks &&
-          childrenLinks.length > 0 &&
-          baseRx.length === 0 &&
-          baseTx.length === 0
-        ) {
-          const memberSeries = await Promise.all(
-            childrenLinks.map((cl) =>
-              fetch(`/api/metrics/series?type=link&id=${cl.id}&hours=${win.hours}`)
-                .then((r) => r.json())
-                .catch(() => ({ rx: [], tx: [] }))
-            )
-          )
+    const loadSeries = () => {
+      fetch(`/api/metrics/series?type=${activeTarget.type}&id=${activeTarget.id}&hours=${win.hours}`)
+        .then((r) => r.json())
+        .then(async (d) => {
           if (cancel) return
-          const rxBuckets = new Map<number, number>()
-          const txBuckets = new Map<number, number>()
-          for (const ms of memberSeries) {
-            for (const p of (ms.rx || []) as Pt[]) {
-              const bk = Math.floor(p.ts / 60) * 60
-              rxBuckets.set(bk, (rxBuckets.get(bk) || 0) + p.val)
+          const baseRx: Pt[] = d.rx || []
+          const baseTx: Pt[] = d.tx || []
+          // Para ECMP (ou LAG sem série própria), empilha/soma as séries individuais dos cabos membros
+          if (
+            activeTarget.type === 'lag' &&
+            childrenLinks &&
+            childrenLinks.length > 0 &&
+            baseRx.length === 0 &&
+            baseTx.length === 0
+          ) {
+            const memberSeries = await Promise.all(
+              childrenLinks.map((cl) =>
+                fetch(`/api/metrics/series?type=link&id=${cl.id}&hours=${win.hours}`)
+                  .then((r) => r.json())
+                  .catch(() => ({ rx: [], tx: [] }))
+              )
+            )
+            if (cancel) return
+            const rxBuckets = new Map<number, number>()
+            const txBuckets = new Map<number, number>()
+            for (const ms of memberSeries) {
+              for (const p of (ms.rx || []) as Pt[]) {
+                const bk = Math.floor(p.ts / 60) * 60
+                rxBuckets.set(bk, (rxBuckets.get(bk) || 0) + p.val)
+              }
+              for (const p of (ms.tx || []) as Pt[]) {
+                const bk = Math.floor(p.ts / 60) * 60
+                txBuckets.set(bk, (txBuckets.get(bk) || 0) + p.val)
+              }
             }
-            for (const p of (ms.tx || []) as Pt[]) {
-              const bk = Math.floor(p.ts / 60) * 60
-              txBuckets.set(bk, (txBuckets.get(bk) || 0) + p.val)
-            }
+            const stackedRx = Array.from(rxBuckets.entries())
+              .sort((a, b) => a[0] - b[0])
+              .map(([ts, val]) => ({ ts, val }))
+            const stackedTx = Array.from(txBuckets.entries())
+              .sort((a, b) => a[0] - b[0])
+              .map(([ts, val]) => ({ ts, val }))
+            setRx(stackedRx)
+            setTx(stackedTx)
+          } else {
+            setRx(baseRx)
+            setTx(baseTx)
           }
-          const stackedRx = Array.from(rxBuckets.entries())
-            .sort((a, b) => a[0] - b[0])
-            .map(([ts, val]) => ({ ts, val }))
-          const stackedTx = Array.from(txBuckets.entries())
-            .sort((a, b) => a[0] - b[0])
-            .map(([ts, val]) => ({ ts, val }))
-          setRx(stackedRx)
-          setTx(stackedTx)
-        } else {
-          setRx(baseRx)
-          setTx(baseTx)
-        }
-        setRxDbm(d.rx_dbm || [])
-        setTxDbm(d.tx_dbm || [])
-        setDstRxDbm(d.dst_rx_dbm || [])
-        setDstTxDbm(d.dst_tx_dbm || [])
-        setRtt(d.rtt || [])
-      })
-      .catch(() => {})
+          setRxDbm(d.rx_dbm || [])
+          setTxDbm(d.tx_dbm || [])
+          setDstRxDbm(d.dst_rx_dbm || [])
+          setDstTxDbm(d.dst_tx_dbm || [])
+          setRtt(d.rtt || [])
+        })
+        .catch(() => {})
+    }
+    loadSeries()
+    const timer = window.setInterval(loadSeries, 5000)
     return () => {
       cancel = true
+      window.clearInterval(timer)
     }
   }, [activeTarget.type, activeTarget.id, win.hours, childrenLinks])
 

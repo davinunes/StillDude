@@ -138,7 +138,7 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
         justifyContent: 'center',
         zIndex: 140
       }}
-      onClick={onClose}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
         style={{

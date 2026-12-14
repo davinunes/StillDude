@@ -78,7 +78,7 @@ export function OutagesModal({ onClose, onSelectDevice }: Props) {
         justifyContent: 'center',
         zIndex: 130
       }}
-      onClick={onClose}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
         style={{
