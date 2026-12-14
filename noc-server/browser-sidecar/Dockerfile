@@ -7,7 +7,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tigervnc-standalone-server openbox wmctrl novnc websockify \
     fonts-dejavu-core fonts-liberation \
     chromium \
-    && rm -rf /var/lib/apt/lists/*
+    icedtea-netx xdg-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && for f in /etc/java-*-openjdk/security/java.security; do \
+         [ -f "$f" ] && sed -i -E 's/^(jdk\.(tls|jar|certpath)\.disabledAlgorithms=)/#\1/' "$f"; \
+       done \
+    && mkdir -p /etc/xdg /etc/chromium/policies/managed \
+    && printf '[Default Applications]\napplication/x-java-jnlp-file=itweb-javaws.desktop\n' > /etc/xdg/mimeapps.list \
+    && xdg-mime default itweb-javaws.desktop application/x-java-jnlp-file \
+    && echo '{"AutoOpenFileTypes": ["jnlp"], "DownloadRestrictions": 0, "SafeBrowsingEnabled": false}' > /etc/chromium/policies/managed/jnlp_policy.json
 
 WORKDIR /opt/browser
 COPY launcher.py /opt/browser/launcher.py
