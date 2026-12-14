@@ -1,16 +1,32 @@
 import { useEffect, useState } from 'react'
 
+interface PonSummary {
+  pon_index: number
+  name: string
+  oper_status: string
+  total: number
+  online: number
+  offline: number
+}
+
 interface OnuEntry {
   index: string
+  if_index?: number
   slot: number
   pon: number
   onu_id: number
+  pon_name?: string
   name: string
   serial: string
   mac: string
   status_raw: number
   online: boolean
   status_oid: string
+  expected_up?: string
+  last_down?: string
+  rx_dbm?: number | null
+  tx_dbm?: number | null
+  olt_rssi_dbm?: number | null
 }
 
 interface Props {
@@ -22,6 +38,9 @@ interface Props {
 }
 
 export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreated }: Props) {
+  const [driver, setDriver] = useState<'auto' | 'fiberhome' | 'cdata' | 'vsol'>('auto')
+  const [detectedDriver, setDetectedDriver] = useState<string>('')
+  const [pons, setPons] = useState<PonSummary[]>([])
   const [onus, setOnus] = useState<OnuEntry[]>([])
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [ponFilter, setPonFilter] = useState('')
@@ -31,14 +50,14 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
-  const runScan = () => {
+  const runScan = (drv = driver) => {
     setLoading(true)
     setErr(null)
     setMsg(null)
     fetch(`/api/devices/${deviceId}/onu-scan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ driver: 'fiberhome' })
+      body: JSON.stringify({ driver: drv })
     })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}))
@@ -47,6 +66,9 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
       })
       .then((d) => {
         const list: OnuEntry[] = Array.isArray(d.onus) ? d.onus : []
+        const ponList: PonSummary[] = Array.isArray(d.pons) ? d.pons : []
+        setDetectedDriver(String(d.driver || drv))
+        setPons(ponList)
         setOnus(list)
         setSelected({})
       })
@@ -55,7 +77,7 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
   }
 
   useEffect(() => {
-    runScan()
+    runScan('auto')
   }, [deviceId])
 
   const ponOptions = Array.from(new Set(onus.map((o) => `${o.slot}/${o.pon}`)))
@@ -79,7 +101,7 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
       const cfg = {
         oid: o.status_oid,
         operator: 'eq',
-        expected: '1',
+        expected: o.expected_up || '1',
         scale: 1,
         unit: '',
         timeout_ms: 2000
@@ -144,13 +166,30 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <div>
-            <strong style={{ fontSize: 15, color: '#22d3ee' }}>📡 Busca de ONUs (Fiberhome PON) — {deviceName}</strong>
+            <strong style={{ fontSize: 15, color: '#22d3ee' }}>
+              📡 Busca de ONUs (OLT PON{detectedDriver ? ` · ${detectedDriver.toUpperCase()}` : ''}) — {deviceName}
+            </strong>
             <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>{deviceIp}</span>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}>✕</button>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+          <select
+            value={driver}
+            onChange={(e) => {
+              const v = e.target.value as 'auto' | 'fiberhome' | 'cdata' | 'vsol'
+              setDriver(v)
+              runScan(v)
+            }}
+            title="Perfil / Driver da OLT"
+            style={{ background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 8px', fontSize: 11.5 }}
+          >
+            <option value="auto">Auto-detectar (sysObjectID)</option>
+            <option value="fiberhome">FiberHome (5875)</option>
+            <option value="cdata">C-Data (17409)</option>
+            <option value="vsol">V-SOL (37950)</option>
+          </select>
           <select
             value={ponFilter}
             onChange={(e) => setPonFilter(e.target.value)}
@@ -165,9 +204,9 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar ONU por nome, serial/LOID ou MAC..."
-            style={{ flex: '1 1 220px', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 8px', fontSize: 11.5 }}
+            style={{ flex: '1 1 200px', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 8px', fontSize: 11.5 }}
           />
-          <button onClick={runScan} disabled={loading} style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 10px', fontSize: 11, cursor: 'pointer' }}>
+          <button onClick={() => runScan(driver)} disabled={loading} style={{ background: 'var(--noc-input, #1e293b)', color: '#93c5fd', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '5px 10px', fontSize: 11, cursor: 'pointer' }}>
             {loading ? 'Consultando...' : '↻ Re-escanear'}
           </button>
           <button
@@ -182,23 +221,53 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
           </button>
         </div>
 
+        {pons.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+            {pons.map((p) => {
+              const up = p.oper_status === 'up'
+              return (
+                <div
+                  key={`${p.pon_index}-${p.name}`}
+                  style={{
+                    background: 'var(--noc-input, #0f172a)',
+                    border: `1px solid ${up ? '#15803d' : p.oper_status === 'down' ? '#991b1b' : 'var(--noc-border, #334155)'}`,
+                    borderRadius: 6,
+                    padding: '4px 8px',
+                    fontSize: 10.5,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6
+                  }}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: up ? '#22c55e' : p.oper_status === 'down' ? '#ef4444' : '#94a3b8' }} />
+                  <strong style={{ fontFamily: 'JetBrains Mono, monospace', color: '#38bdf8' }}>{p.name}</strong>
+                  <span style={{ color: '#4ade80', fontWeight: 700 }}>{p.online} on</span>
+                  <span style={{ color: p.offline > 0 ? '#f87171' : '#64748b' }}>{p.offline} off</span>
+                  <span style={{ color: '#94a3b8' }}>({p.total})</span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
         {err && <div style={{ color: '#f87171', marginBottom: 8 }}>{err}</div>}
         {msg && <div style={{ color: '#34d399', marginBottom: 8, fontWeight: 600 }}>{msg}</div>}
 
         <div style={{ flex: 1, overflow: 'auto', border: '1px solid var(--noc-border, #1e293b)', borderRadius: 8 }}>
           {loading ? (
-            <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>Consultando authOnuListTable (FIBERHOME-OLT-COMMON-MIB) via SNMP...</div>
+            <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>Consultando OLT ({driver.toUpperCase()}) via SNMP...</div>
           ) : filtered.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>Nenhuma ONU encontrada.</div>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
               <thead>
-                <tr style={{ background: 'rgba(15, 23, 42, 0.9)', color: '#94a3b8', textAlign: 'left', position: 'sticky', top: 0 }}>
+                <tr style={{ background: 'var(--noc-input, rgba(15, 23, 42, 0.9))', color: '#94a3b8', textAlign: 'left', position: 'sticky', top: 0 }}>
                   <th style={{ padding: '7px 8px', width: 28 }}></th>
-                  <th style={{ padding: '7px 8px' }}>Slot/PON/ID</th>
+                  <th style={{ padding: '7px 8px' }}>PON / ID</th>
                   <th style={{ padding: '7px 8px' }}>Nome</th>
-                  <th style={{ padding: '7px 8px' }}>Serial / LOID</th>
-                  <th style={{ padding: '7px 8px' }}>MAC</th>
+                  <th style={{ padding: '7px 8px' }}>Serial / MAC</th>
+                  <th style={{ padding: '7px 8px' }}>Rx / Tx (dBm)</th>
+                  <th style={{ padding: '7px 8px' }}>Última Queda</th>
                   <th style={{ padding: '7px 8px' }}>Status</th>
                 </tr>
               </thead>
@@ -213,11 +282,27 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
                       />
                     </td>
                     <td style={{ padding: '5px 8px', fontFamily: 'JetBrains Mono, monospace', color: '#67e8f9', fontWeight: 600 }}>
-                      {o.slot}/{o.pon}/{o.onu_id}
+                      {o.pon_name ? `${o.pon_name} #${o.onu_id}` : `${o.slot}/${o.pon}/${o.onu_id}`}
                     </td>
                     <td style={{ padding: '5px 8px' }}>{o.name || '-'}</td>
-                    <td style={{ padding: '5px 8px', fontFamily: 'JetBrains Mono, monospace', color: '#cbd5e1' }}>{o.serial || '-'}</td>
-                    <td style={{ padding: '5px 8px', fontFamily: 'JetBrains Mono, monospace', color: '#94a3b8' }}>{o.mac || '-'}</td>
+                    <td style={{ padding: '5px 8px', fontFamily: 'JetBrains Mono, monospace', color: 'var(--noc-text, #cbd5e1)', fontSize: 11 }}>
+                      {o.serial || o.mac || '-'}
+                      {o.serial && o.mac ? <div style={{ fontSize: 10, color: '#94a3b8' }}>{o.mac}</div> : null}
+                    </td>
+                    <td style={{ padding: '5px 8px', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 }}>
+                      {o.rx_dbm != null || o.tx_dbm != null ? (
+                        <span>
+                          <span style={{ color: o.rx_dbm != null && o.rx_dbm < -27 ? '#f87171' : '#38bdf8' }}>
+                            {o.rx_dbm != null ? `${o.rx_dbm.toFixed(2)}` : '-'}
+                          </span>
+                          {' / '}
+                          <span style={{ color: '#a78bfa' }}>
+                            {o.tx_dbm != null ? `${o.tx_dbm.toFixed(2)}` : '-'}
+                          </span>
+                        </span>
+                      ) : '-'}
+                    </td>
+                    <td style={{ padding: '5px 8px', fontSize: 10.5, color: '#94a3b8' }}>{o.last_down || '-'}</td>
                     <td style={{ padding: '5px 8px' }}>
                       <span
                         style={{

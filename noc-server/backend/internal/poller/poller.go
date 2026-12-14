@@ -508,7 +508,7 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 			var rxDbm, txDbm *float64
 			var ok bool
 			if lt.linkType == "pon" && lt.devType == "olt" {
-				_, rxDbm, txDbm, ok = pollFiberhomeOnuPON(client, lt.ifIndex)
+				_, rxDbm, txDbm, ok = pollOltOnuPON(client, lt.ddmVendor, lt.ifIndex)
 			} else {
 				rxDbm, txDbm, ok = readDDM(lt)
 			}
@@ -527,9 +527,9 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 			continue
 		}
 
-		// Cabo PON ligado a OLT (ONU selecionada como interface): coleta onuStatus + potência óptica Fiberhome + tráfego se houver ifTable
+		// Cabo PON ligado a OLT (ONU selecionada como interface): coleta status + potência óptica (FiberHome / C-Data / V-SOL)
 		if lt.linkID > 0 && lt.linkType == "pon" && lt.devType == "olt" {
-			operStatus, rxDbm, txDbm, _ := pollFiberhomeOnuPON(client, lt.ifIndex)
+			operStatus, rxDbm, txDbm, _ := pollOltOnuPON(client, lt.ddmVendor, lt.ifIndex)
 			if operStatus == "" {
 				operStatus = "unknown"
 			}
@@ -870,15 +870,45 @@ func pollLinkDDM(client *gosnmp.GoSNMP, lt linkTarget, entMap map[string]int) (*
 	return nil, nil, false
 }
 
-// pollFiberhomeOnuPON consulta status (authOnuListTable.11) e potência óptica (onuPonInfoTable.6/.7)
-// da FIBERHOME-OLT-COMMON-MIB para um cabo PON cujo índice é o onuIndex.
-func pollFiberhomeOnuPON(client *gosnmp.GoSNMP, onuIndex int) (string, *float64, *float64, bool) {
+var vsolDbmRe = regexp.MustCompile(`\((-?\d+(?:\.\d+)?)\s*dBm\)`)
+
+// pollOltOnuPON consulta status operacional e potência óptica (Rx/Tx) para OLTs FiberHome, C-Data ou V-SOL.
+func pollOltOnuPON(client *gosnmp.GoSNMP, vendor string, onuIndex int) (string, *float64, *float64, bool) {
 	if onuIndex <= 0 {
 		return "", nil, nil, false
 	}
-	statusOID := fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.10.1.1.11.%d", onuIndex)
-	rxOID := fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.6.%d", onuIndex)
-	txOID := fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.7.%d", onuIndex)
+	v := strings.ToLower(strings.TrimSpace(vendor))
+	if v == "" || v == "auto" {
+		if pkt, err := client.Get([]string{".1.3.6.1.2.1.1.2.0"}); err == nil && pkt != nil && len(pkt.Variables) > 0 {
+			sysObj := fmt.Sprint(pkt.Variables[0].Value)
+			switch {
+			case strings.Contains(sysObj, "1.3.6.1.4.1.17409"):
+				v = "cdata"
+			case strings.Contains(sysObj, "1.3.6.1.4.1.37950"):
+				v = "vsol"
+			default:
+				v = "fiberhome"
+			}
+		}
+	}
+
+	var statusOID, rxOID, txOID string
+	switch v {
+	case "cdata":
+		statusOID = fmt.Sprintf(".1.3.6.1.4.1.17409.2.3.4.1.1.8.%d", onuIndex)
+		rxOID = fmt.Sprintf(".1.3.6.1.4.1.17409.2.3.4.2.1.4.%d.0.0", onuIndex)
+		txOID = fmt.Sprintf(".1.3.6.1.4.1.17409.2.3.4.2.1.5.%d.0.0", onuIndex)
+	case "vsol":
+		pon := onuIndex >> 8
+		onuID := onuIndex & 0xFF
+		statusOID = fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.1.25.1.4.%d.%d", pon, onuID)
+		txOID = fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.6.%d.%d", pon, onuID)
+		rxOID = fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7.%d.%d", pon, onuID)
+	default:
+		statusOID = fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.10.1.1.11.%d", onuIndex)
+		rxOID = fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.6.%d", onuIndex)
+		txOID = fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.7.%d", onuIndex)
+	}
 
 	pkt, err := client.Get([]string{statusOID, rxOID, txOID})
 	if err != nil || pkt == nil || len(pkt.Variables) == 0 {
@@ -895,16 +925,32 @@ func pollFiberhomeOnuPON(client *gosnmp.GoSNMP, onuIndex int) (string, *float64,
 		}
 	}
 
-	var rxPtr, txPtr *float64
-	if len(pkt.Variables) > 1 && pkt.Variables[1].Type == gosnmp.Integer {
-		if v, ok := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[1].Value).Int64()); ok {
-			rxPtr = &v
+	parseOpt := func(pdu gosnmp.SnmpPDU) *float64 {
+		if pdu.Type == gosnmp.NoSuchObject || pdu.Type == gosnmp.NoSuchInstance {
+			return nil
 		}
+		if pdu.Type == gosnmp.OctetString {
+			if b, ok := pdu.Value.([]byte); ok {
+				if m := vsolDbmRe.FindStringSubmatch(string(b)); len(m) == 2 {
+					if val, err := strconv.ParseFloat(m[1], 64); err == nil && val > -60 && val < 20 {
+						return &val
+					}
+				}
+			}
+			return nil
+		}
+		if val, ok := scaleOpticalDbm(gosnmp.ToBigInt(pdu.Value).Int64()); ok {
+			return &val
+		}
+		return nil
 	}
-	if len(pkt.Variables) > 2 && pkt.Variables[2].Type == gosnmp.Integer {
-		if v, ok := scaleOpticalDbm(gosnmp.ToBigInt(pkt.Variables[2].Value).Int64()); ok {
-			txPtr = &v
-		}
+
+	var rxPtr, txPtr *float64
+	if len(pkt.Variables) > 1 {
+		rxPtr = parseOpt(pkt.Variables[1])
+	}
+	if len(pkt.Variables) > 2 {
+		txPtr = parseOpt(pkt.Variables[2])
 	}
 	return operStatus, rxPtr, txPtr, (rxPtr != nil || txPtr != nil || operStatus != "")
 }

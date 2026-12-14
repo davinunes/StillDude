@@ -173,14 +173,14 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
       ? fetch(`/api/devices/${devId}/onu-scan`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ driver: 'fiberhome' })
+          body: JSON.stringify({ driver: 'auto' })
         }).then(async (r) => {
           const d = await r.json().catch(() => ({}))
           if (!r.ok) throw new Error(d.error || 'Falha na descoberta de ONUs')
           const onus = Array.isArray(d.onus) ? d.onus : []
-          return onus.map((o: { index: string; slot: number; pon: number; onu_id: number; name: string; serial: string; online: boolean }) => ({
-            if_index: Number(o.index) || 0,
-            name: `ONU ${o.slot}/${o.pon}/${o.onu_id}${o.name ? ` · ${o.name}` : o.serial ? ` · ${o.serial}` : ''}`,
+          return onus.map((o: { index: string; if_index?: number; slot: number; pon: number; onu_id: number; pon_name?: string; name: string; serial: string; mac?: string; online: boolean }) => ({
+            if_index: o.if_index ?? (Number(o.index) || 0),
+            name: `ONU ${o.pon_name ? `${o.pon_name}#${o.onu_id}` : `${o.slot}/${o.pon}/${o.onu_id}`}${o.name ? ` · ${o.name}` : o.serial ? ` · ${o.serial}` : o.mac ? ` · ${o.mac}` : ''}`,
             speed_mbps: 1000,
             status: o.online ? 'up' : 'down'
           })) as DiscoveredIf[]
@@ -424,7 +424,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
         {loadingIfs
           ? 'Consultando SNMP...'
           : linkType === 'pon' && (devices.find((d) => d.id === masterDevId)?.device_type || '').toLowerCase() === 'olt'
-            ? '📡 Descobrir ONUs (PON / Fiberhome)'
+            ? '📡 Descobrir ONUs (OLT PON)'
             : 'Descobrir Interfaces Master (SNMP)'}
       </button>
 
@@ -465,7 +465,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
         {loadingSlaveIfs
           ? 'Consultando SNMP...'
           : linkType === 'pon' && (devices.find((d) => d.id === slaveDevId)?.device_type || '').toLowerCase() === 'olt'
-            ? '📡 Descobrir ONUs Slave (PON / Fiberhome)'
+            ? '📡 Descobrir ONUs Slave (OLT PON)'
             : 'Descobrir Interfaces Slave (SNMP)'}
       </button>
 
@@ -550,7 +550,7 @@ export function LinkPanel({ link, srcDeviceId, dstDeviceId, onClose, onChanged, 
               cursor: 'pointer'
             }}
           >
-            📡 Buscar ONUs na OLT ({oltDev.name} · Fiberhome)
+            📡 Buscar ONUs na OLT ({oltDev.name})
           </button>
         )
       })()}
