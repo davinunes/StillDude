@@ -893,24 +893,29 @@ func pollOltOnuPON(client *gosnmp.GoSNMP, vendor string, onuIndex int) (string, 
 	}
 
 	var statusOID, rxOID, txOID string
+	var getOIDs []string
 	switch v {
 	case "cdata":
 		statusOID = fmt.Sprintf(".1.3.6.1.4.1.17409.2.3.4.1.1.8.%d", onuIndex)
 		rxOID = fmt.Sprintf(".1.3.6.1.4.1.17409.2.3.4.2.1.4.%d.0.0", onuIndex)
 		txOID = fmt.Sprintf(".1.3.6.1.4.1.17409.2.3.4.2.1.5.%d.0.0", onuIndex)
+		getOIDs = []string{statusOID, rxOID, txOID}
 	case "vsol":
 		pon := onuIndex >> 8
 		onuID := onuIndex & 0xFF
 		statusOID = fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.1.25.1.4.%d.%d", pon, onuID)
+		tempOID := fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.3.%d.%d", pon, onuID)
 		txOID = fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.6.%d.%d", pon, onuID)
 		rxOID = fmt.Sprintf(".1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7.%d.%d", pon, onuID)
+		getOIDs = []string{statusOID, rxOID, txOID, tempOID}
 	default:
 		statusOID = fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.10.1.1.11.%d", onuIndex)
 		rxOID = fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.6.%d", onuIndex)
 		txOID = fmt.Sprintf(".1.3.6.1.4.1.5875.800.3.9.3.3.1.7.%d", onuIndex)
+		getOIDs = []string{statusOID, rxOID, txOID}
 	}
 
-	pkt, err := client.Get([]string{statusOID, rxOID, txOID})
+	pkt, err := client.Get(getOIDs)
 	if err != nil || pkt == nil || len(pkt.Variables) == 0 {
 		return "", nil, nil, false
 	}

@@ -177,7 +177,7 @@ func (s *Server) handleDeviceONUScan(w http.ResponseWriter, r *http.Request) {
 	case "cdata":
 		pons, out = scanCdataOLT(walkWithFallback, extractIdx)
 	case "vsol":
-		pons, out = scanVsolOLT(walkWithFallback, extractIdx)
+		pons, out = scanVsolOLT(client, walkWithFallback, extractIdx)
 	default:
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("driver OLT '%s' não suportado (use auto, fiberhome, cdata ou vsol)", driver))
 		return
@@ -467,7 +467,7 @@ func scanCdataOLT(walk func(string, gosnmp.WalkFunc), extractIdx func(string, st
 	return pons, out
 }
 
-func scanVsolOLT(walk func(string, gosnmp.WalkFunc), extractIdx func(string, string) string) ([]ponPortSummary, []onuScanEntry) {
+func scanVsolOLT(client *gosnmp.GoSNMP, walk func(string, gosnmp.WalkFunc), extractIdx func(string, string) string) ([]ponPortSummary, []onuScanEntry) {
 	// V-SOL V1600D (1.3.6.1.4.1.37950.1.1.5.12)
 	ponMap := make(map[int64]*ponPortSummary)
 	getOrNewPon := func(p int64) *ponPortSummary {
@@ -594,31 +594,23 @@ func scanVsolOLT(walk func(string, gosnmp.WalkFunc), extractIdx func(string, str
 		return nil
 	})
 
-	// Optical DDM: 1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.<col>.<pon>.<onuid> (.6=Tx, .7=Rx)
+	// Optical DDM: V-SOL V1600D não suporta WALK em 12.2.1.8.1 e exige GET com col .3 (Temp) + .6 (Tx) + .7 (Rx) por ONU online
 	const opmBase = ".1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1"
-	walk(opmBase+".6", func(pdu gosnmp.SnmpPDU) error {
-		if idx := extractIdx(pdu.Name, opmBase+".6"); idx != "" {
-			if e, ok := byIdx[idx]; ok {
-				if v, valid := parseVsolDbmString(formatOctetPrintableOrHex(pdu.Value)); valid {
+	out := make([]onuScanEntry, 0, len(byIdx))
+	for _, e := range byIdx {
+		if e.Online && e.Pon > 0 && e.OnuID > 0 {
+			tempOID := fmt.Sprintf("%s.3.%d.%d", opmBase, e.Pon, e.OnuID)
+			txOID := fmt.Sprintf("%s.6.%d.%d", opmBase, e.Pon, e.OnuID)
+			rxOID := fmt.Sprintf("%s.7.%d.%d", opmBase, e.Pon, e.OnuID)
+			if pkt, err := client.Get([]string{tempOID, txOID, rxOID}); err == nil && pkt != nil && len(pkt.Variables) >= 3 {
+				if v, valid := parseVsolDbmString(formatOctetPrintableOrHex(pkt.Variables[1].Value)); valid {
 					e.TxDbm = &v
 				}
-			}
-		}
-		return nil
-	})
-	walk(opmBase+".7", func(pdu gosnmp.SnmpPDU) error {
-		if idx := extractIdx(pdu.Name, opmBase+".7"); idx != "" {
-			if e, ok := byIdx[idx]; ok {
-				if v, valid := parseVsolDbmString(formatOctetPrintableOrHex(pdu.Value)); valid {
+				if v, valid := parseVsolDbmString(formatOctetPrintableOrHex(pkt.Variables[2].Value)); valid {
 					e.RxDbm = &v
 				}
 			}
 		}
-		return nil
-	})
-
-	out := make([]onuScanEntry, 0, len(byIdx))
-	for _, e := range byIdx {
 		e.PonName = getOrNewPon(e.Pon).Name
 		out = append(out, *e)
 	}
