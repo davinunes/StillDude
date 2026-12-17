@@ -224,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
             args = [
                 CHROME_BIN,
                 "--no-sandbox",
+                "--test-type",
                 "--disable-dev-shm-usage",
                 "--disable-gpu",
                 "--ignore-certificate-errors",
@@ -237,6 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             env = os.environ.copy()
             env["DISPLAY"] = sess["display"]
             env["HOME"] = sess["home"]
+            env["JAVA_HOME"] = "/opt/jre8"
 
             proc = subprocess.Popen(
                 args,
