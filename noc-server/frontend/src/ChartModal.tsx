@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface Pt {
   ts: number
@@ -179,15 +180,17 @@ export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
   const dstTxDbmSt = stats(dstTxDbm)
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 80 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 12, padding: 18, width: 740, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div>
-            <strong style={{ fontSize: 15, color: '#38bdf8' }}>{activeTarget.title}</strong>
-            <span style={{ marginLeft: 10, fontSize: 11, color: 'var(--noc-muted, #94a3b8)' }}>Janela: {win.label}</span>
-          </div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
-        </div>
+    <FloatingModal
+      title={`${activeTarget.title} (${win.label})`}
+      titleColor="#38bdf8"
+      initialWidth={760}
+      initialHeight={520}
+      minWidth={460}
+      minHeight={360}
+      zIndex={135}
+      onClose={onClose}
+    >
+      <div style={{ padding: 16, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         {childrenLinks && childrenLinks.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -376,6 +379,6 @@ export function ChartModal({ type, id, title, childrenLinks, onClose }: Props) {
           </div>
         )}
       </div>
-    </div>
+    </FloatingModal>
   )
 }

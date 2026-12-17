@@ -9,6 +9,7 @@ import { AlertsModal } from './AlertsModal'
 import { SshSessionItem, SshTerminalModal } from './SshTerminalModal'
 import { WinboxModal } from './WinboxModal'
 import { BrowserModal } from './BrowserModal'
+import { RdpModal } from './RdpModal'
 import { AboutModal } from './AboutModal'
 import { GeoMapView } from './GeoMapView'
 import { ChartModal } from './ChartModal'
@@ -330,7 +331,8 @@ export default function App() {
   const [mergeDeviceTarget, setMergeDeviceTarget] = useState<MergeDeviceItem | null>(null)
   const [winboxTarget, setWinboxTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
   const [browserTarget, setBrowserTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
-  const [capabilities, setCapabilities] = useState<{ winbox_web: boolean; browser_web: boolean }>({ winbox_web: false, browser_web: false })
+  const [rdpTarget, setRdpTarget] = useState<{ id: number; name: string; ip: string } | null>(null)
+  const [capabilities, setCapabilities] = useState<{ winbox_web: boolean; browser_web: boolean; rdp_web: boolean }>({ winbox_web: false, browser_web: false, rdp_web: false })
   const [authChecked, setAuthChecked] = useState(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   useEffect(() => {
@@ -339,7 +341,7 @@ export default function App() {
       .then((r) => r.json())
       .then((d) => {
         if (d && typeof d.winbox_web === 'boolean') {
-          setCapabilities({ winbox_web: Boolean(d.winbox_web), browser_web: Boolean(d.browser_web) })
+          setCapabilities({ winbox_web: Boolean(d.winbox_web), browser_web: Boolean(d.browser_web), rdp_web: Boolean(d.rdp_web) })
         }
       })
       .catch(() => {})
@@ -4014,6 +4016,18 @@ export default function App() {
                         🖥️ Winbox v4 Web (Remoto)
                       </div>
                     )}
+                    {capabilities.rdp_web && (
+                      <div
+                        style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 5, color: '#38bdf8', fontWeight: 600 }}
+                        onClick={() => {
+                          const d = ctxMenu.node.device!
+                          setRdpTarget({ id: d.id, name: d.name, ip: d.primary_ip })
+                          setCtxMenu(null)
+                        }}
+                      >
+                        🖥️ Console RDP (Remoto)
+                      </div>
+                    )}
                   </>
                 )}
                 {capabilities.browser_web && (
@@ -5820,6 +5834,14 @@ export default function App() {
           deviceName={browserTarget.name}
           deviceIp={browserTarget.ip}
           onClose={() => setBrowserTarget(null)}
+        />
+      )}
+      {rdpTarget && (
+        <RdpModal
+          deviceId={rdpTarget.id}
+          deviceName={rdpTarget.name}
+          deviceIp={rdpTarget.ip}
+          onClose={() => setRdpTarget(null)}
         />
       )}
       {chartTarget && <ChartModal type={chartTarget.type} id={chartTarget.id} title={chartTarget.title} childrenLinks={chartTarget.childrenLinks} onClose={() => setChartTarget(null)} />}

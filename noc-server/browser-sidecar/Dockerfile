@@ -1,10 +1,15 @@
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
+ENV _JAVA_AWT_WM_NONREPARENTING=1
+ENV XMODIFIERS=""
+ENV GTK_IM_MODULE=""
+ENV QT_IM_MODULE=""
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl python3 \
     tigervnc-standalone-server openbox wmctrl novnc websockify \
+    x11-xkb-utils \
     fonts-dejavu-core fonts-liberation \
     chromium \
     icedtea-netx xdg-utils \

@@ -133,8 +133,14 @@ def ensure_session(uid, width, height):
         env = os.environ.copy()
         env["DISPLAY"] = f":{display_num}"
         env["HOME"] = home_dir
+        env["_JAVA_AWT_WM_NONREPARENTING"] = "1"
+        env["XMODIFIERS"] = ""
         ob_proc = subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.35)
+        try:
+            subprocess.run(["setxkbmap", "us"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        except Exception:
+            pass
 
         sess = {
             "slot": slot,

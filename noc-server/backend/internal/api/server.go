@@ -76,6 +76,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 			r.Get("/devices/{deviceID}/snmp-info", s.handleGetDeviceSNMPInfo)
 			r.With(s.requireVaultAccess).Get("/devices/{deviceID}/ssh-ws", s.handleDeviceSSHWS)
 			r.With(s.requireVaultAccess).Get("/devices/{deviceID}/telnet-ws", s.handleDeviceTelnetWS)
+			r.With(s.requireVaultAccess).Get("/devices/{deviceID}/rdp-ws", s.handleDeviceRDPWS)
 			r.With(s.requireVaultAccess).Get("/terminal-sessions", s.handleListTerminalSessions)
 			r.With(s.requireVaultAccess).Get("/terminal-sessions/{sessionID}/view", s.handleViewTerminalSession)
 			r.With(s.requireVaultAccess).Get("/terminal-sessions/{sessionID}/download", s.handleDownloadTerminalSession)
@@ -4608,9 +4609,9 @@ func probeSidecarAvailable(envName, defaultURL string) bool {
 }
 
 func (s *Server) handleGetCapabilities(w http.ResponseWriter, r *http.Request) {
-	var winboxOK, browserOK bool
+	var winboxOK, browserOK, rdpOK bool
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		winboxOK = probeSidecarAvailable("NOC_WINBOX_URL", "http://winbox-web:6080")
@@ -4619,10 +4620,20 @@ func (s *Server) handleGetCapabilities(w http.ResponseWriter, r *http.Request) {
 		defer wg.Done()
 		browserOK = probeSidecarAvailable("NOC_BROWSER_URL", "http://browser-web:6080")
 	}()
+	go func() {
+		defer wg.Done()
+		if gAddr := guacdAddr(); gAddr != "" {
+			if c, err := net.DialTimeout("tcp", gAddr, 800*time.Millisecond); err == nil {
+				_ = c.Close()
+				rdpOK = true
+			}
+		}
+	}()
 	wg.Wait()
 	writeJSON(w, http.StatusOK, map[string]bool{
 		"winbox_web":  winboxOK,
 		"browser_web": browserOK,
+		"rdp_web":     rdpOK,
 	})
 }
 

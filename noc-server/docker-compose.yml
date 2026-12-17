@@ -35,6 +35,7 @@ services:
       - NOC_WINBOX_LAUNCHER_URL=http://winbox-web:6081
       - NOC_BROWSER_URL=http://browser-web:6080
       - NOC_BROWSER_LAUNCHER_URL=http://browser-web:6081
+      - NOC_GUACD_ADDR=noc-guacd:4822
     # Necessário futuramente para ICMP Raw Ping sem root ou com cap_net_raw
     cap_add:
       - NET_RAW
@@ -54,3 +55,8 @@ services:
     container_name: browser-web
     restart: unless-stopped
     shm_size: "1g"
+
+  guacd:
+    image: guacamole/guacd:latest
+    container_name: noc-guacd
+    restart: unless-stopped
