@@ -194,6 +194,10 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Delete("/ipam/addresses/{addrID}", s.handleDeleteIpamAddress)
 				r.Post("/ipam/prefixes/{prefixID}/split", s.handleSplitIpamPrefix)
 				r.Post("/ipam/prefixes/summarize", s.handleSummarizeIpamPrefixes)
+
+				// Integração Zabbix API
+				r.Post("/import/zabbix/preview", s.handleZabbixPreview)
+				r.Post("/import/zabbix/execute", s.handleZabbixExecute)
 			})
 
 			// Administração Global (exclusivo Superuser)

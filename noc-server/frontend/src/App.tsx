@@ -31,6 +31,7 @@ import { UsersModal } from './UsersModal'
 import { DevicesModal } from './DevicesModal'
 import { OutagesModal } from './OutagesModal'
 import { ImportWizardModal, DudeAnalysis } from './ImportWizardModal'
+import { ZabbixImportModal } from './ZabbixImportModal'
 import { parseCoordPair } from './coordParser'
 import { playAlertSound } from './soundAlert'
 import { SearchSelect } from './SearchSelect'
@@ -473,6 +474,7 @@ export default function App() {
   const [propsMinimized, setPropsMinimized] = useState(false)
   const [racksMode, setRacksMode] = useState(false)
   const [showCatalogModal, setShowCatalogModal] = useState(false)
+  const [showZabbixImport, setShowZabbixImport] = useState(false)
   const [showIpamModal, setShowIpamModal] = useState(() => localStorage.getItem('noc_ipam_open') === '1')
   useEffect(() => {
     localStorage.setItem('noc_ipam_open', showIpamModal ? '1' : '0')
@@ -1498,6 +1500,24 @@ export default function App() {
                     <div style={{ borderTop: `1px solid ${t.border}`, margin: '2px 0' }} />
                   </>
                 )}
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
+                    setShowZabbixImport(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#38bdf8',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🔌 Importar do Zabbix (API)
+                </button>
                 <button
                   onClick={() => {
                     setShowSystemMenu(false)
@@ -3929,6 +3949,24 @@ export default function App() {
                 <button
                   onClick={() => {
                     setShowSystemMenu(false)
+                    setShowZabbixImport(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#38bdf8',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🔌 Importar do Zabbix (API)
+                </button>
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
                     setShowCatalogModal(true)
                   }}
                   style={{
@@ -3990,6 +4028,24 @@ export default function App() {
                     🌐 Navegador Web (Remoto)
                   </div>
                 )}
+                <button
+                  onClick={() => {
+                    setShowSystemMenu(false)
+                    setShowZabbixImport(true)
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    background: 'transparent',
+                    color: '#38bdf8',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '7px 10px',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🔌 Importar do Zabbix (API)
+                </button>
                 <button
                   onClick={() => {
                     setShowSystemMenu(false)
@@ -5516,6 +5572,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+      {showZabbixImport && (
+        <ZabbixImportModal
+          maps={maps.map((m) => ({ id: m.id, name: m.name }))}
+          onClose={() => setShowZabbixImport(false)}
+          onCompleted={() => {
+            loadMaps(true)
+            reloadCurrentTopo()
+          }}
+        />
       )}
       {showAlerts && <AlertsModal onClose={() => setShowAlerts(false)} />}
       {importWizard && (
