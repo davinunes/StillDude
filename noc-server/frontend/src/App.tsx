@@ -3948,42 +3948,6 @@ export default function App() {
                 )}
 
                 <div style={{ padding: '4px 8px 2px', fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', borderTop: '1px solid #1e293b', marginTop: 3 }}>Ações de Acesso</div>
-                <button
-                  onClick={() => {
-                    setShowSystemMenu(false)
-                    setShowZabbixImport(true)
-                  }}
-                  style={{
-                    textAlign: 'left',
-                    background: 'transparent',
-                    color: '#38bdf8',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '7px 10px',
-                    fontSize: 12,
-                    cursor: 'pointer'
-                  }}
-                >
-                  🔌 Importar do Zabbix (API)
-                </button>
-                <button
-                  onClick={() => {
-                    setShowSystemMenu(false)
-                    setShowCatalogModal(true)
-                  }}
-                  style={{
-                    textAlign: 'left',
-                    background: 'transparent',
-                    color: '#d8b4fe',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '7px 10px',
-                    fontSize: 12,
-                    cursor: 'pointer'
-                  }}
-                >
-                  🏭 Catálogo DCIM (Modelos/Módulos)
-                </button>
                 {(currentUser.is_superuser || currentUser.can_access_vault) && (
                   <>
                     <div
@@ -4042,42 +4006,6 @@ export default function App() {
                     🌐 Navegador Web (Remoto)
                   </div>
                 )}
-                <button
-                  onClick={() => {
-                    setShowSystemMenu(false)
-                    setShowZabbixImport(true)
-                  }}
-                  style={{
-                    textAlign: 'left',
-                    background: 'transparent',
-                    color: '#38bdf8',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '7px 10px',
-                    fontSize: 12,
-                    cursor: 'pointer'
-                  }}
-                >
-                  🔌 Importar do Zabbix (API)
-                </button>
-                <button
-                  onClick={() => {
-                    setShowSystemMenu(false)
-                    setShowCatalogModal(true)
-                  }}
-                  style={{
-                    textAlign: 'left',
-                    background: 'transparent',
-                    color: '#d8b4fe',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '7px 10px',
-                    fontSize: 12,
-                    cursor: 'pointer'
-                  }}
-                >
-                  🏭 Catálogo DCIM (Modelos/Módulos)
-                </button>
                 {(currentUser.is_superuser || currentUser.can_access_vault) && (
                   <>
                     <a
