@@ -50,6 +50,15 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [ponsCollapsed, setPonsCollapsed] = useState<boolean>(() => localStorage.getItem('noc_onu_pons_collapsed') === '1')
+
+  const togglePonsCollapsed = () => {
+    setPonsCollapsed((prev) => {
+      const next = !prev
+      localStorage.setItem('noc_onu_pons_collapsed', next ? '1' : '0')
+      return next
+    })
+  }
 
   const runScan = (drv = driver) => {
     setLoading(true)
@@ -206,34 +215,69 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
           </button>
         </div>
 
-        {pons.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-            {pons.map((p) => {
-              const up = p.oper_status === 'up'
-              return (
-                <div
-                  key={`${p.pon_index}-${p.name}`}
-                  style={{
-                    background: 'var(--noc-input, #0f172a)',
-                    border: `1px solid ${up ? '#15803d' : p.oper_status === 'down' ? '#991b1b' : 'var(--noc-border, #334155)'}`,
-                    borderRadius: 6,
-                    padding: '4px 8px',
-                    fontSize: 10.5,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6
-                  }}
-                >
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: up ? '#22c55e' : p.oper_status === 'down' ? '#ef4444' : '#94a3b8' }} />
-                  <strong style={{ fontFamily: 'JetBrains Mono, monospace', color: '#38bdf8' }}>{p.name}</strong>
-                  <span style={{ color: '#4ade80', fontWeight: 700 }}>{p.online} on</span>
-                  <span style={{ color: p.offline > 0 ? '#f87171' : '#64748b' }}>{p.offline} off</span>
-                  <span style={{ color: '#94a3b8' }}>({p.total})</span>
+        {pons.length > 0 && (() => {
+          const sumOnline = pons.reduce((a, p) => a + p.online, 0)
+          const sumOffline = pons.reduce((a, p) => a + p.offline, 0)
+          const sumTotal = pons.reduce((a, p) => a + p.total, 0)
+          return (
+            <div style={{ marginBottom: 8, border: '1px solid var(--noc-border, #1e293b)', borderRadius: 8, background: 'rgba(15, 23, 42, 0.35)' }}>
+              <button
+                type="button"
+                onClick={togglePonsCollapsed}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '5px 10px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--noc-text, #e2e8f0)',
+                  cursor: 'pointer',
+                  fontSize: 11
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                  <span>{ponsCollapsed ? '▸' : '▾'}</span>
+                  <span style={{ color: '#38bdf8' }}>📊 Resumo por PON ({pons.length} portas)</span>
+                </span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: '#4ade80', fontWeight: 700 }}>{sumOnline} on</span>
+                  <span style={{ color: sumOffline > 0 ? '#f87171' : '#64748b' }}>{sumOffline} off</span>
+                  <span style={{ color: '#94a3b8' }}>({sumTotal} total)</span>
+                </span>
+              </button>
+              {!ponsCollapsed && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '4px 8px 8px', maxHeight: 130, overflowY: 'auto' }}>
+                  {pons.map((p) => {
+                    const up = p.oper_status === 'up'
+                    return (
+                      <div
+                        key={`${p.pon_index}-${p.name}`}
+                        style={{
+                          background: 'var(--noc-input, #0f172a)',
+                          border: `1px solid ${up ? '#15803d' : p.oper_status === 'down' ? '#991b1b' : 'var(--noc-border, #334155)'}`,
+                          borderRadius: 6,
+                          padding: '4px 8px',
+                          fontSize: 10.5,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6
+                        }}
+                      >
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: up ? '#22c55e' : p.oper_status === 'down' ? '#ef4444' : '#94a3b8' }} />
+                        <strong style={{ fontFamily: 'JetBrains Mono, monospace', color: '#38bdf8' }}>{p.name}</strong>
+                        <span style={{ color: '#4ade80', fontWeight: 700 }}>{p.online} on</span>
+                        <span style={{ color: p.offline > 0 ? '#f87171' : '#64748b' }}>{p.offline} off</span>
+                        <span style={{ color: '#94a3b8' }}>({p.total})</span>
+                      </div>
+                    )
+                  })}
                 </div>
-              )
-            })}
-          </div>
-        )}
+              )}
+            </div>
+          )
+        })()}
 
         {err && <div style={{ color: '#f87171', marginBottom: 8 }}>{err}</div>}
         {msg && <div style={{ color: '#34d399', marginBottom: 8, fontWeight: 600 }}>{msg}</div>}
