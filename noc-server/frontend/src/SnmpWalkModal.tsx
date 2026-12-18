@@ -128,6 +128,21 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
     ? rows.filter((r) => `${r.oid} ${r.type} ${r.value} ${r.raw_value || ''}`.toLowerCase().includes(q))
     : rows
 
+  const downloadWalk = () => {
+    if (filtered.length === 0) return
+    const lines = filtered.map((r) => `${r.oid} = ${r.type}: ${rawMode ? (r.raw_value ?? r.value) : r.value}`)
+    const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const safeName = `${deviceName || 'device'}_${deviceIp || 'ip'}`.replace(/[^a-zA-Z0-9._-]+/g, '_')
+    a.href = url
+    a.download = `snmpwalk_${safeName}.txt`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  }
+
   return (
     <FloatingModal
       title={`🔎 SNMP Walk — ${deviceName} (${deviceIp})`}
@@ -201,6 +216,25 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
             }}
           >
             {rawMode ? '🔢 Bruto' : '🔤 ASCII'}
+          </button>
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={downloadWalk}
+            title="Baixar resultado exibido em arquivo .txt"
+            style={{
+              background: 'var(--noc-input, #0f172a)',
+              color: filtered.length === 0 ? '#64748b' : '#4ade80',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 10px',
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: filtered.length === 0 ? 'not-allowed' : 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            ⬇️ Baixar (.txt)
           </button>
         </div>
 
