@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
+import { FloatingModal } from './FloatingModal'
 import { StillDudeLogo } from './StillDudeLogo'
 import { APP_VERSION } from './version'
 
@@ -68,33 +69,22 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.8)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1400,
-      }}
+    <FloatingModal
+      title={`Sobre o StillDude (${APP_VERSION})`}
+      titleColor="#22D3EE"
+      initialWidth={700}
+      initialHeight={600}
+      minWidth={460}
+      minHeight={380}
+      zIndex={150}
+      onClose={onClose}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{
-          width: 680,
-          maxWidth: '95vw',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 22,
+          padding: 20,
           color: 'var(--noc-text, #e2e8f0)',
           fontSize: 12.5,
           lineHeight: 1.55,
-          boxShadow: '0 24px 64px rgba(0,0,0,0.7)',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -202,6 +192,6 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AuthUser } from './LoginModal'
+import { FloatingModal } from './FloatingModal'
 
 interface TenantOpt {
   id: number
@@ -131,39 +132,27 @@ export function UsersModal({
   }
 
   return (
-    <div
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.78)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1300,
-      }}
+    <FloatingModal
+      title="👥 Gestão de Usuários & Permissões (RBAC por Tenant)"
+      titleColor="#38bdf8"
+      initialWidth={760}
+      initialHeight={580}
+      minWidth={520}
+      minHeight={380}
+      zIndex={150}
+      onClose={onClose}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{
-          width: 740,
-          maxWidth: '95vw',
-          maxHeight: '88vh',
+          padding: 16,
           display: 'flex',
           flexDirection: 'column',
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 10,
-          padding: 18,
+          height: '100%',
+          boxSizing: 'border-box',
           color: 'var(--noc-text, #e2e8f0)',
-          boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
           '--border': 'var(--noc-border, #334155)',
         } as React.CSSProperties}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h3 style={{ margin: 0, fontSize: 16 }}>👥 Gestão de Usuários & Permissões (RBAC por Tenant)</h3>
-          <button className="btn-ghost" onClick={onClose} style={{ padding: '4px 8px' }}>✕</button>
-        </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '210px 1fr', gap: 14, flex: 1, minHeight: 0 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderRight: '1px solid var(--border)', paddingRight: 10, overflowY: 'auto' }}>
@@ -312,6 +301,6 @@ export function UsersModal({
           </div>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

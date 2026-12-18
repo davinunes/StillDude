@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 import { ScopedOutagesList } from './ScopedOutagesList'
 
 interface Channel {
@@ -62,18 +63,17 @@ export function MapAlertsModal({ mapId, mapName, onClose, onSaved }: Props) {
   }
 
   return (
-    <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 80 }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <FloatingModal
+      title={`🔔 Alertas & Alarmes: ${mapName}`}
+      titleColor="#fbbf24"
+      initialWidth={500}
+      initialHeight={480}
+      minWidth={380}
+      minHeight={300}
+      zIndex={135}
+      onClose={onClose}
     >
-      <div
-        style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 10, padding: 18, width: 460, maxWidth: '94vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <strong style={{ fontSize: 14, color: '#fbbf24' }}>🔔 Alertas & Alarmes: {mapName}</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
-        </div>
+      <div style={{ padding: 16, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
           <button
@@ -177,6 +177,6 @@ export function MapAlertsModal({ mapId, mapName, onClose, onSaved }: Props) {
           </>
         )}
       </div>
-    </div>
+    </FloatingModal>
   )
 }

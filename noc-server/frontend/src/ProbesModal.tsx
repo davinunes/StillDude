@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 export interface ProbeItem {
   id: number
@@ -285,40 +286,17 @@ export function ProbesModal({ onClose, onChanged }: Props) {
   }
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.78)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 135
-      }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <FloatingModal
+      title="🧪 Serviços & Templates SNMP"
+      titleColor="#38bdf8"
+      initialWidth={880}
+      initialHeight={660}
+      minWidth={540}
+      minHeight={400}
+      zIndex={135}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 860,
-          maxWidth: '96vw',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <strong style={{ fontSize: 15, color: '#38bdf8' }}>🧪 Serviços & Templates SNMP</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}>
-            ✕
-          </button>
-        </div>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'flex', gap: 6, marginBottom: 12, borderBottom: '1px solid var(--noc-border, #1e293b)', paddingBottom: 8 }}>
           <button
@@ -712,6 +690,6 @@ export function ProbesModal({ onClose, onChanged }: Props) {
         </div>
         )}
       </div>
-    </div>
+    </FloatingModal>
   )
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 export interface PreviewNode {
   id: number
@@ -141,28 +142,23 @@ export function ImportWizardModal({ fileName, token, analysis, onClose, onComple
   }
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.82)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 140
-      }}
+    <FloatingModal
+      title={`🪄 Assistente Inteligente de Importação (${fileName})`}
+      titleColor="#38bdf8"
+      initialWidth={1120}
+      initialHeight={700}
+      minWidth={640}
+      minHeight={440}
+      zIndex={140}
+      onClose={onClose}
     >
       <div
         style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 1120,
-          maxWidth: '96vw',
-          maxHeight: '92vh',
+          padding: 16,
           display: 'flex',
           flexDirection: 'column',
+          height: '100%',
+          boxSizing: 'border-box',
           color: 'var(--noc-text, #e2e8f0)',
           fontSize: 12
         }}
@@ -404,6 +400,6 @@ export function ImportWizardModal({ fileName, token, analysis, onClose, onComple
           </button>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

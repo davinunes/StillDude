@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 import { DeviceTypeCfg } from './DeviceTypesModal'
 
 export interface DeviceToolItem {
@@ -102,12 +103,17 @@ export function ToolsModal({ deviceTypes, onClose }: Props) {
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 85 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 12, padding: 18, width: 680, maxWidth: '95vw', maxHeight: '90vh', overflowY: 'auto', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <strong style={{ fontSize: 15, color: '#38bdf8' }}>🛠 Tools & Functions por Tipo de Dispositivo</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
-        </div>
+    <FloatingModal
+      title="🛠 Tools & Functions por Tipo de Dispositivo"
+      titleColor="#38bdf8"
+      initialWidth={700}
+      initialHeight={580}
+      minWidth={460}
+      minHeight={360}
+      zIndex={135}
+      onClose={onClose}
+    >
+      <div style={{ padding: 16, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 150px', gap: 8, marginBottom: 8 }}>
           <input style={inputSt} placeholder="Nome da Tool (ex: MikroTik Torch / BGP Peers)" value={name} onChange={(e) => setName(e.target.value)} />
@@ -189,6 +195,6 @@ export function ToolsModal({ deviceTypes, onClose }: Props) {
           </div>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

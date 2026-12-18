@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface OutageItem {
   id: number
@@ -68,56 +69,31 @@ export function OutagesModal({ onClose, onSelectDevice }: Props) {
   const activeCount = items.filter((it) => it.ended_at === 0).length
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.78)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 130
-      }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
-    >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 980,
-          maxWidth: '96vw',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <strong style={{ fontSize: 15, color: '#f87171' }}>📉 Histórico de Quedas (Outages)</strong>
-            <span style={{ fontSize: 11, color: activeCount > 0 ? '#fca5a5' : '#4ade80', background: activeCount > 0 ? 'rgba(239,68,68,0.16)' : 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 12 }}>
-              {activeCount > 0 ? `🔴 ${activeCount} em queda agora` : '🟢 Nenhuma queda ativa'}
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              onClick={() => loadOutages(filter)}
-              style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '5px 10px', fontSize: 11.5, cursor: 'pointer' }}
-            >
-              ↻ Atualizar
-            </button>
-            <button
-              onClick={onClose}
-              style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}
-            >
-              ✕
-            </button>
-          </div>
+    <FloatingModal
+      title="📉 Histórico de Quedas (Outages)"
+      titleColor="#f87171"
+      initialWidth={980}
+      initialHeight={640}
+      minWidth={560}
+      minHeight={380}
+      zIndex={130}
+      onClose={onClose}
+      headerExtra={
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 11, color: activeCount > 0 ? '#fca5a5' : '#4ade80', background: activeCount > 0 ? 'rgba(239,68,68,0.16)' : 'rgba(34,197,94,0.12)', padding: '2px 8px', borderRadius: 12 }}>
+            {activeCount > 0 ? `🔴 ${activeCount} em queda agora` : '🟢 Nenhuma queda ativa'}
+          </span>
+          <button
+            type="button"
+            onClick={() => loadOutages(filter)}
+            style={{ background: '#1e293b', color: '#93c5fd', border: '1px solid #334155', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer' }}
+          >
+            ↻ Atualizar
+          </button>
         </div>
+      }
+    >
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
           <input
@@ -209,6 +185,6 @@ export function OutagesModal({ onClose, onSelectDevice }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

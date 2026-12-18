@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface BgpPeer {
   peer_ip: string
@@ -126,33 +127,17 @@ export function BgpPeersModal({ deviceId, deviceName, deviceIp, onClose, onCreat
   const countSel = peers.filter((p) => selected[p.peer_ip]).length
 
   return (
-    <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 145 }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <FloatingModal
+      title={`🤝 Scan Peers BGP (Huawei / MikroTik) — ${deviceName} (${deviceIp})`}
+      titleColor="#38bdf8"
+      initialWidth={840}
+      initialHeight={600}
+      minWidth={520}
+      minHeight={360}
+      zIndex={145}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 820,
-          maxWidth: '96vw',
-          maxHeight: '88vh',
-          display: 'flex',
-          flexDirection: 'column',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div>
-            <strong style={{ fontSize: 15, color: '#38bdf8' }}>🤝 Scan Peers BGP (Huawei / MikroTik) — {deviceName}</strong>
-            <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>{deviceIp}</span>
-          </div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}>✕</button>
-        </div>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 11, color: '#94a3b8' }}>
@@ -271,6 +256,6 @@ export function BgpPeersModal({ deviceId, deviceName, deviceIp, onClose, onCreat
           </button>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

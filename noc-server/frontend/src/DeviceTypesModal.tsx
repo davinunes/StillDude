@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 export interface DeviceTypeCfg {
   slug: string
@@ -108,18 +109,17 @@ export function DeviceTypesModal({ types, onChanged, onClose }: Props) {
   }
 
   return (
-    <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 85 }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <FloatingModal
+      title="🧩 Tipos de Dispositivos & Repositório de Ícones"
+      titleColor="#38bdf8"
+      initialWidth={660}
+      initialHeight={540}
+      minWidth={460}
+      minHeight={360}
+      zIndex={135}
+      onClose={onClose}
     >
-      <div
-        style={{ background: 'var(--noc-panel, #0b1220)', border: '1px solid var(--noc-border, #334155)', borderRadius: 12, padding: 18, width: 640, maxWidth: '95vw', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <strong style={{ fontSize: 15, color: '#38bdf8' }}>🧩 Tipos de Dispositivos & Repositório de Ícones</strong>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 16 }}>✕</button>
-        </div>
+      <div style={{ padding: 16, color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'grid', gridTemplateColumns: '210px 1fr', gap: 14 }}>
           <div style={{ borderRight: '1px solid var(--noc-border, #1e293b)', paddingRight: 10 }}>
@@ -225,6 +225,6 @@ export function DeviceTypesModal({ types, onChanged, onClose }: Props) {
           </div>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

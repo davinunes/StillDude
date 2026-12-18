@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface PonSummary {
   pon_index: number
@@ -144,35 +145,17 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
   const countSel = onus.filter((o) => selected[o.index]).length
 
   return (
-    <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(2, 6, 23, 0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 145 }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <FloatingModal
+      title={`📡 Busca de ONUs (OLT PON${detectedDriver ? ` · ${detectedDriver.toUpperCase()}` : ''}) — ${deviceName} (${deviceIp})`}
+      titleColor="#22d3ee"
+      initialWidth={940}
+      initialHeight={660}
+      minWidth={560}
+      minHeight={400}
+      zIndex={145}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 920,
-          maxWidth: '96vw',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div>
-            <strong style={{ fontSize: 15, color: '#22d3ee' }}>
-              📡 Busca de ONUs (OLT PON{detectedDriver ? ` · ${detectedDriver.toUpperCase()}` : ''}) — {deviceName}
-            </strong>
-            <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>{deviceIp}</span>
-          </div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}>✕</button>
-        </div>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
           <select
@@ -344,6 +327,6 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
           </div>
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }

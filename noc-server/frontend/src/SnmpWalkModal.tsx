@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { FloatingModal } from './FloatingModal'
 
 interface WalkRow {
   oid: string
@@ -128,43 +129,17 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
     : rows
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.8)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 140
-      }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <FloatingModal
+      title={`🔎 SNMP Walk — ${deviceName} (${deviceIp})`}
+      titleColor="#38bdf8"
+      initialWidth={980}
+      initialHeight={660}
+      minWidth={560}
+      minHeight={380}
+      zIndex={140}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: 'var(--noc-panel, #0b1220)',
-          border: '1px solid var(--noc-border, #334155)',
-          borderRadius: 12,
-          padding: 18,
-          width: 980,
-          maxWidth: '96vw',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          color: 'var(--noc-text, #e2e8f0)',
-          fontSize: 12
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div>
-            <strong style={{ fontSize: 15, color: '#38bdf8' }}>🔎 SNMP Walk — {deviceName}</strong>
-            <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>{deviceIp}</span>
-          </div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}>
-            ✕
-          </button>
-        </div>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box', color: 'var(--noc-text, #e2e8f0)', fontSize: 12 }}>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
           {PRESETS.map((pr) => (
@@ -311,6 +286,6 @@ export function SnmpWalkModal({ deviceId, deviceName, deviceIp, onClose, onServi
           )}
         </div>
       </div>
-    </div>
+    </FloatingModal>
   )
 }
