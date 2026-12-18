@@ -38,7 +38,7 @@ interface Props {
 }
 
 export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreated }: Props) {
-  const [driver, setDriver] = useState<'auto' | 'fiberhome' | 'cdata' | 'vsol'>('auto')
+  const [driver, setDriver] = useState<'auto' | 'fiberhome' | 'cdata' | 'vsol' | 'gigatelco'>('auto')
   const [detectedDriver, setDetectedDriver] = useState<string>('')
   const [pons, setPons] = useState<PonSummary[]>([])
   const [onus, setOnus] = useState<OnuEntry[]>([])
@@ -178,7 +178,7 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
           <select
             value={driver}
             onChange={(e) => {
-              const v = e.target.value as 'auto' | 'fiberhome' | 'cdata' | 'vsol'
+              const v = e.target.value as 'auto' | 'fiberhome' | 'cdata' | 'vsol' | 'gigatelco'
               setDriver(v)
               runScan(v)
             }}
@@ -189,6 +189,7 @@ export function OnuScanModal({ deviceId, deviceName, deviceIp, onClose, onCreate
             <option value="fiberhome">FiberHome (5875)</option>
             <option value="cdata">C-Data (17409)</option>
             <option value="vsol">V-SOL (37950)</option>
+            <option value="gigatelco">Gigatelco 1016-OT (33369)</option>
           </select>
           <select
             value={ponFilter}
