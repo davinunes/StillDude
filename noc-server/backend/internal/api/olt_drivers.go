@@ -98,6 +98,8 @@ func normalizeOltDriver(raw string) string {
 		return "vsol"
 	case strings.Contains(s, "gigatelco") || strings.Contains(s, "1016") || strings.Contains(s, "33369"):
 		return "gigatelco"
+	case strings.Contains(s, "huawei") || strings.Contains(s, "ma5800") || strings.Contains(s, "ma5600") || strings.Contains(s, "2011"):
+		return "huawei"
 	default:
 		return s
 	}
@@ -115,6 +117,8 @@ func detectOltDriver(client *gosnmp.GoSNMP, vendorHint string) string {
 			return "vsol"
 		case strings.Contains(sysObj, "1.3.6.1.4.1.33369"):
 			return "gigatelco"
+		case strings.Contains(sysObj, "1.3.6.1.4.1.2011"):
+			return "huawei"
 		}
 	}
 	if h := normalizeOltDriver(vendorHint); h != "auto" && h != "" {
@@ -184,8 +188,10 @@ func (s *Server) handleDeviceONUScan(w http.ResponseWriter, r *http.Request) {
 		pons, out = scanVsolOLT(client, walkWithFallback, extractIdx)
 	case "gigatelco":
 		pons, out = scanGigatelcoOLT(walkWithFallback, extractIdx)
+	case "huawei":
+		pons, out = scanHuaweiOLT(walkWithFallback, extractIdx)
 	default:
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("driver OLT '%s' não suportado (use auto, fiberhome, cdata, vsol ou gigatelco)", driver))
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("driver OLT '%s' não suportado (use auto, fiberhome, cdata, vsol, gigatelco ou huawei)", driver))
 		return
 	}
 
@@ -705,6 +711,208 @@ func scanGigatelcoOLT(walk func(string, gosnmp.WalkFunc), extractIdx func(string
 	out := make([]onuScanEntry, 0, len(byIdx))
 	for _, e := range byIdx {
 		ps := getOrNewPon(e.Slot, e.Pon)
+		ps.Total++
+		if e.Online {
+			ps.Online++
+			ps.OperStatus = "up"
+		} else {
+			ps.Offline++
+		}
+		e.PonName = ps.Name
+		out = append(out, *e)
+	}
+	pons := make([]ponPortSummary, 0, len(ponMap))
+	for _, ps := range ponMap {
+		pons = append(pons, *ps)
+	}
+	return pons, out
+}
+
+func formatHuaweiSerial(v any) string {
+	b, ok := v.([]byte)
+	if !ok {
+		return formatOctetPrintableOrHex(v)
+	}
+	if len(b) == 8 {
+		vendorOK := true
+		for i := 0; i < 4; i++ {
+			if b[i] < 32 || b[i] > 126 {
+				vendorOK = false
+				break
+			}
+		}
+		if vendorOK {
+			return fmt.Sprintf("%s%02X%02X%02X%02X", string(b[:4]), b[4], b[5], b[6], b[7])
+		}
+	}
+	return formatOctetPrintableOrHex(v)
+}
+
+func scanHuaweiOLT(walk func(string, gosnmp.WalkFunc), extractIdx func(string, string) string) ([]ponPortSummary, []onuScanEntry) {
+	// Huawei MA5600/MA5800 (HW-GPON-MIB: 1.3.6.1.4.1.2011.6.128.1.1)
+	const (
+		ifDescrBase  = ".1.3.6.1.2.1.2.2.1.2"
+		ifOperBase   = ".1.3.6.1.2.1.2.2.1.8"
+		ontCtrlBase  = ".1.3.6.1.4.1.2011.6.128.1.1.2.43.1"
+		ontStateBase = ".1.3.6.1.4.1.2011.6.128.1.1.2.46.1"
+		ontDdmBase   = ".1.3.6.1.4.1.2011.6.128.1.1.2.51.1"
+	)
+
+	ponMap := make(map[int64]*ponPortSummary)
+	ponCoords := make(map[int64][2]int64) // ifIndex -> [slot, pon]
+
+	parsePonLabel := func(descr string) (string, int64, int64, bool) {
+		up := strings.ToUpper(descr)
+		if !strings.Contains(up, "GPON") {
+			return "", 0, 0, false
+		}
+		// Ex: "Huawei-MA5800-V100R021-GPON_UNI 0/1/0" -> pega o último token "0/1/0"
+		fields := strings.Fields(descr)
+		last := fields[len(fields)-1]
+		parts := strings.Split(last, "/")
+		if len(parts) == 3 {
+			sl, err1 := strconv.ParseInt(parts[1], 10, 64)
+			pn, err2 := strconv.ParseInt(parts[2], 10, 64)
+			if err1 == nil && err2 == nil {
+				return "GPON " + last, sl, pn, true
+			}
+		}
+		return descr, 0, 0, true
+	}
+
+	walk(ifDescrBase, func(pdu gosnmp.SnmpPDU) error {
+		idxStr := extractIdx(pdu.Name, ifDescrBase)
+		ifIdx, err := strconv.ParseInt(idxStr, 10, 64)
+		if err != nil || ifIdx <= 0 {
+			return nil
+		}
+		descr := formatOctetPrintableOrHex(pdu.Value)
+		if lbl, sl, pn, isPon := parsePonLabel(descr); isPon {
+			ponMap[ifIdx] = &ponPortSummary{
+				PonIndex:   ifIdx,
+				Name:       lbl,
+				OperStatus: "down",
+			}
+			ponCoords[ifIdx] = [2]int64{sl, pn}
+		}
+		return nil
+	})
+
+	walk(ifOperBase, func(pdu gosnmp.SnmpPDU) error {
+		idxStr := extractIdx(pdu.Name, ifOperBase)
+		ifIdx, err := strconv.ParseInt(idxStr, 10, 64)
+		if err != nil {
+			return nil
+		}
+		if ps, ok := ponMap[ifIdx]; ok {
+			if gosnmp.ToBigInt(pdu.Value).Int64() == 1 {
+				ps.OperStatus = "up"
+			}
+		}
+		return nil
+	})
+
+	getOrNewPon := func(ifIdx int64) *ponPortSummary {
+		if ps, ok := ponMap[ifIdx]; ok {
+			return ps
+		}
+		ps := &ponPortSummary{
+			PonIndex:   ifIdx,
+			Name:       fmt.Sprintf("GPON-%d", ifIdx),
+			OperStatus: "unknown",
+		}
+		ponMap[ifIdx] = ps
+		return ps
+	}
+
+	byIdx := make(map[string]*onuScanEntry)
+	getOrNewOnu := func(idx string) *onuScanEntry {
+		if e, ok := byIdx[idx]; ok {
+			return e
+		}
+		parts := strings.Split(idx, ".")
+		var ifIdx, ontID int64
+		if len(parts) >= 2 {
+			ifIdx, _ = strconv.ParseInt(parts[0], 10, 64)
+			ontID, _ = strconv.ParseInt(parts[1], 10, 64)
+		}
+		coords := ponCoords[ifIdx]
+		ps := getOrNewPon(ifIdx)
+		e := &onuScanEntry{
+			Index:      idx,
+			IfIndex:    ifIdx,
+			Slot:       coords[0],
+			Pon:        coords[1],
+			OnuID:      ontID,
+			PonName:    ps.Name,
+			StatusOID:  ontStateBase + ".15." + idx,
+			ExpectedUp: "1",
+		}
+		byIdx[idx] = e
+		return e
+	}
+
+	walk(ontCtrlBase+".3", func(pdu gosnmp.SnmpPDU) error {
+		if idx := extractIdx(pdu.Name, ontCtrlBase+".3"); idx != "" {
+			getOrNewOnu(idx).Serial = formatHuaweiSerial(pdu.Value)
+		}
+		return nil
+	})
+	walk(ontCtrlBase+".9", func(pdu gosnmp.SnmpPDU) error {
+		if idx := extractIdx(pdu.Name, ontCtrlBase+".9"); idx != "" {
+			getOrNewOnu(idx).Name = formatOctetPrintableOrHex(pdu.Value)
+		}
+		return nil
+	})
+	walk(ontStateBase+".15", func(pdu gosnmp.SnmpPDU) error {
+		if idx := extractIdx(pdu.Name, ontStateBase+".15"); idx != "" {
+			st := gosnmp.ToBigInt(pdu.Value).Int64()
+			e := getOrNewOnu(idx)
+			e.StatusRaw = st
+			e.Online = st == 1
+		}
+		return nil
+	})
+	walk(ontDdmBase+".3", func(pdu gosnmp.SnmpPDU) error {
+		if idx := extractIdx(pdu.Name, ontDdmBase+".3"); idx != "" {
+			raw := gosnmp.ToBigInt(pdu.Value).Int64()
+			if raw != 2147483647 {
+				v := float64(raw) / 100.0
+				if v > -40 && v < 20 {
+					getOrNewOnu(idx).TxDbm = &v
+				}
+			}
+		}
+		return nil
+	})
+	walk(ontDdmBase+".4", func(pdu gosnmp.SnmpPDU) error {
+		if idx := extractIdx(pdu.Name, ontDdmBase+".4"); idx != "" {
+			raw := gosnmp.ToBigInt(pdu.Value).Int64()
+			if raw != 2147483647 {
+				v := float64(raw) / 100.0
+				if v > -60 && v < 20 {
+					getOrNewOnu(idx).RxDbm = &v
+				}
+			}
+		}
+		return nil
+	})
+	walk(ontDdmBase+".6", func(pdu gosnmp.SnmpPDU) error {
+		if idx := extractIdx(pdu.Name, ontDdmBase+".6"); idx != "" {
+			raw := gosnmp.ToBigInt(pdu.Value).Int64()
+			if raw != 2147483647 {
+				v := float64(raw-10000) / 100.0
+				if v > -60 && v < 20 {
+					getOrNewOnu(idx).OltRssiDbm = &v
+				}
+			}
+		}
+		return nil
+	})
+
+	out := make([]onuScanEntry, 0, len(byIdx))
+	for _, e := range byIdx {
+		ps := getOrNewPon(e.IfIndex)
 		ps.Total++
 		if e.Online {
 			ps.Online++
