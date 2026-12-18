@@ -401,6 +401,7 @@ func (s *Server) handleZabbixExecute(w http.ResponseWriter, r *http.Request) {
 	createdMaps := 0
 	createdNodes := 0
 	createdLinks := 0
+	var warnings []string
 	now := time.Now().Unix()
 
 	for _, h := range req.Hosts {
@@ -448,8 +449,8 @@ func (s *Server) handleZabbixExecute(w http.ResponseWriter, r *http.Request) {
 						curNotes = zNotes
 					}
 				}
-				_, _ = tx.Exec(`UPDATE devices SET vendor=?, model=?, serial_number=?, location=?, latitude=?, longitude=?, notes=? WHERE id=?`,
-					curVendor, curModel, curSerial, curLoc, curLat, curLon, curNotes, devID)
+				_, _ = tx.Exec(`UPDATE devices SET vendor=?, model=?, serial_number=?, location=?, latitude=?, longitude=?, notes=?, updated_at=? WHERE id=?`,
+					curVendor, curModel, curSerial, curLoc, curLat, curLon, curNotes, now, devID)
 				mergedDevices++
 			}
 			hostIDToDevID[h.HostID] = devID
@@ -459,12 +460,13 @@ func (s *Server) handleZabbixExecute(w http.ResponseWriter, r *http.Request) {
 				enInt = 0
 			}
 			res, err := tx.Exec(`
-				INSERT INTO devices (name, primary_ip, device_type, vendor, model, serial_number, location, latitude, longitude, notes, poll_interval_s, enabled, status, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 15, ?, 'unknown', ?)`,
+				INSERT INTO devices (name, primary_ip, device_type, vendor, model, serial_number, location, latitude, longitude, notes, poll_interval_s, enabled, status, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 15, ?, 'unknown', ?, ?)`,
 				name, ip, dt, strings.TrimSpace(h.Vendor), strings.TrimSpace(h.Model), strings.TrimSpace(h.SerialNumber),
-				strings.TrimSpace(h.Location), h.Latitude, h.Longitude, strings.TrimSpace(h.Notes), enInt, now,
+				strings.TrimSpace(h.Location), h.Latitude, h.Longitude, strings.TrimSpace(h.Notes), enInt, now, now,
 			)
 			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("host %s (%s): %v", name, ip, err))
 				continue
 			}
 			devID, _ := res.LastInsertId()
@@ -495,8 +497,9 @@ func (s *Server) handleZabbixExecute(w http.ResponseWriter, r *http.Request) {
 		if mapName == "" {
 			mapName = "Zabbix Map"
 		}
-		mRes, err := tx.Exec(`INSERT INTO maps (name, bg_color, grid_size, created_at) VALUES (?, '#070914', 20, ?)`, mapName+" (Zabbix)", now)
+		mRes, err := tx.Exec(`INSERT INTO maps (name, description, created_at, updated_at) VALUES (?, 'Importado do Zabbix', ?, ?)`, mapName+" (Zabbix)", now, now)
 		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("mapa %s: %v", mapName, err))
 			continue
 		}
 		mapID, _ := mRes.LastInsertId()
@@ -569,5 +572,6 @@ func (s *Server) handleZabbixExecute(w http.ResponseWriter, r *http.Request) {
 		"created_maps":    createdMaps,
 		"created_nodes":   createdNodes,
 		"created_links":   createdLinks,
+		"warnings":        warnings,
 	})
 }
