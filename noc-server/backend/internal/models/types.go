@@ -36,6 +36,7 @@ type Device struct {
 	LastSeenAt    int64    `json:"last_seen_at"`
 	LatencyMs     float64  `json:"latency_ms"`
 	PacketLoss    float64  `json:"packet_loss"`
+	UptimeS       int64    `json:"uptime_s"`
 	HasCreds      bool         `json:"has_creds"`
 	MapNames      []string     `json:"map_names,omitempty"`
 	ProbeCount    int          `json:"probe_count,omitempty"`

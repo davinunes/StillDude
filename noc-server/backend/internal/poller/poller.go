@@ -401,6 +401,38 @@ func (m *Manager) pollLinks(ctx context.Context) {
 		linksByDev[lt.masterDeviceID] = append(linksByDev[lt.masterDeviceID], lt)
 	}
 
+	// Inclui também dispositivos SNMP ativos (mesmo sem cabos) para coleta de sysUpTime
+	if uRows, uErr := m.store.Noc.Query(`
+		SELECT d.id, d.primary_ip, COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
+		FROM devices d
+		JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
+		WHERE d.enabled = 1 AND d.status = 'up'`); uErr == nil {
+		defer uRows.Close()
+		for uRows.Next() {
+			var devID int64
+			var ip, version string
+			var commEnc []byte
+			var port int
+			if uRows.Scan(&devID, &ip, &version, &commEnc, &port) == nil {
+				if _, ok := targets[devID]; !ok && ip != "" {
+					comm := "public"
+					if len(commEnc) > 0 {
+						if dec, derr := m.cipher.Decrypt(commEnc); derr == nil && len(dec) > 0 {
+							comm = string(dec)
+						}
+					}
+					targets[devID] = snmpTarget{
+						deviceID:  devID,
+						ip:        ip,
+						version:   version,
+						community: comm,
+						port:      uint16(port),
+					}
+				}
+			}
+		}
+	}
+
 	if len(targets) == 0 {
 		return
 	}
@@ -456,6 +488,20 @@ func (m *Manager) pollDeviceLinksSNMP(t snmpTarget, list []linkTarget, saveDDMMe
 		return
 	}
 	defer client.Conn.Close()
+
+	// Coleta sysUpTime (.1.3.6.1.2.1.1.3.0, TimeTicks em centésimos de segundo)
+	if pkt, uErr := client.Get([]string{".1.3.6.1.2.1.1.3.0"}); uErr == nil && pkt != nil && len(pkt.Variables) > 0 {
+		v := pkt.Variables[0]
+		if v.Type != gosnmp.NoSuchObject && v.Type != gosnmp.NoSuchInstance && v.Type != gosnmp.Null {
+			ticks := gosnmp.ToBigInt(v.Value).Int64()
+			if ticks >= 0 {
+				_, _ = m.store.Noc.Exec(`UPDATE devices SET uptime_s = ? WHERE id = ?`, ticks/100, t.deviceID)
+			}
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
 
 	var entMap map[string]int
 	entWalked := false

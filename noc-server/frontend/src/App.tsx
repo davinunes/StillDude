@@ -73,6 +73,7 @@ interface Device {
   device_type: string
   status: string
   latency_ms?: number
+  uptime_s?: number
   latitude?: number | null
   longitude?: number | null
   ssh_port?: number
@@ -452,6 +453,7 @@ export default function App() {
     map_refresh_sec: '5',
     probe_fail_threshold: '3',
     show_badges: 'false',
+    show_uptime_pill: 'true',
     sound_alerts: 'true'
   })
   const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('noc_theme') === 'light' ? 'light' : 'dark'))
@@ -3799,6 +3801,24 @@ export default function App() {
                       {n.device!.latency_ms!.toFixed(1)} ms
                     </text>
                   )}
+                  {settings.show_uptime_pill !== 'false' && n.device?.status === 'up' && (n.device?.uptime_s ?? 0) > 0 && (() => {
+                    const sec = n.device!.uptime_s!
+                    const d = Math.floor(sec / 86400)
+                    const h = Math.floor((sec % 86400) / 3600)
+                    const m = Math.floor((sec % 3600) / 60)
+                    const upTxt = d > 0 ? `⏱ ${d}d ${h}h` : h > 0 ? `⏱ ${h}h ${m}m` : `⏱ ${m}m`
+                    const fs = Number((8.5 * fontScale).toFixed(1))
+                    const pw = Math.max(46, Math.round(upTxt.length * fs * 0.62 + 12))
+                    const py = Math.round(33 * iconScale) + Math.round(((n.device?.latency_ms ?? 0) > 0 ? 37 : 25) * fontScale)
+                    return (
+                      <g transform={`translate(0, ${py})`}>
+                        <rect x={-pw / 2} y={-Math.round(fs * 0.9)} width={pw} height={Math.round(fs * 1.35)} rx={6} fill={theme === 'light' ? '#e0f2fe' : 'rgba(15, 23, 42, 0.88)'} stroke="#0284c7" strokeWidth={0.8} />
+                        <text y={0.5} textAnchor="middle" fill={theme === 'light' ? '#0369a1' : '#38bdf8'} fontSize={fs} fontWeight={600}>
+                          {upTxt}
+                        </text>
+                      </g>
+                    )
+                  })()}
                 </g>
               )
             })}

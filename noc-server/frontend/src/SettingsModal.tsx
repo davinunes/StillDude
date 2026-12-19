@@ -9,6 +9,7 @@ export interface GlobalSettings {
   map_refresh_sec: string
   probe_fail_threshold: string
   show_badges?: string
+  show_uptime_pill?: string
   sound_alerts?: string
   save_ddm_metrics?: string
   aura_min_opacity?: string
@@ -233,6 +234,14 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               onChange={(e) => setForm({ ...form, show_badges: e.target.checked ? 'true' : 'false' })}
             />
             Exibir pílulas de Badge nos nós do mapa (ex: CORE, VIP, BORDA)
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={form.show_uptime_pill !== 'false'}
+              onChange={(e) => setForm({ ...form, show_uptime_pill: e.target.checked ? 'true' : 'false' })}
+            />
+            Exibir pílula de Uptime (SNMP sysUpTime) nos equipamentos do mapa
           </label>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>

@@ -728,7 +728,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''), mn.latitude, mn.longitude,
 		       mn.image_id, COALESCE(mn.width, 160), COALESCE(mn.height, 120), COALESCE(mn.show_border, 1), COALESCE(mn.lock_aspect, 1),
 		       mn.cable_id, mn.lag_id, COALESCE(mn.chart_hours, 6),
-		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
+		       d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.status, d.latency_ms, COALESCE(d.uptime_s, 0), d.latitude, d.longitude, d.ssh_port, d.winbox_port, d.web_port
 		FROM map_nodes mn
 		LEFT JOIN devices d ON d.id = mn.device_id
 		LEFT JOIN maps tm ON tm.id = mn.target_map_id
@@ -741,7 +741,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 			var devID sql.NullInt64
 			var devName, devIP, devType, devVendor, devModel, devStatus sql.NullString
 			var devLatMs, devLat, devLng sql.NullFloat64
-			var sshPort, winboxPort, webPort sql.NullInt64
+			var sshPort, winboxPort, webPort, devUptimeS sql.NullInt64
 			var showBorderInt, lockAspectInt int
 			if err := nRows.Scan(&n.ID, &n.MapID, &n.NodeKind, &n.DeviceID, &n.TargetMapID, &n.TargetMapName, &n.TargetMapLat, &n.TargetMapLng,
 				&n.TargetMapDeviceCount, &n.TargetMapDownCount,
@@ -749,7 +749,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 				&n.Vendor, &n.Model, &n.SerialNumber, &n.Notes, &n.Latitude, &n.Longitude,
 				&n.ImageID, &n.Width, &n.Height, &showBorderInt, &lockAspectInt,
 				&n.CableID, &n.LagID, &n.ChartHours,
-				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
+				&devID, &devName, &devIP, &devType, &devVendor, &devModel, &devStatus, &devLatMs, &devUptimeS, &devLat, &devLng, &sshPort, &winboxPort, &webPort); err == nil {
 				n.ShowBorder = showBorderInt != 0
 				n.LockAspect = lockAspectInt != 0
 				if n.ImageID != nil && *n.ImageID > 0 {
@@ -774,6 +774,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 						Model:      devModel.String,
 						Status:     devStatus.String,
 						LatencyMs:  devLatMs.Float64,
+						UptimeS:    devUptimeS.Int64,
 						Latitude:   latPtr,
 						Longitude:  lngPtr,
 						SSHPort:    int(sshPort.Int64),
@@ -887,7 +888,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.Noc.Query(`
 		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.model_id, COALESCE(dm.u_height, 1), d.serial_number, d.location,
 		       d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled,
-		       d.ssh_port, d.winbox_port, d.web_port, d.web_https, d.status, d.last_seen_at, d.latency_ms, d.packet_loss,
+		       d.ssh_port, d.winbox_port, d.web_port, d.web_https, d.status, d.last_seen_at, d.latency_ms, d.packet_loss, COALESCE(d.uptime_s, 0),
 		       EXISTS(SELECT 1 FROM device_credentials dc WHERE dc.device_id = d.id) AS has_creds,
 		       (SELECT COUNT(*) FROM device_probes dp WHERE dp.device_id = d.id AND dp.enabled = 1) AS probe_count,
 		       COALESCE((SELECT GROUP_CONCAT(DISTINCT m.name) FROM map_nodes mn JOIN maps m ON m.id = mn.map_id WHERE mn.device_id = d.id), '') AS map_names
@@ -908,7 +909,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		var mapNamesStr string
 		if err := rows.Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &modelID, &d.UHeight, &d.SerialNumber, &d.Location,
 			&d.PollIntervalS, &d.FailThreshold, &enabledInt,
-			&d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt, &d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss,
+			&d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt, &d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss, &d.UptimeS,
 			&hasCreds, &d.ProbeCount, &mapNamesStr); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -1909,13 +1910,13 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	err = s.store.Noc.QueryRow(`
 		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.model_id, COALESCE(dm.u_height, 1), d.serial_number, d.location, d.notes,
 		       d.snmp_profile_id, d.tenant_id, d.latitude, d.longitude, d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled, COALESCE(NULLIF(d.alert_mode, ''), 'inherit'), d.ssh_port, d.winbox_port, d.web_port, d.web_https,
-		       d.status, d.last_seen_at, d.latency_ms, d.packet_loss
+		       d.status, d.last_seen_at, d.latency_ms, d.packet_loss, COALESCE(d.uptime_s, 0)
 		FROM devices d
 		LEFT JOIN device_models dm ON dm.id = d.model_id
 		WHERE d.id = ?`, devID,
 	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &modelID, &d.UHeight, &d.SerialNumber, &d.Location, &d.Notes,
 		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &enabledInt, &d.AlertMode, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
-		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss)
+		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss, &d.UptimeS)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
 		return
@@ -4568,6 +4569,7 @@ func defaultGlobalSettings() map[string]string {
 		"map_refresh_sec":      "5",
 		"probe_fail_threshold": "3",
 		"show_badges":          "false",
+		"show_uptime_pill":     "true",
 		"sound_alerts":         "true",
 		"save_ddm_metrics":     "true",
 		"aura_min_opacity":     "0.10",
