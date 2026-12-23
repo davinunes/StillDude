@@ -79,8 +79,7 @@ var alertTplFuncs = template.FuncMap{
 	},
 }
 
-// RenderAlertPayload substitui variáveis e executa lógica programável (if/else, iif, etc.) com escape JSON seguro.
-func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes, msg string, extra ...string) string {
+func buildAlertTplData(devName, devIP, probeName, status, downtime, notes, msg string, escapeJSON bool, extra ...string) AlertTplData {
 	emoji := "🔴🔴"
 	isDown := !strings.EqualFold(status, "up")
 	if !isDown {
@@ -101,15 +100,13 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	if len(extra) > 2 {
 		dstDevIP = extra[2]
 	}
-	trimmed := strings.TrimSpace(body)
-	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 	esc := func(s string) string {
-		if isJSON {
+		if escapeJSON {
 			return jsonInnerEscape(s)
 		}
 		return s
 	}
-	data := AlertTplData{
+	return AlertTplData{
 		DeviceName:     esc(devName),
 		DeviceIP:       esc(devIP),
 		DstDeviceName:  esc(dstDevName),
@@ -125,12 +122,86 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 		Notes:          esc(notes),
 		Message:        esc(msg),
 	}
+}
 
-	if tpl, err := template.New("alert").Funcs(alertTplFuncs).Parse(body); err == nil {
-		var buf bytes.Buffer
-		if err := tpl.Execute(&buf, data); err == nil {
-			return buf.String()
+func renderJSONTemplateFields(body string, data AlertTplData) (string, error) {
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(body), &obj); err != nil {
+		return "", err
+	}
+	for k, v := range obj {
+		s, ok := v.(string)
+		if !ok || !strings.Contains(s, "{{") {
+			continue
 		}
+		tpl, err := template.New("alert").Funcs(alertTplFuncs).Parse(s)
+		if err != nil {
+			return "", err
+		}
+		var buf bytes.Buffer
+		if err := tpl.Execute(&buf, data); err != nil {
+			return "", err
+		}
+		obj[k] = buf.String()
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(obj); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(out.String(), "\n"), nil
+}
+
+// RenderAlertPayloadWithError renderiza o template de alerta e retorna eventual erro de sintaxe/execução.
+func RenderAlertPayloadWithError(body, devName, devIP, probeName, status, downtime, notes, msg string, extra ...string) (string, error) {
+	trimmed := strings.TrimSpace(body)
+	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+
+	tpl, parseErr := template.New("alert").Funcs(alertTplFuncs).Parse(body)
+	if parseErr == nil {
+		var buf bytes.Buffer
+		data := buildAlertTplData(devName, devIP, probeName, status, downtime, notes, msg, isJSON, extra...)
+		if execErr := tpl.Execute(&buf, data); execErr == nil {
+			return buf.String(), nil
+		} else {
+			return "", execErr
+		}
+	}
+
+	if isJSON && strings.HasPrefix(trimmed, "{") {
+		rawData := buildAlertTplData(devName, devIP, probeName, status, downtime, notes, msg, false, extra...)
+		if rendered, jsonErr := renderJSONTemplateFields(body, rawData); jsonErr == nil {
+			return rendered, nil
+		} else if json.Valid([]byte(body)) {
+			return "", jsonErr
+		}
+	}
+	return "", parseErr
+}
+
+// RenderAlertPayload substitui variáveis e executa lógica programável (if/else, iif, etc.) com escape JSON seguro.
+func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes, msg string, extra ...string) string {
+	if out, err := RenderAlertPayloadWithError(body, devName, devIP, probeName, status, downtime, notes, msg, extra...); err == nil {
+		return out
+	}
+
+	emoji := "🔴🔴"
+	if strings.EqualFold(status, "up") {
+		emoji = "✅🟢"
+	}
+	if probeName == "" {
+		probeName = "ICMP Ping"
+	}
+	notesList, dstDevName, dstDevIP := "", "", ""
+	if len(extra) > 0 {
+		notesList = extra[0]
+	}
+	if len(extra) > 1 {
+		dstDevName = extra[1]
+	}
+	if len(extra) > 2 {
+		dstDevIP = extra[2]
 	}
 
 	out := body

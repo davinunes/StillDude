@@ -218,6 +218,7 @@ func (s *Server) Router(staticFS http.Handler) http.Handler {
 				r.Post("/devices/merge", s.handleMergeDevices)
 				r.Post("/cables/merge", s.handleMergeCables)
 				r.Post("/channels", s.handleCreateChannel)
+				r.Post("/channels/preview", s.handlePreviewChannel)
 				r.Put("/channels/{channelID}", s.handleUpdateChannel)
 				r.Delete("/channels/{channelID}", s.handleDeleteChannel)
 				r.Post("/channels/{channelID}/test", s.handleTestChannel)
@@ -3039,6 +3040,81 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	writeJSON(w, http.StatusOK, map[string]any{"http_status": resp.StatusCode})
+}
+
+func (s *Server) handlePreviewChannel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ChannelType  string `json:"channel_type"`
+		BodyTemplate string `json:"body_template"`
+		Scenario     string `json:"scenario"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "payload inválido")
+		return
+	}
+
+	devName, devIP := "SW-CORE-01", "10.0.0.1"
+	dstName, dstIP := "", ""
+	probeName := "ICMP Ping"
+	status := "down"
+	downtime := ""
+	techNotes := "Switch core do rack principal\nUplink 10G via SFP+1"
+	notesList := "• Fonte B desconectada\n• Manutenção preventiva agendada"
+	msg := "timeout after 3000ms"
+
+	switch req.Scenario {
+	case "device_up":
+		status = "up"
+		downtime = "4m 32s"
+		msg = "recovered"
+	case "cable_down":
+		dstName, dstIP = "OLT-HUAWEI-01", "10.0.0.2"
+		probeName = "Cabo Uplink-OLT (ether1 -> 0/1/0)"
+		notesList = "• Fibra 12 cores - Rota Centro\n• Fusão caixa 04"
+		msg = "interface link down"
+	case "cable_up":
+		dstName, dstIP = "OLT-HUAWEI-01", "10.0.0.2"
+		probeName = "Cabo Uplink-OLT (ether1 -> 0/1/0)"
+		status = "up"
+		downtime = "2m 15s"
+		notesList = "• Fibra 12 cores - Rota Centro\n• Fusão caixa 04"
+		msg = "link up"
+	}
+
+	rendered, err := poller.RenderAlertPayloadWithError(
+		req.BodyTemplate,
+		devName, devIP, probeName, status, downtime, techNotes, msg,
+		notesList, dstName, dstIP,
+	)
+	if err != nil {
+		fallback := poller.RenderAlertPayload(
+			req.BodyTemplate,
+			devName, devIP, probeName, status, downtime, techNotes, msg,
+			notesList, dstName, dstIP,
+		)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               false,
+			"error":            err.Error(),
+			"rendered_payload": fallback,
+		})
+		return
+	}
+
+	renderedText := rendered
+	if req.ChannelType == "telegram" {
+		var obj map[string]any
+		if json.Unmarshal([]byte(rendered), &obj) == nil {
+			if t, ok := obj["text"].(string); ok {
+				renderedText = t
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"rendered_payload": rendered,
+		"rendered_text":    renderedText,
+	})
 }
 
 func (s *Server) handleUpdateMapNode(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FloatingModal } from './FloatingModal'
 
 interface Channel {
@@ -33,11 +33,107 @@ const ALERT_VARS: { token: string; label: string }[] = [
 
 const ALERT_SNIPPETS: { token: string; label: string }[] = [
   { token: '{{ if .IsDown }}🔴 CAIU{{ else }}🟢 VOLTOU{{ end }}', label: 'if/else IsDown' },
+  { token: '{{ if hasPrefix .ProbeName "Cabo " }}🔌 CABO{{ else }}🖥️ DEVICE{{ end }}', label: 'if hasPrefix Cabo' },
   { token: '{{ iif .IsDown "CRÍTICO" "NORMAL" }}', label: 'iif(cond, A, B)' },
   { token: '{{ if .Downtime }}Fora há: {{.Downtime}}{{ end }}', label: 'if Downtime' },
   { token: '{{ default .TechnicalNotes "Sem observações" }}', label: 'default(val, texto)' },
   { token: '{{ upper .DeviceName }}', label: 'upper()' }
 ]
+
+const TPL_KEYWORDS = new Set(['if', 'else', 'end', 'range', 'with', 'define', 'template', 'not', 'and', 'or', 'eq', 'ne', 'lt', 'le', 'gt', 'ge'])
+const TPL_FUNCS = new Set(['hasPrefix', 'hasSuffix', 'contains', 'upper', 'lower', 'trim', 'replace', 'iif', 'default'])
+
+function renderTemplateTagTokens(tag: string, keyPrefix: string) {
+  const inner = tag.slice(2, -2)
+  const parts = inner.split(/("[^"]*"|`[^`]*`|\s+|\.[A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]*)/g).filter(Boolean)
+  return (
+    <span key={keyPrefix} style={{ background: 'rgba(56, 189, 248, 0.1)', borderRadius: 3 }}>
+      <span style={{ color: '#64748b' }}>{'{{'}</span>
+      {parts.map((part, idx) => {
+        if (/^\s+$/.test(part)) return <span key={idx}>{part}</span>
+        if ((part.startsWith('"') && part.endsWith('"')) || (part.startsWith('`') && part.endsWith('`'))) {
+          return <span key={idx} style={{ color: '#fbbf24' }}>{part}</span>
+        }
+        if (part.startsWith('.')) {
+          return <span key={idx} style={{ color: '#34d399', fontWeight: 600 }}>{part}</span>
+        }
+        if (TPL_KEYWORDS.has(part)) {
+          return <span key={idx} style={{ color: '#c084fc', fontWeight: 600 }}>{part}</span>
+        }
+        if (TPL_FUNCS.has(part)) {
+          return <span key={idx} style={{ color: '#38bdf8', fontWeight: 600 }}>{part}</span>
+        }
+        return <span key={idx} style={{ color: '#e2e8f0' }}>{part}</span>
+      })}
+      <span style={{ color: '#64748b' }}>{'}}'}</span>
+    </span>
+  )
+}
+
+function renderPlainHighlight(text: string, mode: 'telegram' | 'webhook', keyPrefix: string) {
+  if (mode === 'telegram') {
+    const segs = text.split(/(\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`)/g).filter(Boolean)
+    return segs.map((seg, i) => {
+      if (seg.startsWith('*') && seg.endsWith('*') && seg.length > 2) {
+        return <span key={`${keyPrefix}-${i}`} style={{ color: '#f8fafc', fontWeight: 700 }}>{seg}</span>
+      }
+      if (seg.startsWith('_') && seg.endsWith('_') && seg.length > 2) {
+        return <span key={`${keyPrefix}-${i}`} style={{ color: '#cbd5e1', fontStyle: 'italic' }}>{seg}</span>
+      }
+      if (seg.startsWith('`') && seg.endsWith('`') && seg.length > 2) {
+        return <span key={`${keyPrefix}-${i}`} style={{ color: '#fde68a' }}>{seg}</span>
+      }
+      return <span key={`${keyPrefix}-${i}`} style={{ color: 'var(--noc-text, #e2e8f0)' }}>{seg}</span>
+    })
+  }
+  const segs = text.split(/("[^"\\]*(?:\\.[^"\\]*)*"\s*:|"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]])/g).filter(Boolean)
+  return segs.map((seg, i) => {
+    if (/^"[^"]*"\s*:$/.test(seg)) {
+      return <span key={`${keyPrefix}-${i}`} style={{ color: '#7dd3fc' }}>{seg}</span>
+    }
+    if (seg.startsWith('"')) {
+      return <span key={`${keyPrefix}-${i}`} style={{ color: '#fde68a' }}>{seg}</span>
+    }
+    if (/^[{}[\]]$/.test(seg)) {
+      return <span key={`${keyPrefix}-${i}`} style={{ color: '#94a3b8', fontWeight: 600 }}>{seg}</span>
+    }
+    return <span key={`${keyPrefix}-${i}`} style={{ color: 'var(--noc-text, #e2e8f0)' }}>{seg}</span>
+  })
+}
+
+function renderHighlightedScript(value: string, mode: 'telegram' | 'webhook') {
+  const chunks = value.split(/(\{\{[\s\S]*?\}\})/g)
+  const nodes = chunks.map((chunk, idx) => {
+    if (!chunk) return null
+    if (chunk.startsWith('{{') && chunk.endsWith('}}')) {
+      return renderTemplateTagTokens(chunk, `t-${idx}`)
+    }
+    return renderPlainHighlight(chunk, mode, `p-${idx}`)
+  })
+  // Trailing newline keeps <pre> height in sync with <textarea> when ending with \n
+  return <>{nodes}{value.endsWith('\n') ? '\n ' : null}</>
+}
+
+function renderTelegramPreviewNodes(text: string) {
+  const segs = text.split(/(\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`)/g)
+  return segs.map((seg, i) => {
+    if (!seg) return null
+    if (seg.startsWith('*') && seg.endsWith('*') && seg.length > 2) {
+      return <strong key={i} style={{ fontWeight: 700 }}>{seg.slice(1, -1)}</strong>
+    }
+    if (seg.startsWith('_') && seg.endsWith('_') && seg.length > 2) {
+      return <em key={i} style={{ fontStyle: 'italic' }}>{seg.slice(1, -1)}</em>
+    }
+    if (seg.startsWith('`') && seg.endsWith('`') && seg.length > 2) {
+      return (
+        <code key={i} style={{ background: 'rgba(148,163,184,0.18)', padding: '1px 4px', borderRadius: 4, fontFamily: 'JetBrains Mono, monospace', fontSize: 11 }}>
+          {seg.slice(1, -1)}
+        </code>
+      )
+    }
+    return <span key={i}>{seg}</span>
+  })
+}
 
 export function AlertsModal({ onClose }: Props) {
   const [channels, setChannels] = useState<Channel[]>([])
@@ -50,7 +146,10 @@ export function AlertsModal({ onClose }: Props) {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [isGlobal, setIsGlobal] = useState(true)
   const [msg, setMsg] = useState<string | null>(null)
+  const [previewScenario, setPreviewScenario] = useState<'device_down' | 'device_up' | 'cable_down' | 'cable_up'>('device_down')
+  const [previewData, setPreviewData] = useState<{ ok: boolean; error?: string; rendered_payload?: string; rendered_text?: string } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const highlightPreRef = useRef<HTMLPreElement>(null)
 
   const load = () => {
     fetch('/api/channels').then((r) => r.json()).then((d) => setChannels(d || [])).catch(() => {})
@@ -140,19 +239,68 @@ export function AlertsModal({ onClose }: Props) {
 
   const activeChannel = editingId != null ? channels.find((c) => c.id === editingId) || null : null
 
+  const currentTemplatePayload = useMemo(() => {
+    if (cType === 'telegram') {
+      return JSON.stringify({
+        chat_id: chatId.trim(),
+        parse_mode: 'Markdown',
+        text: tgText
+      })
+    }
+    return body
+  }, [cType, chatId, tgText, body])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetch('/api/channels/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel_type: cType,
+          body_template: currentTemplatePayload,
+          scenario: previewScenario
+        })
+      })
+        .then((r) => r.json())
+        .then((d) => setPreviewData(d))
+        .catch(() => {})
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [cType, currentTemplatePayload, previewScenario])
+
+  const editorValue = cType === 'telegram' ? tgText : body
+  const highlightedContent = useMemo(() => renderHighlightedScript(editorValue, cType), [editorValue, cType])
+
+  const formattedWebhookPreview = useMemo(() => {
+    const raw = previewData?.rendered_payload || ''
+    if (!raw) return { text: '', validJson: false }
+    try {
+      return { text: JSON.stringify(JSON.parse(raw), null, 2), validJson: true }
+    } catch {
+      return { text: raw, validJson: false }
+    }
+  }, [previewData?.rendered_payload])
+
+  const syncEditorScroll = () => {
+    if (textareaRef.current && highlightPreRef.current) {
+      highlightPreRef.current.scrollTop = textareaRef.current.scrollTop
+      highlightPreRef.current.scrollLeft = textareaRef.current.scrollLeft
+    }
+  }
+
   return (
     <FloatingModal
       title="🔔 Alarmes HTTP & Telegram"
-      initialWidth={880}
-      initialHeight={580}
-      minWidth={560}
-      minHeight={400}
+      initialWidth={1080}
+      initialHeight={640}
+      minWidth={680}
+      minHeight={440}
       zIndex={135}
       minimizedBottom={16}
       minimizedLeft={16}
       onClose={onClose}
     >
-      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '280px 1fr', gap: 14 }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '250px 1fr', gap: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, borderRight: '1px solid var(--noc-border, #1e293b)', paddingRight: 12 }}>
           <button
             type="button"
@@ -295,35 +443,162 @@ export function AlertsModal({ onClose }: Props) {
             style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
           />
 
-          {cType === 'telegram' ? (
-            <>
-              <input
-                placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
-                value={chatId}
-                onChange={(e) => setChatId(e.target.value)}
-                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
-              />
-              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Mensagem personalizada (suporta Markdown *negrito*):</div>
-              <textarea
-                ref={textareaRef}
-                rows={7}
-                value={tgText}
-                onChange={(e) => setTgText(e.target.value)}
-                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '8px', fontSize: 11.5, marginBottom: 8, boxSizing: 'border-box', fontFamily: 'JetBrains Mono, monospace' }}
-              />
-            </>
-          ) : (
-            <>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Payload JSON do Webhook:</div>
-              <textarea
-                ref={textareaRef}
-                rows={6}
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '8px', fontSize: 11.5, marginBottom: 8, boxSizing: 'border-box', fontFamily: 'JetBrains Mono, monospace' }}
-              />
-            </>
+          {cType === 'telegram' && (
+            <input
+              placeholder="Chat ID / Grupo Telegram (ex: -100123456789)"
+              value={chatId}
+              onChange={(e) => setChatId(e.target.value)}
+              style={{ width: '100%', background: 'var(--noc-input, #0f172a)', color: 'var(--noc-text, #e2e8f0)', border: '1px solid var(--noc-border, #334155)', borderRadius: 6, padding: '6px 8px', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }}
+            />
           )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 8, alignItems: 'stretch' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{cType === 'telegram' ? 'Mensagem (Markdown + Go Template):' : 'Payload JSON do Webhook:'}</span>
+                <span style={{ fontSize: 9.5, color: '#38bdf8' }}>Syntax Highlight</span>
+              </div>
+              <div
+                style={{
+                  position: 'relative',
+                  flex: 1,
+                  minHeight: 190,
+                  background: 'var(--noc-input, #0f172a)',
+                  border: '1px solid var(--noc-border, #334155)',
+                  borderRadius: 6,
+                  overflow: 'hidden'
+                }}
+              >
+                <pre
+                  ref={highlightPreRef}
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    margin: 0,
+                    padding: '8px 10px',
+                    fontFamily: 'JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontSize: 11.5,
+                    lineHeight: '1.55',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    overflowWrap: 'anywhere',
+                    overflow: 'hidden',
+                    pointerEvents: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                >
+                  {highlightedContent}
+                </pre>
+                <textarea
+                  ref={textareaRef}
+                  value={editorValue}
+                  onChange={(e) => (cType === 'telegram' ? setTgText(e.target.value) : setBody(e.target.value))}
+                  onScroll={syncEditorScroll}
+                  spellCheck={false}
+                  style={{
+                    position: 'relative',
+                    zIndex: 1,
+                    width: '100%',
+                    height: '100%',
+                    minHeight: 190,
+                    background: 'transparent',
+                    color: 'transparent',
+                    caretColor: 'var(--noc-text, #e2e8f0)',
+                    border: 'none',
+                    outline: 'none',
+                    padding: '8px 10px',
+                    margin: 0,
+                    fontFamily: 'JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontSize: 11.5,
+                    lineHeight: '1.55',
+                    resize: 'vertical',
+                    boxSizing: 'border-box',
+                    overflowY: 'auto'
+                  }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span>👁️ Preview em tempo real</span>
+                <select
+                  value={previewScenario}
+                  onChange={(e) => setPreviewScenario(e.target.value as 'device_down' | 'device_up' | 'cable_down' | 'cable_up')}
+                  style={{
+                    background: 'var(--noc-input, #0f172a)',
+                    color: 'var(--noc-text, #e2e8f0)',
+                    border: '1px solid var(--noc-border, #334155)',
+                    borderRadius: 4,
+                    padding: '2px 6px',
+                    fontSize: 10.5
+                  }}
+                >
+                  <option value="device_down">Dispositivo DOWN</option>
+                  <option value="device_up">Dispositivo UP</option>
+                  <option value="cable_down">Cabo DOWN</option>
+                  <option value="cable_up">Cabo UP</option>
+                </select>
+              </div>
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 190,
+                  maxHeight: 260,
+                  overflowY: 'auto',
+                  background: cType === 'telegram' ? '#0e1621' : 'var(--noc-input, #0f172a)',
+                  border: `1px solid ${previewData && !previewData.ok ? '#ef4444' : 'var(--noc-border, #334155)'}`,
+                  borderRadius: 6,
+                  padding: 10,
+                  boxSizing: 'border-box'
+                }}
+              >
+                {previewData && !previewData.ok && (
+                  <div style={{ background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#fca5a5', borderRadius: 5, padding: '6px 8px', fontSize: 10.5, marginBottom: 8, fontFamily: 'JetBrains Mono, monospace' }}>
+                    ❌ Erro no template: {previewData.error}
+                  </div>
+                )}
+
+                {cType === 'telegram' ? (
+                  <div
+                    style={{
+                      background: '#182533',
+                      color: '#f1f5f9',
+                      borderRadius: '10px 10px 10px 4px',
+                      padding: '8px 10px',
+                      fontSize: 12,
+                      lineHeight: '1.45',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      border: '1px solid rgba(148, 163, 184, 0.15)'
+                    }}
+                  >
+                    {renderTelegramPreviewNodes(previewData?.rendered_text ?? tgText)}
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{ fontSize: 10, marginBottom: 4, color: formattedWebhookPreview.validJson ? '#34d399' : '#fbbf24' }}>
+                      {formattedWebhookPreview.validJson ? '✓ JSON válido' : '⚠ Payload não é JSON válido'}
+                    </div>
+                    <pre
+                      style={{
+                        margin: 0,
+                        fontFamily: 'JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontSize: 11,
+                        lineHeight: '1.45',
+                        color: '#cbd5e1',
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word'
+                      }}
+                    >
+                      {formattedWebhookPreview.text}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
 
           <div style={{ marginBottom: 10 }}>
             <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 5 }}>
