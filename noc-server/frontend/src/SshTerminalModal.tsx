@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -511,7 +512,7 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
         />
       )}
 
-      {ctxMenu && (
+      {ctxMenu && createPortal(
         <div
           ref={ctxMenuRef}
           style={{
@@ -623,7 +624,8 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
               style={{ width: '100%', cursor: 'pointer' }}
             />
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   )
