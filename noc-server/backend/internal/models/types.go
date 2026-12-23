@@ -39,8 +39,9 @@ type Device struct {
 	UptimeS       int64    `json:"uptime_s"`
 	HasCreds      bool         `json:"has_creds"`
 	MapNames      []string     `json:"map_names,omitempty"`
-	ProbeCount    int          `json:"probe_count,omitempty"`
-	ProbeLabels   []ProbeLabel `json:"probe_labels,omitempty"`
+	ProbeCount     int          `json:"probe_count,omitempty"`
+	ProbeLabels    []ProbeLabel `json:"probe_labels,omitempty"`
+	DownItemsCount int          `json:"down_items_count,omitempty"`
 }
 
 // Tenant representa um agrupador lógico (cliente / unidade) de mapas.

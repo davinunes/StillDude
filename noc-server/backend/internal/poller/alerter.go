@@ -43,6 +43,8 @@ func formatDurationS(sec int64) string {
 type AlertTplData struct {
 	DeviceName     string
 	DeviceIP       string
+	DstDeviceName  string
+	DstDeviceIP    string
 	ProbeName      string
 	Status         string
 	IsDown         bool
@@ -91,6 +93,14 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	if len(extra) > 0 {
 		notesList = extra[0]
 	}
+	dstDevName := ""
+	if len(extra) > 1 {
+		dstDevName = extra[1]
+	}
+	dstDevIP := ""
+	if len(extra) > 2 {
+		dstDevIP = extra[2]
+	}
 	trimmed := strings.TrimSpace(body)
 	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 	esc := func(s string) string {
@@ -102,6 +112,8 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	data := AlertTplData{
 		DeviceName:     esc(devName),
 		DeviceIP:       esc(devIP),
+		DstDeviceName:  esc(dstDevName),
+		DstDeviceIP:    esc(dstDevIP),
 		ProbeName:      esc(probeName),
 		Status:         esc(strings.ToUpper(status)),
 		IsDown:         isDown,
@@ -124,6 +136,8 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	out := body
 	out = strings.ReplaceAll(out, "{{.DeviceName}}", jsonInnerEscape(devName))
 	out = strings.ReplaceAll(out, "{{.DeviceIP}}", jsonInnerEscape(devIP))
+	out = strings.ReplaceAll(out, "{{.DstDeviceName}}", jsonInnerEscape(dstDevName))
+	out = strings.ReplaceAll(out, "{{.DstDeviceIP}}", jsonInnerEscape(dstDevIP))
 	out = strings.ReplaceAll(out, "{{.ProbeName}}", jsonInnerEscape(probeName))
 	out = strings.ReplaceAll(out, "{{.Status}}", jsonInnerEscape(strings.ToUpper(status)))
 	out = strings.ReplaceAll(out, "{{.Emoji}}", jsonInnerEscape(emoji))
@@ -235,9 +249,21 @@ func (m *Manager) resolveAlertChannels(deviceID int64) map[int64]bool {
 }
 
 func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg string) {
+	m.dispatchAlert(deviceID, 0, 0, probeName, status, downtime, msg)
+}
+
+func (m *Manager) notifyLinkAlert(masterDeviceID, slaveDeviceID, cableID int64, probeName, status, downtime, msg string) {
+	m.dispatchAlert(masterDeviceID, slaveDeviceID, cableID, probeName, status, downtime, msg)
+}
+
+func (m *Manager) dispatchAlert(deviceID, dstDeviceID, cableID int64, probeName, status, downtime, msg string) {
 	var devName, devIP, notes string
 	if err := m.store.Noc.QueryRow(`SELECT name, primary_ip, notes FROM devices WHERE id = ?`, deviceID).Scan(&devName, &devIP, &notes); err != nil {
 		return
+	}
+	var dstDevName, dstDevIP string
+	if dstDeviceID > 0 {
+		_ = m.store.Noc.QueryRow(`SELECT name, primary_ip FROM devices WHERE id = ?`, dstDeviceID).Scan(&dstDevName, &dstDevIP)
 	}
 
 	allowed := m.resolveAlertChannels(deviceID)
@@ -277,7 +303,13 @@ func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg s
 	}
 
 	var notesList string
-	if nRows, nerr := m.store.Noc.Query(`SELECT content FROM notes WHERE entity_type = 'device' AND entity_id = ? ORDER BY created_at DESC, id DESC LIMIT 10`, deviceID); nerr == nil {
+	noteEntityQuery := `SELECT content FROM notes WHERE entity_type = 'device' AND entity_id = ? ORDER BY created_at DESC, id DESC LIMIT 10`
+	noteEntityID := deviceID
+	if cableID > 0 {
+		noteEntityQuery = `SELECT content FROM notes WHERE entity_type IN ('link', 'cable') AND entity_id = ? ORDER BY created_at DESC, id DESC LIMIT 10`
+		noteEntityID = cableID
+	}
+	if nRows, nerr := m.store.Noc.Query(noteEntityQuery, noteEntityID); nerr == nil {
 		var items []string
 		for nRows.Next() {
 			var c string
@@ -292,7 +324,7 @@ func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg s
 	go func() {
 		client := &http.Client{Timeout: 6 * time.Second}
 		for _, ch := range list {
-			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg, notesList)
+			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg, notesList, dstDevName, dstDevIP)
 
 			method := ch.method
 			if method == "" {

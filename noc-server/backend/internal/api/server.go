@@ -481,7 +481,7 @@ func (s *Server) handleListMaps(w http.ResponseWriter, r *http.Request) {
 		SELECT m.id, m.name, m.description, m.parent_map_id, m.tenant_id, m.latitude, m.longitude, m.viewport_x, m.viewport_y, m.viewport_zoom,
 		       COALESCE(NULLIF(m.alert_mode, ''), 'inherit'),
 		       (SELECT COUNT(DISTINCT mn.device_id) FROM map_nodes mn WHERE mn.map_id = m.id AND mn.device_id IS NOT NULL) AS device_count,
-		       (SELECT COUNT(DISTINCT d.id) FROM map_nodes mn JOIN devices d ON d.id = mn.device_id WHERE mn.map_id = m.id AND d.status = 'down' AND d.enabled = 1) AS down_count
+		       (SELECT COUNT(DISTINCT d.id) FROM map_nodes mn JOIN devices d ON d.id = mn.device_id WHERE mn.map_id = m.id AND d.enabled = 1 AND (d.status = 'down' OR EXISTS(SELECT 1 FROM cables c WHERE (c.master_device_id = d.id OR c.slave_device_id = d.id) AND c.oper_status = 'down' AND c.alert_on_down = 1))) AS down_count
 		FROM maps m ORDER BY m.id ASC`)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -723,7 +723,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 	nRows, err := s.store.Noc.Query(`
 		SELECT mn.id, mn.map_id, mn.node_kind, mn.device_id, mn.target_map_id, COALESCE(tm.name, ''), tm.latitude, tm.longitude,
 		       COALESCE((SELECT COUNT(DISTINCT mn2.device_id) FROM map_nodes mn2 WHERE mn2.map_id = mn.target_map_id AND mn2.device_id IS NOT NULL), 0),
-		       COALESCE((SELECT COUNT(DISTINCT d2.id) FROM map_nodes mn2 JOIN devices d2 ON d2.id = mn2.device_id WHERE mn2.map_id = mn.target_map_id AND d2.status = 'down' AND d2.enabled = 1), 0),
+		       COALESCE((SELECT COUNT(DISTINCT d2.id) FROM map_nodes mn2 JOIN devices d2 ON d2.id = mn2.device_id WHERE mn2.map_id = mn.target_map_id AND d2.enabled = 1 AND (d2.status = 'down' OR EXISTS(SELECT 1 FROM cables c2 WHERE (c2.master_device_id = d2.id OR c2.slave_device_id = d2.id) AND c2.oper_status = 'down' AND c2.alert_on_down = 1))), 0),
 		       mn.group_id, mn.layer_id, mn.x, mn.y, mn.custom_label, mn.badge, COALESCE(mn.device_type, ''),
 		       COALESCE(mn.vendor, ''), COALESCE(mn.model, ''), COALESCE(mn.serial_number, ''), COALESCE(mn.notes, ''), mn.latitude, mn.longitude,
 		       mn.image_id, COALESCE(mn.width, 160), COALESCE(mn.height, 120), COALESCE(mn.show_border, 1), COALESCE(mn.lock_aspect, 1),
@@ -785,28 +785,63 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 				topo.Nodes = append(topo.Nodes, n)
 			}
 		}
-		// Carrega rótulos de serviços/probes ativos para exibir no popup do nó (sem poluir o mapa)
+		// Carrega rótulos de serviços/probes ativos e cabos DOWN para exibir no popup e badge do nó
 		labelsByDev := make(map[int64][]models.ProbeLabel)
+		downCntByDev := make(map[int64]int)
 		if lRows, lerr := s.store.Noc.Query(`
 			SELECT dp.device_id, p.name, dp.last_value, dp.status
 			FROM device_probes dp
 			JOIN probes p ON p.id = dp.probe_id
 			JOIN map_nodes mn ON mn.device_id = dp.device_id
-			WHERE mn.map_id = ? AND dp.enabled = 1 AND dp.last_value != ''
+			WHERE mn.map_id = ? AND dp.enabled = 1
 			ORDER BY p.name ASC`, mapID); lerr == nil {
 			for lRows.Next() {
 				var did int64
 				var lb models.ProbeLabel
 				if lRows.Scan(&did, &lb.Name, &lb.Value, &lb.Status) == nil {
-					labelsByDev[did] = append(labelsByDev[did], lb)
+					if lb.Status == "down" {
+						downCntByDev[did]++
+					}
+					if lb.Value != "" || lb.Status == "down" {
+						if lb.Value == "" {
+							lb.Value = "DOWN"
+						}
+						labelsByDev[did] = append(labelsByDev[did], lb)
+					}
 				}
 			}
 			lRows.Close()
-			for idx := range topo.Nodes {
-				if topo.Nodes[idx].Device != nil {
-					if lbs, ok := labelsByDev[topo.Nodes[idx].Device.ID]; ok {
-						topo.Nodes[idx].Device.ProbeLabels = lbs
+		}
+		if cRows, cerr := s.store.Noc.Query(`
+			SELECT DISTINCT c.master_device_id, COALESCE(c.slave_device_id, 0), COALESCE(NULLIF(c.src_if_name, ''), 'Cabo #' || c.id)
+			FROM cables c
+			JOIN map_nodes mn ON (mn.device_id = c.master_device_id OR mn.device_id = c.slave_device_id)
+			WHERE mn.map_id = ? AND c.oper_status = 'down' AND c.alert_on_down = 1`, mapID); cerr == nil {
+			for cRows.Next() {
+				var mID, sID int64
+				var ifNm string
+				if cRows.Scan(&mID, &sID, &ifNm) == nil {
+					lb := models.ProbeLabel{Name: "Cabo " + ifNm, Value: "DOWN", Status: "down"}
+					if mID > 0 {
+						downCntByDev[mID]++
+						labelsByDev[mID] = append(labelsByDev[mID], lb)
 					}
+					if sID > 0 && sID != mID {
+						downCntByDev[sID]++
+						labelsByDev[sID] = append(labelsByDev[sID], lb)
+					}
+				}
+			}
+			cRows.Close()
+		}
+		for idx := range topo.Nodes {
+			if topo.Nodes[idx].Device != nil {
+				did := topo.Nodes[idx].Device.ID
+				if lbs, ok := labelsByDev[did]; ok {
+					topo.Nodes[idx].Device.ProbeLabels = lbs
+				}
+				if cnt := downCntByDev[did]; cnt > 0 {
+					topo.Nodes[idx].Device.DownItemsCount = cnt
 				}
 			}
 		}

@@ -80,6 +80,7 @@ interface Device {
   winbox_port?: number
   web_port?: number
   probe_labels?: { name: string; value: string; status: string }[]
+  down_items_count?: number
 }
 
 interface MapNode {
@@ -3782,8 +3783,16 @@ export default function App() {
                     {dt?.icon_image && (
                       <image href={dt.icon_image} x={-12} y={-12} width={24} height={24} style={{ pointerEvents: 'none' }} />
                     )}
-                    {n.device?.status === 'up' && (
+                    {n.device?.status === 'up' && (n.device?.down_items_count ?? 0) === 0 && (
                       <circle cx={14} cy={-14} r={4} fill="#22c55e" stroke={t.nodeFill} strokeWidth={1.2} />
+                    )}
+                    {(n.device?.down_items_count ?? 0) > 0 && (
+                      <g transform="translate(15, -15)" style={{ pointerEvents: 'none' }}>
+                        <circle r={7.5} fill="#ef4444" stroke={t.nodeFill} strokeWidth={1.2} />
+                        <text y={3} textAnchor="middle" fill="#fff" fontSize={8.5} fontWeight={700}>
+                          {n.device!.down_items_count}
+                        </text>
+                      </g>
                     )}
                     {settings.show_badges === 'true' && n.badge && (
                       <g transform="translate(0, -28)" style={{ pointerEvents: 'none' }}>

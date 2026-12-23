@@ -19,6 +19,8 @@ const defaultTgText = `👨‍💻 *NOC Topology*\n\nDispositivo: *{{.DeviceName
 const ALERT_VARS: { token: string; label: string }[] = [
   { token: '{{.DeviceName}}', label: 'Nome do Device' },
   { token: '{{.DeviceIP}}', label: 'IP' },
+  { token: '{{.DstDeviceName}}', label: 'Device Destino (Cabo)' },
+  { token: '{{.DstDeviceIP}}', label: 'IP Destino (Cabo)' },
   { token: '{{.ProbeName}}', label: 'Serviço/Cabo' },
   { token: '{{.Status}}', label: 'Status (UP/DOWN)' },
   { token: '{{.Emoji}}', label: 'Emoji' },
