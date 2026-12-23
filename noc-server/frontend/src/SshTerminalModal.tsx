@@ -24,27 +24,33 @@ function SshSessionPane({
   active,
   maximized,
   sizeKey,
-  onStatusChange
+  fontSize,
+  onStatusChange,
+  onContextOpen
 }: {
   session: SshSessionItem
   active: boolean
   maximized: boolean
   sizeKey: string
+  fontSize: number
   onStatusChange: (key: string, status: string) => void
+  onContextOpen: (x: number, y: number, term: Terminal, ws: WebSocket) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const termRef = useRef<Terminal | null>(null)
+  const wsRef = useRef<WebSocket | null>(null)
 
   useEffect(() => {
     if (!containerRef.current) return
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      allowTransparency: true,
+      fontSize,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       theme: {
-        background: '#020617',
+        background: 'rgba(2, 6, 23, 0)',
         foreground: '#e2e8f0',
         cursor: '#38bdf8',
         selectionBackground: '#1d4ed8'
@@ -61,6 +67,7 @@ function SshSessionPane({
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const wsPath = (session.protocol || 'ssh') === 'telnet' ? 'telnet-ws' : 'ssh-ws'
     const ws = new WebSocket(`${proto}//${window.location.host}/api/devices/${session.deviceId}/${wsPath}`)
+    wsRef.current = ws
 
     ws.onopen = () => onStatusChange(session.key, 'Conectado')
     ws.onclose = () => {
@@ -98,6 +105,16 @@ function SshSessionPane({
   }, [session.deviceId, session.key])
 
   useEffect(() => {
+    if (!termRef.current) return
+    termRef.current.options.fontSize = fontSize
+    try {
+      fitRef.current?.fit()
+    } catch {
+      // ignore
+    }
+  }, [fontSize])
+
+  useEffect(() => {
     if (!active) return
     const timer = window.setTimeout(() => {
       try {
@@ -113,6 +130,13 @@ function SshSessionPane({
   return (
     <div
       ref={containerRef}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (termRef.current && wsRef.current) {
+          onContextOpen(e.clientX, e.clientY, termRef.current, wsRef.current)
+        }
+      }}
       style={{
         flex: 1,
         padding: 8,
@@ -129,6 +153,38 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
   const [maximized, setMaximized] = useState(false)
   const [minimized, setMinimized] = useState(false)
   const [statuses, setStatuses] = useState<Record<string, string>>({})
+  const [fontSize, setFontSize] = useState<number>(() => {
+    const v = Number(localStorage.getItem('noc_term_font_size') || '13')
+    return Number.isFinite(v) && v >= 10 && v <= 24 ? v : 13
+  })
+  const [bgOpacity, setBgOpacity] = useState<number>(() => {
+    const v = Number(localStorage.getItem('noc_term_opacity') || '1')
+    return Number.isFinite(v) && v >= 0.45 && v <= 1 ? v : 1
+  })
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; term: Terminal; ws: WebSocket } | null>(null)
+  const ctxMenuRef = useRef<HTMLDivElement>(null)
+
+  const updateFontSize = (next: number) => {
+    const clamped = Math.max(10, Math.min(24, next))
+    setFontSize(clamped)
+    localStorage.setItem('noc_term_font_size', String(clamped))
+  }
+  const updateBgOpacity = (next: number) => {
+    const clamped = Math.max(0.45, Math.min(1, Number(next.toFixed(2))))
+    setBgOpacity(clamped)
+    localStorage.setItem('noc_term_opacity', String(clamped))
+  }
+
+  useEffect(() => {
+    if (!ctxMenu) return
+    const onDown = (e: MouseEvent) => {
+      if (ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) {
+        setCtxMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [ctxMenu])
   const [size, setSize] = useState<{ width: number; height: number }>(() => {
     try {
       const raw = localStorage.getItem(storageKey) || localStorage.getItem('noc_ssh_size')
@@ -250,7 +306,9 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
           ? {
               position: 'fixed',
               inset: 8,
-              background: '#020617',
+              background: `rgba(2, 6, 23, ${bgOpacity})`,
+              backdropFilter: bgOpacity < 1 ? 'blur(6px)' : undefined,
+              WebkitBackdropFilter: bgOpacity < 1 ? 'blur(6px)' : undefined,
               border: '1px solid #38bdf8',
               borderRadius: 10,
               display: 'flex',
@@ -268,7 +326,9 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
               maxWidth: '98vw',
               height: size.height,
               maxHeight: '94vh',
-              background: '#020617',
+              background: `rgba(2, 6, 23, ${bgOpacity})`,
+              backdropFilter: bgOpacity < 1 ? 'blur(6px)' : undefined,
+              WebkitBackdropFilter: bgOpacity < 1 ? 'blur(6px)' : undefined,
               border: '1px solid #334155',
               borderRadius: 10,
               display: 'flex',
@@ -426,7 +486,9 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
             active={!minimized && s.key === activeSession.key}
             maximized={maximized}
             sizeKey={`${size.width}x${size.height}`}
+            fontSize={fontSize}
             onStatusChange={(k, st) => setStatuses((prev) => ({ ...prev, [k]: st }))}
+            onContextOpen={(x, y, term, ws) => setCtxMenu({ x, y, term, ws })}
           />
         ))}
       </div>
@@ -447,6 +509,121 @@ export function SshTerminalModal({ username, sessions, activeKey, onSelectSessio
             opacity: 0.75
           }}
         />
+      )}
+
+      {ctxMenu && (
+        <div
+          ref={ctxMenuRef}
+          style={{
+            position: 'fixed',
+            left: Math.min(ctxMenu.x, window.innerWidth - 230),
+            top: Math.min(ctxMenu.y, window.innerHeight - 230),
+            width: 220,
+            background: '#0b1220',
+            border: '1px solid #334155',
+            borderRadius: 8,
+            padding: 6,
+            boxShadow: '0 16px 40px rgba(0,0,0,0.75)',
+            zIndex: 9999,
+            fontSize: 12,
+            color: '#e2e8f0'
+          }}
+        >
+          <button
+            type="button"
+            disabled={!ctxMenu.term.hasSelection()}
+            onClick={() => {
+              const sel = ctxMenu.term.getSelection()
+              if (sel) navigator.clipboard?.writeText(sel).catch(() => {})
+              setCtxMenu(null)
+              ctxMenu.term.focus()
+            }}
+            style={{
+              width: '100%',
+              textAlign: 'left',
+              padding: '6px 10px',
+              background: 'transparent',
+              border: 'none',
+              borderRadius: 5,
+              color: ctxMenu.term.hasSelection() ? '#e2e8f0' : '#64748b',
+              cursor: ctxMenu.term.hasSelection() ? 'pointer' : 'not-allowed'
+            }}
+          >
+            📋 Copiar seleção
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.readText().then((txt) => {
+                if (txt && ctxMenu.ws.readyState === WebSocket.OPEN) {
+                  ctxMenu.ws.send(txt)
+                }
+              }).catch(() => {})
+              setCtxMenu(null)
+              ctxMenu.term.focus()
+            }}
+            style={{
+              width: '100%',
+              textAlign: 'left',
+              padding: '6px 10px',
+              background: 'transparent',
+              border: 'none',
+              borderRadius: 5,
+              color: '#e2e8f0',
+              cursor: 'pointer'
+            }}
+          >
+            📥 Colar
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              ctxMenu.term.clear()
+              setCtxMenu(null)
+              ctxMenu.term.focus()
+            }}
+            style={{
+              width: '100%',
+              textAlign: 'left',
+              padding: '6px 10px',
+              background: 'transparent',
+              border: 'none',
+              borderRadius: 5,
+              color: '#e2e8f0',
+              cursor: 'pointer'
+            }}
+          >
+            🧹 Limpar tela
+          </button>
+
+          <div style={{ borderTop: '1px solid #1e293b', margin: '6px 0', paddingTop: 6, paddingLeft: 8, paddingRight: 8 }}>
+            <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+              <span>🔤 Fonte</span>
+              <strong style={{ color: '#38bdf8' }}>{fontSize}px</strong>
+            </div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button type="button" onClick={() => updateFontSize(fontSize - 1)} style={{ flex: 1, background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '3px 0', fontSize: 11, cursor: 'pointer' }}>A-</button>
+              <button type="button" onClick={() => updateFontSize(13)} style={{ flex: 1, background: '#1e293b', color: '#94a3b8', border: '1px solid #334155', borderRadius: 5, padding: '3px 0', fontSize: 10.5, cursor: 'pointer' }}>13</button>
+              <button type="button" onClick={() => updateFontSize(fontSize + 1)} style={{ flex: 1, background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 5, padding: '3px 0', fontSize: 11, cursor: 'pointer' }}>A+</button>
+            </div>
+          </div>
+
+          <div style={{ borderTop: '1px solid #1e293b', marginTop: 6, paddingTop: 6, paddingLeft: 8, paddingRight: 8, paddingBottom: 4 }}>
+            <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+              <span>🪟 Transparência</span>
+              <strong style={{ color: '#38bdf8' }}>{Math.round(bgOpacity * 100)}%</strong>
+            </div>
+            <input
+              type="range"
+              min={45}
+              max={100}
+              step={5}
+              value={Math.round(bgOpacity * 100)}
+              onChange={(e) => updateBgOpacity(Number(e.target.value) / 100)}
+              style={{ width: '100%', cursor: 'pointer' }}
+            />
+          </div>
+        </div>
       )}
     </div>
   )

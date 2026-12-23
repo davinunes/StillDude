@@ -1196,7 +1196,9 @@ export default function App() {
                   left: 0,
                   zIndex: 90,
                   minWidth: 235,
-                  background: t.panelBg,
+                  background: 'color-mix(in srgb, var(--noc-panel, #0b1220) 88%, transparent)',
+                  backdropFilter: 'blur(6px)',
+                  WebkitBackdropFilter: 'blur(6px)',
                   border: `1px solid ${t.border}`,
                   borderRadius: 8,
                   padding: 10,
@@ -1424,7 +1426,9 @@ export default function App() {
                   right: 0,
                   zIndex: 95,
                   minWidth: 205,
-                  background: t.panelBg,
+                  background: 'color-mix(in srgb, var(--noc-panel, #0b1220) 88%, transparent)',
+                  backdropFilter: 'blur(6px)',
+                  WebkitBackdropFilter: 'blur(6px)',
                   border: `1px solid ${t.border}`,
                   borderRadius: 8,
                   padding: 6,
@@ -4483,7 +4487,9 @@ export default function App() {
                   zIndex: 65,
                   display: 'flex',
                   flexDirection: 'column',
-                  background: t.panelBg,
+                  background: 'color-mix(in srgb, var(--noc-panel, #0b1220) 88%, transparent)',
+                  backdropFilter: 'blur(6px)',
+                  WebkitBackdropFilter: 'blur(6px)',
                   border: `1px solid ${t.border}`,
                   borderRadius: 10,
                   boxShadow: '0 20px 50px rgba(0,0,0,0.55)',
@@ -4638,9 +4644,11 @@ export default function App() {
               onOpenSSH={(id, name, proto) => openSshSession(id, name, proto)}
               onOpenWinbox={capabilities.winbox_web ? (id, name, ip) => setWinboxTarget({ id, name, ip }) : undefined}
               onOpenBrowser={capabilities.browser_web ? (id, name, ip) => setBrowserTarget({ id, name, ip }) : undefined}
+              onOpenRdp={capabilities.rdp_web ? (id, name, ip) => setRdpTarget({ id, name, ip }) : undefined}
               onOpenSnmpWalk={(id, name, ip) => setSnmpWalkTarget({ id, name, ip })}
               onOpenBgpScan={(id, name, ip) => setBgpScanTarget({ id, name, ip })}
               onOpenOnuScan={(id, name, ip) => setOnuScanTarget({ id, name, ip })}
+              onOpenTools={() => setShowTools(true)}
             />
           )}
           {selectedLink != null && (
