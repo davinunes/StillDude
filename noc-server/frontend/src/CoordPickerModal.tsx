@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { parseCoordPair } from './coordParser'
@@ -131,7 +132,7 @@ export function CoordPickerModal({ title, initialLat, initialLng, onPick, onClos
   }
 
   if (minimized) {
-    return (
+    return createPortal(
       <div
         style={{
           position: 'fixed',
@@ -161,11 +162,12 @@ export function CoordPickerModal({ title, initialLat, initialLng, onPick, onClos
         <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 14 }}>
           ✕
         </button>
-      </div>
+      </div>,
+      document.body
     )
   }
 
-  return (
+  return createPortal(
     <div
       ref={boxRef}
       onPaste={(e) => {
@@ -334,6 +336,7 @@ export function CoordPickerModal({ title, initialLat, initialLng, onPick, onClos
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
