@@ -8,6 +8,7 @@ export interface GlobalSettings {
   link_appearance: 'standard' | 'animated_heat'
   map_refresh_sec: string
   probe_fail_threshold: string
+  alert_delay_s?: string
   show_badges?: string
   show_uptime_pill?: string
   sound_alerts?: string
@@ -224,6 +225,28 @@ export function SettingsModal({ settings, onSaved, onClose }: Props) {
               }}
             />
           </div>
+        </div>
+
+        <div style={{ marginBottom: 14 }}>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--noc-muted, #94a3b8)', marginBottom: 4 }}>
+            Retardo Global de Alertas (segundos) — 0 = imediato; ex: 180 = 3 min
+          </label>
+          <input
+            type="number"
+            min={0}
+            value={form.alert_delay_s ?? '0'}
+            onChange={(e) => setForm({ ...form, alert_delay_s: e.target.value })}
+            style={{
+              width: '100%',
+              background: 'var(--noc-input, #0f172a)',
+              color: 'var(--noc-text, #e2e8f0)',
+              border: '1px solid var(--noc-border, #334155)',
+              borderRadius: 6,
+              padding: '6px 8px',
+              fontSize: 12,
+              boxSizing: 'border-box'
+            }}
+          />
         </div>
 
         <div style={{ marginBottom: 14, padding: '8px 10px', background: 'var(--noc-input, #0f172a)', border: '1px solid var(--noc-border, #334155)', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -453,6 +453,7 @@ export default function App() {
     link_appearance: 'standard',
     map_refresh_sec: '5',
     probe_fail_threshold: '3',
+    alert_delay_s: '0',
     show_badges: 'false',
     show_uptime_pill: 'true',
     sound_alerts: 'true'

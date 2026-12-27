@@ -26,6 +26,7 @@ type Device struct {
 	Longitude     *float64 `json:"longitude"`
 	PollIntervalS int      `json:"poll_interval_s"`
 	FailThreshold int      `json:"fail_threshold"`
+	AlertDelayS   int      `json:"alert_delay_s"`
 	Enabled       bool     `json:"enabled"`
 	AlertMode     string   `json:"alert_mode"`
 	SSHPort       int      `json:"ssh_port"`

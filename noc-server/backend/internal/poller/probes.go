@@ -27,6 +27,7 @@ type probeJob struct {
 	intervalS     int
 	failThreshold int
 	failStreak    int
+	alertedDown   bool
 	lastCheck     int64
 	snmpVer       string
 	snmpCommEnc   []byte
@@ -38,7 +39,7 @@ func (m *Manager) pollProbes(ctx context.Context) {
 		SELECT dp.id, dp.device_id, d.primary_ip, p.name, p.probe_type, p.config_json,
 		       COALESCE(NULLIF(dp.interval_s, 0), p.interval_s, 15),
 		       COALESCE(NULLIF(dp.fail_threshold, 0), 3),
-		       dp.fail_streak, dp.last_check_at,
+		       dp.fail_streak, COALESCE(dp.alerted_down, 0), dp.last_check_at,
 		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
 		FROM device_probes dp
 		JOIN devices d ON d.id = dp.device_id
@@ -54,9 +55,11 @@ func (m *Manager) pollProbes(ctx context.Context) {
 	var jobs []probeJob
 	for rows.Next() {
 		var j probeJob
-		if rows.Scan(&j.dpID, &j.deviceID, &j.ip, &j.probeName, &j.probeType, &j.cfgJSON, &j.intervalS, &j.failThreshold, &j.failStreak, &j.lastCheck, &j.snmpVer, &j.snmpCommEnc, &j.snmpPort) != nil {
+		var alertedInt int
+		if rows.Scan(&j.dpID, &j.deviceID, &j.ip, &j.probeName, &j.probeType, &j.cfgJSON, &j.intervalS, &j.failThreshold, &j.failStreak, &alertedInt, &j.lastCheck, &j.snmpVer, &j.snmpCommEnc, &j.snmpPort) != nil {
 			continue
 		}
+		j.alertedDown = alertedInt == 1
 		if j.intervalS <= 0 {
 			j.intervalS = 15
 		}
@@ -101,13 +104,14 @@ func (m *Manager) pollProbes(ctx context.Context) {
 				}
 				ok, val, errMsg := runSingleProbe(ctx, j.ip, j.probeType, j.cfgJSON, j.snmpVer, comm, j.snmpPort)
 				ts := time.Now().Unix()
+				alertKey := fmt.Sprintf("probe:%d", j.dpID)
 				if ok {
-					wasAlerted := j.failStreak >= j.failThreshold
+					m.cancelPendingAlert(alertKey)
 					_, _ = m.store.Noc.Exec(
-						`UPDATE device_probes SET status = 'up', last_value = ?, last_error = '', fail_streak = 0, last_check_at = ? WHERE id = ?`,
+						`UPDATE device_probes SET status = 'up', last_value = ?, last_error = '', fail_streak = 0, alerted_down = 0, last_check_at = ? WHERE id = ?`,
 						val, ts, j.dpID,
 					)
-					if wasAlerted {
+					if j.alertedDown {
 						m.notifyAlert(j.deviceID, j.probeName, "up", "", fmt.Sprintf("Serviço %s voltou a responder (%s)", j.probeName, val))
 					}
 				} else {
@@ -116,8 +120,20 @@ func (m *Manager) pollProbes(ctx context.Context) {
 						`UPDATE device_probes SET status = 'down', last_value = '', last_error = ?, fail_streak = ?, last_check_at = ? WHERE id = ?`,
 						errMsg, newStreak, ts, j.dpID,
 					)
-					if newStreak == j.failThreshold {
-						m.notifyAlert(j.deviceID, j.probeName, "down", "", fmt.Sprintf("Serviço %s falhou %dx seguidas: %s", j.probeName, j.failThreshold, errMsg))
+					if newStreak >= j.failThreshold && !j.alertedDown {
+						delayS := m.resolveAlertDelayS(j.deviceID, j.dpID)
+						m.scheduleDownAlert(alertKey, delayS, &pendingAlert{}, func() {
+							var curStatus string
+							var curAlerted int
+							if err := m.store.Noc.QueryRow(`SELECT status, COALESCE(alerted_down, 0) FROM device_probes WHERE id = ?`, j.dpID).Scan(&curStatus, &curAlerted); err != nil {
+								return
+							}
+							if curStatus != "down" || curAlerted == 1 {
+								return
+							}
+							_, _ = m.store.Noc.Exec(`UPDATE device_probes SET alerted_down = 1 WHERE id = ?`, j.dpID)
+							m.notifyAlert(j.deviceID, j.probeName, "down", "", fmt.Sprintf("Serviço %s falhou %dx seguidas: %s", j.probeName, j.failThreshold, errMsg))
+						})
 					}
 				}
 			}

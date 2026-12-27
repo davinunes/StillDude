@@ -52,6 +52,12 @@ type linkTarget struct {
 	downSince      int64
 }
 
+type pendingAlert struct {
+	key        string
+	dueAt      time.Time
+	onDispatch func()
+}
+
 // Manager coordena a coleta assíncrona de ICMP/TCP, SNMP (64-bit/32-bit) e compactação de séries temporais.
 type Manager struct {
 	store  *db.Store
@@ -60,14 +66,20 @@ type Manager struct {
 	mu           sync.Mutex
 	prevCounters map[int64]counterSnap
 	lastDevPoll  map[int64]time.Time
+
+	alertMu           sync.Mutex
+	pendingAlerts     map[string]*pendingAlert
+	devPreOutageUptime map[int64]int64
 }
 
 func NewManager(store *db.Store, cipher *vault.Cipher) *Manager {
 	return &Manager{
-		store:        store,
-		cipher:       cipher,
-		prevCounters: make(map[int64]counterSnap),
-		lastDevPoll:  make(map[int64]time.Time),
+		store:              store,
+		cipher:             cipher,
+		prevCounters:       make(map[int64]counterSnap),
+		lastDevPoll:        make(map[int64]time.Time),
+		pendingAlerts:      make(map[string]*pendingAlert),
+		devPreOutageUptime: make(map[int64]int64),
 	}
 }
 
@@ -76,6 +88,19 @@ func (m *Manager) Start(ctx context.Context) {
 	log.Println("[POLLER] motor de coleta iniciado (ICMP + SNMP 64-bit + compactação RRD)")
 
 	go m.runCompactionLoop(ctx)
+
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				m.flushPendingAlerts()
+			}
+		}
+	}()
 
 	go func() {
 		select {
@@ -223,17 +248,9 @@ func (m *Manager) pollDevices(ctx context.Context) {
 					m.trackOutage(j.id, j.prevStatus, "up", 0, j.failThreshold, j.alertedDown, ts)
 				} else {
 					newStreak := j.failStreak + 1
-					newAlerted := j.alertedDown
-					if newStreak >= j.failThreshold {
-						newAlerted = true
-					}
-					alertInt := 0
-					if newAlerted {
-						alertInt = 1
-					}
 					_, _ = m.store.Noc.Exec(
-						`UPDATE devices SET status = 'down', packet_loss = 100, fail_streak = ?, alerted_down = ? WHERE id = ?`,
-						newStreak, alertInt, j.id,
+						`UPDATE devices SET status = 'down', packet_loss = 100, fail_streak = ? WHERE id = ?`,
+						newStreak, j.id,
 					)
 					m.trackOutage(j.id, j.prevStatus, "down", newStreak, j.failThreshold, j.alertedDown, ts)
 				}
@@ -247,18 +264,33 @@ func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, fail
 	if failThreshold <= 0 {
 		failThreshold = 3
 	}
+	alertKey := fmt.Sprintf("dev:%d", deviceID)
 	if newStatus == "down" {
 		if prevStatus != "down" {
+			m.recordPreOutageUptime(deviceID)
 			_, _ = m.store.Metrics.Exec(
 				`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,
 				deviceID, ts,
 			)
 		}
-		// Anti-flapping: só dispara alerta após N falhas consecutivas configuradas no device
-		if failStreak == failThreshold && !wasAlerted {
-			m.notifyAlert(deviceID, "ICMP Ping", "down", "", fmt.Sprintf("ALERTA: Equipamento inacessível após %d testes consecutivos (DOWN)", failThreshold))
+		// Anti-flapping + retardo configurável: só dispara alerta após N falhas consecutivas e retardo configurado
+		if failStreak >= failThreshold && !wasAlerted {
+			delayS := m.resolveAlertDelayS(deviceID, 0)
+			m.scheduleDownAlert(alertKey, delayS, &pendingAlert{}, func() {
+				var curStatus string
+				var curAlerted int
+				if err := m.store.Noc.QueryRow(`SELECT status, alerted_down FROM devices WHERE id = ?`, deviceID).Scan(&curStatus, &curAlerted); err != nil {
+					return
+				}
+				if curStatus != "down" || curAlerted == 1 {
+					return
+				}
+				_, _ = m.store.Noc.Exec(`UPDATE devices SET alerted_down = 1 WHERE id = ?`, deviceID)
+				m.notifyAlert(deviceID, "ICMP Ping", "down", "", fmt.Sprintf("ALERTA: Equipamento inacessível após %d testes consecutivos (DOWN)", failThreshold))
+			})
 		}
 	} else if newStatus == "up" {
+		m.cancelPendingAlert(alertKey)
 		if prevStatus == "down" {
 			_, _ = m.store.Metrics.Exec(
 				`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE id = (SELECT id FROM outages WHERE device_id = ? AND ended_at = 0 ORDER BY started_at DESC LIMIT 1)`,
@@ -271,7 +303,12 @@ func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, fail
 			if err := m.store.Metrics.QueryRow(`SELECT duration_s FROM outages WHERE device_id = ? AND ended_at > 0 ORDER BY id DESC LIMIT 1`, deviceID).Scan(&dur); err == nil && dur > 0 {
 				downtime = formatDurationS(dur)
 			}
-			m.notifyAlert(deviceID, "ICMP Ping", "up", downtime, "Equipamento voltou a responder (UP)")
+			rebooted, upBefore, upNow := m.checkDeviceRebootOnRecovery(deviceID)
+			m.notifyDeviceUpAlert(deviceID, "ICMP Ping", downtime, "Equipamento voltou a responder (UP)", rebooted, upBefore, upNow)
+		} else {
+			m.alertMu.Lock()
+			delete(m.devPreOutageUptime, deviceID)
+			m.alertMu.Unlock()
 		}
 	}
 }
@@ -321,24 +358,45 @@ func (m *Manager) checkLinkAlert(lt linkTarget, operStatus string) {
 	}
 	now := time.Now().Unix()
 	reason := fmt.Sprintf("Cabo %s DOWN", ifName)
+	alertKey := fmt.Sprintf("cable:%d", lt.linkID)
 	if operStatus == "down" && !lt.alertedDown {
-		_, _ = m.store.Noc.Exec(`UPDATE cables SET alerted_down = 1, down_since = ? WHERE id = ?`, now, lt.linkID)
-		_, _ = m.store.Metrics.Exec(`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, ?)`, lt.masterDeviceID, now, reason)
-		if lt.slaveDeviceID > 0 && lt.slaveDeviceID != lt.masterDeviceID {
-			_, _ = m.store.Metrics.Exec(`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, ?)`, lt.slaveDeviceID, now, reason)
+		if lt.downSince == 0 {
+			_, _ = m.store.Noc.Exec(`UPDATE cables SET down_since = ? WHERE id = ?`, now, lt.linkID)
 		}
-		m.notifyLinkAlert(lt.masterDeviceID, lt.slaveDeviceID, lt.linkID, "Cabo "+ifName, "down", "", fmt.Sprintf("ALERTA DE CABO: Interface %s está DOWN", ifName))
-	} else if operStatus == "up" && lt.alertedDown {
-		downtime := ""
-		if lt.downSince > 0 {
-			downtime = formatDurationS(now - lt.downSince)
+		delayS := m.resolveAlertDelayS(lt.masterDeviceID, 0)
+		m.scheduleDownAlert(alertKey, delayS, &pendingAlert{}, func() {
+			var curOper string
+			var curAlerted int
+			if err := m.store.Noc.QueryRow(`SELECT COALESCE(oper_status, ''), COALESCE(alerted_down, 0) FROM cables WHERE id = ?`, lt.linkID).Scan(&curOper, &curAlerted); err != nil {
+				return
+			}
+			if curOper != "down" || curAlerted == 1 {
+				return
+			}
+			ts := time.Now().Unix()
+			_, _ = m.store.Noc.Exec(`UPDATE cables SET alerted_down = 1, down_since = CASE WHEN COALESCE(down_since, 0) = 0 THEN ? ELSE down_since END WHERE id = ?`, ts, lt.linkID)
+			_, _ = m.store.Metrics.Exec(`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, ?)`, lt.masterDeviceID, ts, reason)
+			if lt.slaveDeviceID > 0 && lt.slaveDeviceID != lt.masterDeviceID {
+				_, _ = m.store.Metrics.Exec(`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, ?)`, lt.slaveDeviceID, ts, reason)
+			}
+			m.notifyLinkAlert(lt.masterDeviceID, lt.slaveDeviceID, lt.linkID, "Cabo "+ifName, "down", "", fmt.Sprintf("ALERTA DE CABO: Interface %s está DOWN", ifName))
+		})
+	} else if operStatus == "up" {
+		m.cancelPendingAlert(alertKey)
+		if lt.alertedDown {
+			downtime := ""
+			if lt.downSince > 0 {
+				downtime = formatDurationS(now - lt.downSince)
+			}
+			_, _ = m.store.Noc.Exec(`UPDATE cables SET alerted_down = 0, down_since = 0 WHERE id = ?`, lt.linkID)
+			_, _ = m.store.Metrics.Exec(`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE device_id = ? AND ended_at = 0 AND reason = ?`, now, now, lt.masterDeviceID, reason)
+			if lt.slaveDeviceID > 0 && lt.slaveDeviceID != lt.masterDeviceID {
+				_, _ = m.store.Metrics.Exec(`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE device_id = ? AND ended_at = 0 AND reason = ?`, now, now, lt.slaveDeviceID, reason)
+			}
+			m.notifyLinkAlert(lt.masterDeviceID, lt.slaveDeviceID, lt.linkID, "Cabo "+ifName, "up", downtime, fmt.Sprintf("Cabo/Interface %s voltou a operar (UP)", ifName))
+		} else if lt.downSince > 0 {
+			_, _ = m.store.Noc.Exec(`UPDATE cables SET down_since = 0 WHERE id = ?`, lt.linkID)
 		}
-		_, _ = m.store.Noc.Exec(`UPDATE cables SET alerted_down = 0, down_since = 0 WHERE id = ?`, lt.linkID)
-		_, _ = m.store.Metrics.Exec(`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE device_id = ? AND ended_at = 0 AND reason = ?`, now, now, lt.masterDeviceID, reason)
-		if lt.slaveDeviceID > 0 && lt.slaveDeviceID != lt.masterDeviceID {
-			_, _ = m.store.Metrics.Exec(`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE device_id = ? AND ended_at = 0 AND reason = ?`, now, now, lt.slaveDeviceID, reason)
-		}
-		m.notifyLinkAlert(lt.masterDeviceID, lt.slaveDeviceID, lt.linkID, "Cabo "+ifName, "up", downtime, fmt.Sprintf("Cabo/Interface %s voltou a operar (UP)", ifName))
 	}
 }
 

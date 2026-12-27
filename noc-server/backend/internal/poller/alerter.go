@@ -2,13 +2,17 @@ package poller
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/gosnmp/gosnmp"
 )
 
 func jsonInnerEscape(s string) string {
@@ -55,6 +59,12 @@ type AlertTplData struct {
 	TechnicalNotes string
 	Notes          string
 	Message        string
+	CableRx        string
+	CableTx        string
+	LastSignal     string
+	Rebooted       bool
+	UptimeBefore   string
+	UptimeNow      string
 }
 
 var alertTplFuncs = template.FuncMap{
@@ -100,6 +110,27 @@ func buildAlertTplData(devName, devIP, probeName, status, downtime, notes, msg s
 	if len(extra) > 2 {
 		dstDevIP = extra[2]
 	}
+	cableRx, cableTx, lastSignal := "", "", ""
+	if len(extra) > 3 {
+		cableRx = extra[3]
+	}
+	if len(extra) > 4 {
+		cableTx = extra[4]
+	}
+	if len(extra) > 5 {
+		lastSignal = extra[5]
+	}
+	rebooted := false
+	if len(extra) > 6 {
+		rebooted = extra[6] == "1" || strings.EqualFold(extra[6], "true")
+	}
+	upBefore, upNow := "", ""
+	if len(extra) > 7 {
+		upBefore = extra[7]
+	}
+	if len(extra) > 8 {
+		upNow = extra[8]
+	}
 	esc := func(s string) string {
 		if escapeJSON {
 			return jsonInnerEscape(s)
@@ -121,6 +152,12 @@ func buildAlertTplData(devName, devIP, probeName, status, downtime, notes, msg s
 		TechnicalNotes: esc(notes),
 		Notes:          esc(notes),
 		Message:        esc(msg),
+		CableRx:        esc(cableRx),
+		CableTx:        esc(cableTx),
+		LastSignal:     esc(lastSignal),
+		Rebooted:       rebooted,
+		UptimeBefore:   esc(upBefore),
+		UptimeNow:      esc(upNow),
 	}
 }
 
@@ -217,6 +254,21 @@ func RenderAlertPayload(body, devName, devIP, probeName, status, downtime, notes
 	out = strings.ReplaceAll(out, "{{.TechnicalNotes}}", jsonInnerEscape(notes))
 	out = strings.ReplaceAll(out, "{{.Notes}}", jsonInnerEscape(notes))
 	out = strings.ReplaceAll(out, "{{.Message}}", jsonInnerEscape(msg))
+	if len(extra) > 3 {
+		out = strings.ReplaceAll(out, "{{.CableRx}}", jsonInnerEscape(extra[3]))
+	}
+	if len(extra) > 4 {
+		out = strings.ReplaceAll(out, "{{.CableTx}}", jsonInnerEscape(extra[4]))
+	}
+	if len(extra) > 5 {
+		out = strings.ReplaceAll(out, "{{.LastSignal}}", jsonInnerEscape(extra[5]))
+	}
+	if len(extra) > 7 {
+		out = strings.ReplaceAll(out, "{{.UptimeBefore}}", jsonInnerEscape(extra[7]))
+	}
+	if len(extra) > 8 {
+		out = strings.ReplaceAll(out, "{{.UptimeNow}}", jsonInnerEscape(extra[8]))
+	}
 	return out
 }
 
@@ -319,15 +371,196 @@ func (m *Manager) resolveAlertChannels(deviceID int64) map[int64]bool {
 	return allowed
 }
 
+// resolveAlertDelayS retorna o retardo em segundos na ordem do mais específico:
+// Serviço/Probe (>= 0) -> Device (>= 0) -> Global (>= 0). Retorna 0 se imediato.
+func (m *Manager) resolveAlertDelayS(deviceID, dpID int64) int {
+	if dpID > 0 {
+		var pDelay int
+		if err := m.store.Noc.QueryRow(`SELECT COALESCE(alert_delay_s, -1) FROM device_probes WHERE id = ?`, dpID).Scan(&pDelay); err == nil && pDelay >= 0 {
+			return pDelay
+		}
+	}
+	if deviceID > 0 {
+		var dDelay int
+		if err := m.store.Noc.QueryRow(`SELECT COALESCE(alert_delay_s, -1) FROM devices WHERE id = ?`, deviceID).Scan(&dDelay); err == nil && dDelay >= 0 {
+			return dDelay
+		}
+	}
+	var raw string
+	if err := m.store.Noc.QueryRow(`SELECT value FROM app_settings WHERE key = 'alert_delay_s'`).Scan(&raw); err == nil {
+		if v, perr := strconv.Atoi(strings.TrimSpace(raw)); perr == nil && v >= 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func (m *Manager) scheduleDownAlert(key string, delayS int, pa *pendingAlert, onDispatch func()) {
+	if delayS <= 0 {
+		m.alertMu.Lock()
+		delete(m.pendingAlerts, key)
+		m.alertMu.Unlock()
+		onDispatch()
+		return
+	}
+	m.alertMu.Lock()
+	if _, exists := m.pendingAlerts[key]; !exists {
+		pa.key = key
+		pa.dueAt = time.Now().Add(time.Duration(delayS) * time.Second)
+		pa.onDispatch = onDispatch
+		m.pendingAlerts[key] = pa
+	}
+	m.alertMu.Unlock()
+}
+
+func (m *Manager) cancelPendingAlert(key string) bool {
+	m.alertMu.Lock()
+	_, existed := m.pendingAlerts[key]
+	if existed {
+		delete(m.pendingAlerts, key)
+	}
+	m.alertMu.Unlock()
+	return existed
+}
+
+func (m *Manager) flushPendingAlerts() {
+	now := time.Now()
+	var ready []*pendingAlert
+	m.alertMu.Lock()
+	for k, pa := range m.pendingAlerts {
+		if !now.Before(pa.dueAt) {
+			ready = append(ready, pa)
+			delete(m.pendingAlerts, k)
+		}
+	}
+	m.alertMu.Unlock()
+	for _, pa := range ready {
+		if pa.onDispatch != nil {
+			pa.onDispatch()
+		}
+	}
+}
+
+func (m *Manager) lookupCableSignal(cableID int64) (string, string, string) {
+	if cableID <= 0 {
+		return "", "", ""
+	}
+	var rx, tx sql.NullFloat64
+	if err := m.store.Noc.QueryRow(`SELECT rx_dbm, tx_dbm FROM cables WHERE id = ?`, cableID).Scan(&rx, &tx); err != nil {
+		return "", "", ""
+	}
+	var rxStr, txStr string
+	var parts []string
+	if rx.Valid {
+		rxStr = fmt.Sprintf("%.2f dBm", rx.Float64)
+		parts = append(parts, "Rx: "+rxStr)
+	}
+	if tx.Valid {
+		txStr = fmt.Sprintf("%.2f dBm", tx.Float64)
+		parts = append(parts, "Tx: "+txStr)
+	}
+	return rxStr, txStr, strings.Join(parts, " | ")
+}
+
+func (m *Manager) recordPreOutageUptime(deviceID int64) {
+	var upS int64
+	if err := m.store.Noc.QueryRow(`SELECT COALESCE(uptime_s, 0) FROM devices WHERE id = ?`, deviceID).Scan(&upS); err == nil && upS > 0 {
+		m.alertMu.Lock()
+		if _, exists := m.devPreOutageUptime[deviceID]; !exists {
+			m.devPreOutageUptime[deviceID] = upS
+		}
+		m.alertMu.Unlock()
+	}
+}
+
+func (m *Manager) checkDeviceRebootOnRecovery(deviceID int64) (bool, string, string) {
+	m.alertMu.Lock()
+	upBefore, hasCached := m.devPreOutageUptime[deviceID]
+	delete(m.devPreOutageUptime, deviceID)
+	m.alertMu.Unlock()
+
+	var dbUp int64
+	var ip, ver string
+	var commEnc []byte
+	var port int
+	var hasSNMP int
+	err := m.store.Noc.QueryRow(`
+		SELECT COALESCE(d.uptime_s, 0), d.primary_ip,
+		       CASE WHEN d.snmp_profile_id IS NOT NULL THEN 1 ELSE 0 END,
+		       COALESCE(sp.version, 'v2c'), sp.community_enc, COALESCE(sp.port, 161)
+		FROM devices d
+		LEFT JOIN snmp_profiles sp ON sp.id = d.snmp_profile_id
+		WHERE d.id = ?`, deviceID).Scan(&dbUp, &ip, &hasSNMP, &ver, &commEnc, &port)
+	if err != nil {
+		return false, "", ""
+	}
+	if !hasCached {
+		upBefore = dbUp
+	}
+
+	var upNow int64 = -1
+	if hasSNMP == 1 && ip != "" {
+		comm := "public"
+		if len(commEnc) > 0 && m.cipher != nil {
+			if dec, derr := m.cipher.Decrypt(commEnc); derr == nil && len(dec) > 0 {
+				comm = string(dec)
+			}
+		}
+		sVer := gosnmp.Version2c
+		if strings.EqualFold(ver, "v1") {
+			sVer = gosnmp.Version1
+		}
+		if port <= 0 {
+			port = 161
+		}
+		client := &gosnmp.GoSNMP{
+			Target:    ip,
+			Port:      uint16(port),
+			Community: comm,
+			Version:   sVer,
+			Timeout:   1200 * time.Millisecond,
+			Retries:   0,
+		}
+		if client.Connect() == nil {
+			if pkt, gErr := client.Get([]string{".1.3.6.1.2.1.1.3.0"}); gErr == nil && pkt != nil && len(pkt.Variables) > 0 {
+				v := pkt.Variables[0]
+				if v.Type != gosnmp.NoSuchObject && v.Type != gosnmp.NoSuchInstance && v.Type != gosnmp.Null {
+					ticks := gosnmp.ToBigInt(v.Value).Int64()
+					if ticks >= 0 {
+						upNow = ticks / 100
+						_, _ = m.store.Noc.Exec(`UPDATE devices SET uptime_s = ? WHERE id = ?`, upNow, deviceID)
+					}
+				}
+			}
+			_ = client.Conn.Close()
+		}
+	}
+
+	upBeforeStr := ""
+	if upBefore > 0 {
+		upBeforeStr = formatDurationS(upBefore)
+	}
+	upNowStr := ""
+	if upNow >= 0 {
+		upNowStr = formatDurationS(upNow)
+	}
+	rebooted := upBefore > 0 && upNow >= 0 && upNow < upBefore
+	return rebooted, upBeforeStr, upNowStr
+}
+
 func (m *Manager) notifyAlert(deviceID int64, probeName, status, downtime, msg string) {
-	m.dispatchAlert(deviceID, 0, 0, probeName, status, downtime, msg)
+	m.dispatchAlert(deviceID, 0, 0, probeName, status, downtime, msg, false, "", "")
+}
+
+func (m *Manager) notifyDeviceUpAlert(deviceID int64, probeName, downtime, msg string, rebooted bool, upBefore, upNow string) {
+	m.dispatchAlert(deviceID, 0, 0, probeName, "up", downtime, msg, rebooted, upBefore, upNow)
 }
 
 func (m *Manager) notifyLinkAlert(masterDeviceID, slaveDeviceID, cableID int64, probeName, status, downtime, msg string) {
-	m.dispatchAlert(masterDeviceID, slaveDeviceID, cableID, probeName, status, downtime, msg)
+	m.dispatchAlert(masterDeviceID, slaveDeviceID, cableID, probeName, status, downtime, msg, false, "", "")
 }
 
-func (m *Manager) dispatchAlert(deviceID, dstDeviceID, cableID int64, probeName, status, downtime, msg string) {
+func (m *Manager) dispatchAlert(deviceID, dstDeviceID, cableID int64, probeName, status, downtime, msg string, rebooted bool, upBefore, upNow string) {
 	var devName, devIP, notes string
 	if err := m.store.Noc.QueryRow(`SELECT name, primary_ip, notes FROM devices WHERE id = ?`, deviceID).Scan(&devName, &devIP, &notes); err != nil {
 		return
@@ -392,10 +625,16 @@ func (m *Manager) dispatchAlert(deviceID, dstDeviceID, cableID int64, probeName,
 		notesList = strings.Join(items, "\n")
 	}
 
+	cableRx, cableTx, lastSignal := m.lookupCableSignal(cableID)
+	rebootStr := "false"
+	if rebooted {
+		rebootStr = "true"
+	}
+
 	go func() {
 		client := &http.Client{Timeout: 6 * time.Second}
 		for _, ch := range list {
-			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg, notesList, dstDevName, dstDevIP)
+			payload := RenderAlertPayload(ch.body, devName, devIP, probeName, status, downtime, notes, msg, notesList, dstDevName, dstDevIP, cableRx, cableTx, lastSignal, rebootStr, upBefore, upNow)
 
 			method := ch.method
 			if method == "" {

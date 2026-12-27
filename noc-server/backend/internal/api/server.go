@@ -923,7 +923,7 @@ func (s *Server) handleGetTopology(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.Noc.Query(`
 		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.model_id, COALESCE(dm.u_height, 1), d.serial_number, d.location,
-		       d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled,
+		       d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), COALESCE(d.alert_delay_s, -1), d.enabled,
 		       d.ssh_port, d.winbox_port, d.web_port, d.web_https, d.status, d.last_seen_at, d.latency_ms, d.packet_loss, COALESCE(d.uptime_s, 0),
 		       EXISTS(SELECT 1 FROM device_credentials dc WHERE dc.device_id = d.id) AS has_creds,
 		       (SELECT COUNT(*) FROM device_probes dp WHERE dp.device_id = d.id AND dp.enabled = 1) AS probe_count,
@@ -944,7 +944,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		var enabledInt, webHTTPSInt, hasCreds int
 		var mapNamesStr string
 		if err := rows.Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &modelID, &d.UHeight, &d.SerialNumber, &d.Location,
-			&d.PollIntervalS, &d.FailThreshold, &enabledInt,
+			&d.PollIntervalS, &d.FailThreshold, &d.AlertDelayS, &enabledInt,
 			&d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt, &d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss, &d.UptimeS,
 			&hasCreds, &d.ProbeCount, &mapNamesStr); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1945,13 +1945,13 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	var enabledInt, webHTTPSInt int
 	err = s.store.Noc.QueryRow(`
 		SELECT d.id, d.name, d.primary_ip, d.device_type, d.vendor, d.model, d.model_id, COALESCE(dm.u_height, 1), d.serial_number, d.location, d.notes,
-		       d.snmp_profile_id, d.tenant_id, d.latitude, d.longitude, d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), d.enabled, COALESCE(NULLIF(d.alert_mode, ''), 'inherit'), d.ssh_port, d.winbox_port, d.web_port, d.web_https,
+		       d.snmp_profile_id, d.tenant_id, d.latitude, d.longitude, d.poll_interval_s, COALESCE(NULLIF(d.fail_threshold, 0), 3), COALESCE(d.alert_delay_s, -1), d.enabled, COALESCE(NULLIF(d.alert_mode, ''), 'inherit'), d.ssh_port, d.winbox_port, d.web_port, d.web_https,
 		       d.status, d.last_seen_at, d.latency_ms, d.packet_loss, COALESCE(d.uptime_s, 0)
 		FROM devices d
 		LEFT JOIN device_models dm ON dm.id = d.model_id
 		WHERE d.id = ?`, devID,
 	).Scan(&d.ID, &d.Name, &d.PrimaryIP, &d.DeviceType, &d.Vendor, &d.Model, &modelID, &d.UHeight, &d.SerialNumber, &d.Location, &d.Notes,
-		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &enabledInt, &d.AlertMode, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
+		&snmpID, &tenantID, &d.Latitude, &d.Longitude, &d.PollIntervalS, &d.FailThreshold, &d.AlertDelayS, &enabledInt, &d.AlertMode, &d.SSHPort, &d.WinboxPort, &d.WebPort, &webHTTPSInt,
 		&d.Status, &d.LastSeenAt, &d.LatencyMs, &d.PacketLoss, &d.UptimeS)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "dispositivo não encontrado")
@@ -2047,6 +2047,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		Notes         string `json:"notes"`
 		PollIntervalS int    `json:"poll_interval_s"`
 		FailThreshold int    `json:"fail_threshold"`
+		AlertDelayS   *int   `json:"alert_delay_s"`
 		SNMPProfileID *int64   `json:"snmp_profile_id"`
 		TenantID      *int64   `json:"tenant_id"`
 		Latitude      *float64 `json:"latitude"`
@@ -2117,6 +2118,13 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.AlertDelayS != nil {
+		ad := *req.AlertDelayS
+		if ad < -1 {
+			ad = -1
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE devices SET alert_delay_s = ? WHERE id = ?`, ad, devID)
 	}
 	if req.AlertMode != "" {
 		_, _ = s.store.Noc.Exec(`DELETE FROM device_alert_channels WHERE device_id = ?`, devID)
@@ -3061,17 +3069,25 @@ func (s *Server) handlePreviewChannel(w http.ResponseWriter, r *http.Request) {
 	techNotes := "Switch core do rack principal\nUplink 10G via SFP+1"
 	notesList := "• Fonte B desconectada\n• Manutenção preventiva agendada"
 	msg := "timeout after 3000ms"
+	cableRx, cableTx, lastSignal := "", "", ""
+	rebooted, upBefore, upNow := "false", "", ""
 
 	switch req.Scenario {
 	case "device_up":
 		status = "up"
 		downtime = "4m 32s"
 		msg = "recovered"
+		rebooted = "true"
+		upBefore = "45d 12h 3m"
+		upNow = "1m 15s"
 	case "cable_down":
 		dstName, dstIP = "OLT-HUAWEI-01", "10.0.0.2"
 		probeName = "Cabo Uplink-OLT (ether1 -> 0/1/0)"
 		notesList = "• Fibra 12 cores - Rota Centro\n• Fusão caixa 04"
 		msg = "interface link down"
+		cableRx = "-28.45 dBm"
+		cableTx = "-2.10 dBm"
+		lastSignal = "Rx: -28.45 dBm | Tx: -2.10 dBm"
 	case "cable_up":
 		dstName, dstIP = "OLT-HUAWEI-01", "10.0.0.2"
 		probeName = "Cabo Uplink-OLT (ether1 -> 0/1/0)"
@@ -3079,18 +3095,21 @@ func (s *Server) handlePreviewChannel(w http.ResponseWriter, r *http.Request) {
 		downtime = "2m 15s"
 		notesList = "• Fibra 12 cores - Rota Centro\n• Fusão caixa 04"
 		msg = "link up"
+		cableRx = "-17.80 dBm"
+		cableTx = "-2.05 dBm"
+		lastSignal = "Rx: -17.80 dBm | Tx: -2.05 dBm"
 	}
 
 	rendered, err := poller.RenderAlertPayloadWithError(
 		req.BodyTemplate,
 		devName, devIP, probeName, status, downtime, techNotes, msg,
-		notesList, dstName, dstIP,
+		notesList, dstName, dstIP, cableRx, cableTx, lastSignal, rebooted, upBefore, upNow,
 	)
 	if err != nil {
 		fallback := poller.RenderAlertPayload(
 			req.BodyTemplate,
 			devName, devIP, probeName, status, downtime, techNotes, msg,
-			notesList, dstName, dstIP,
+			notesList, dstName, dstIP, cableRx, cableTx, lastSignal, rebooted, upBefore, upNow,
 		)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":               false,
@@ -3667,7 +3686,7 @@ func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) 
 	}
 	rows, err := s.store.Noc.Query(`
 		SELECT dp.id, dp.probe_id, p.name, p.probe_type, dp.enabled, dp.interval_s, p.interval_s,
-		       COALESCE(NULLIF(dp.fail_threshold, 0), 3), dp.status, dp.last_value, dp.last_error, dp.fail_streak, dp.last_check_at
+		       COALESCE(NULLIF(dp.fail_threshold, 0), 3), COALESCE(dp.alert_delay_s, -1), dp.status, dp.last_value, dp.last_error, dp.fail_streak, dp.last_check_at
 		FROM device_probes dp
 		JOIN probes p ON p.id = dp.probe_id
 		WHERE dp.device_id = ?
@@ -3680,9 +3699,9 @@ func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) 
 	out := make([]map[string]any, 0)
 	for rows.Next() {
 		var id, probeID, failStreak, lastCheck int64
-		var enabledInt, intervalS, probeIntervalS, failThreshold int
+		var enabledInt, intervalS, probeIntervalS, failThreshold, alertDelayS int
 		var name, pType, status, lastVal, lastErr string
-		if rows.Scan(&id, &probeID, &name, &pType, &enabledInt, &intervalS, &probeIntervalS, &failThreshold, &status, &lastVal, &lastErr, &failStreak, &lastCheck) == nil {
+		if rows.Scan(&id, &probeID, &name, &pType, &enabledInt, &intervalS, &probeIntervalS, &failThreshold, &alertDelayS, &status, &lastVal, &lastErr, &failStreak, &lastCheck) == nil {
 			out = append(out, map[string]any{
 				"id":                id,
 				"probe_id":          probeID,
@@ -3692,6 +3711,7 @@ func (s *Server) handleListDeviceProbes(w http.ResponseWriter, r *http.Request) 
 				"interval_s":        intervalS,
 				"probe_interval_s":  probeIntervalS,
 				"fail_threshold":    failThreshold,
+				"alert_delay_s":     alertDelayS,
 				"status":            status,
 				"last_value":        lastVal,
 				"last_error":        lastErr,
@@ -3713,6 +3733,7 @@ func (s *Server) handleUpdateDeviceProbe(w http.ResponseWriter, r *http.Request)
 		Enabled       *bool `json:"enabled"`
 		IntervalS     *int  `json:"interval_s"`
 		FailThreshold *int  `json:"fail_threshold"`
+		AlertDelayS   *int  `json:"alert_delay_s"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
@@ -3738,6 +3759,13 @@ func (s *Server) handleUpdateDeviceProbe(w http.ResponseWriter, r *http.Request)
 			ft = 3
 		}
 		_, _ = s.store.Noc.Exec(`UPDATE device_probes SET fail_threshold = ? WHERE id = ?`, ft, dpID)
+	}
+	if req.AlertDelayS != nil {
+		ad := *req.AlertDelayS
+		if ad < -1 {
+			ad = -1
+		}
+		_, _ = s.store.Noc.Exec(`UPDATE device_probes SET alert_delay_s = ? WHERE id = ?`, ad, dpID)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -4679,6 +4707,7 @@ func defaultGlobalSettings() map[string]string {
 		"link_appearance":      "standard",
 		"map_refresh_sec":      "5",
 		"probe_fail_threshold": "3",
+		"alert_delay_s":        "0",
 		"show_badges":          "false",
 		"show_uptime_pill":     "true",
 		"sound_alerts":         "true",

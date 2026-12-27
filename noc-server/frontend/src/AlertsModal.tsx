@@ -28,12 +28,20 @@ const ALERT_VARS: { token: string; label: string }[] = [
   { token: '{{.NotesList}}', label: 'Nota (Lista)' },
   { token: '{{.TechnicalNotes}}', label: 'Notas Técnicas' },
   { token: '{{.Notes}}', label: 'Notas (Compat.)' },
-  { token: '{{.Message}}', label: 'Mensagem' }
+  { token: '{{.Message}}', label: 'Mensagem' },
+  { token: '{{.LastSignal}}', label: 'Último Sinal (Cabo)' },
+  { token: '{{.CableRx}}', label: 'Sinal Rx (Cabo)' },
+  { token: '{{.CableTx}}', label: 'Sinal Tx (Cabo)' },
+  { token: '{{.Rebooted}}', label: 'Rebootou (bool)' },
+  { token: '{{.UptimeBefore}}', label: 'Uptime Antes' },
+  { token: '{{.UptimeNow}}', label: 'Uptime Atual' }
 ]
 
 const ALERT_SNIPPETS: { token: string; label: string }[] = [
   { token: '{{ if .IsDown }}🔴 CAIU{{ else }}🟢 VOLTOU{{ end }}', label: 'if/else IsDown' },
   { token: '{{ if hasPrefix .ProbeName "Cabo " }}🔌 CABO{{ else }}🖥️ DEVICE{{ end }}', label: 'if hasPrefix Cabo' },
+  { token: '{{ if .Rebooted }}🔄 Reboot detectado (uptime: {{.UptimeNow}}){{ end }}', label: 'if Rebooted' },
+  { token: '{{ if .LastSignal }}📶 Último sinal: {{.LastSignal}}{{ end }}', label: 'if LastSignal' },
   { token: '{{ iif .IsDown "CRÍTICO" "NORMAL" }}', label: 'iif(cond, A, B)' },
   { token: '{{ if .Downtime }}Fora há: {{.Downtime}}{{ end }}', label: 'if Downtime' },
   { token: '{{ default .TechnicalNotes "Sem observações" }}', label: 'default(val, texto)' },

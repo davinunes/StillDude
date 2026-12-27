@@ -23,6 +23,7 @@ interface DeviceDetail {
   longitude?: number | null
   poll_interval_s: number
   fail_threshold?: number
+  alert_delay_s?: number
   enabled: boolean
   alert_mode?: 'inherit' | 'custom' | 'disabled'
   ssh_port: number
@@ -61,6 +62,7 @@ interface DeviceProbe {
   interval_s?: number
   probe_interval_s?: number
   fail_threshold?: number
+  alert_delay_s?: number
   status: string
   last_value: string
   last_error: string
@@ -1043,7 +1045,7 @@ export function DevicePanel({
                 Monitoramento ativo
               </label>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                 <div>
                   <label style={labelStyle} htmlFor="dev-poll">Poll (s)</label>
                   <input id="dev-poll" type="number" min={1} style={inputStyle} value={dev.poll_interval_s ?? 10} onChange={(e) => updateDev({ poll_interval_s: Number(e.target.value) })} />
@@ -1051,6 +1053,10 @@ export function DevicePanel({
                 <div>
                   <label style={labelStyle} htmlFor="dev-fail-th">Falhas DOWN</label>
                   <input id="dev-fail-th" type="number" min={1} style={inputStyle} value={dev.fail_threshold ?? 3} onChange={(e) => updateDev({ fail_threshold: Number(e.target.value) })} />
+                </div>
+                <div>
+                  <label style={labelStyle} htmlFor="dev-alert-delay" title="-1 = herdar Global; 0 = imediato; >0 = aguardar Xs">Retardo (s)</label>
+                  <input id="dev-alert-delay" type="number" min={-1} style={inputStyle} value={dev.alert_delay_s ?? -1} title="-1 = herdar Global; 0 = imediato; >0 = aguardar Xs" onChange={(e) => updateDev({ alert_delay_s: Number(e.target.value) })} />
                 </div>
               </div>
 
@@ -1158,7 +1164,8 @@ export function DevicePanel({
               {devProbes.map((dp) => {
                 const isEnabled = dp.enabled !== false
                 const threshold = dp.fail_threshold || 3
-                const patchProbe = (patch: { enabled?: boolean; interval_s?: number; fail_threshold?: number }) => {
+                const delayVal = dp.alert_delay_s ?? -1
+                const patchProbe = (patch: { enabled?: boolean; interval_s?: number; fail_threshold?: number; alert_delay_s?: number }) => {
                   fetch(`/api/device-probes/${dp.id}`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
@@ -1200,7 +1207,7 @@ export function DevicePanel({
                     <div style={{ fontSize: 10, color: 'var(--noc-muted, #94a3b8)', marginTop: 2, paddingLeft: 20 }}>
                       {!isEnabled ? 'Desativado neste dispositivo' : dp.status === 'up' ? (dp.last_value || 'OK') : dp.status === 'down' ? `${dp.last_error} (${dp.fail_streak}/${threshold})` : 'Aguardando...'}
                     </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 5, paddingLeft: 20, fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 5, paddingLeft: 20, fontSize: 10, color: 'var(--noc-muted, #94a3b8)' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         Intervalo(s):
                         <input
@@ -1227,6 +1234,21 @@ export function DevicePanel({
                             if (val !== threshold) patchProbe({ fail_threshold: val })
                           }}
                           style={{ ...inputStyle, width: 46, padding: '2px 5px', fontSize: 10.5 }}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        Retardo(s):
+                        <input
+                          type="number"
+                          min={-1}
+                          defaultValue={delayVal}
+                          title="-1 = herdar do Device/Global; 0 = imediato; >0 = aguardar Xs"
+                          onBlur={(e) => {
+                            const raw = Number(e.target.value)
+                            const val = Number.isNaN(raw) ? -1 : Math.max(-1, raw)
+                            if (val !== delayVal) patchProbe({ alert_delay_s: val })
+                          }}
+                          style={{ ...inputStyle, width: 48, padding: '2px 5px', fontSize: 10.5 }}
                         />
                       </label>
                     </div>
