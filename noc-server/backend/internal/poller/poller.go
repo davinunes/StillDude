@@ -83,10 +83,29 @@ func NewManager(store *db.Store, cipher *vault.Cipher) *Manager {
 	}
 }
 
+func (m *Manager) reconcileOpenOutages() {
+	rows, err := m.store.Noc.Query(`SELECT id FROM devices WHERE status = 'up' OR enabled = 0`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	now := time.Now().Unix()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			_, _ = m.store.Metrics.Exec(
+				`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE device_id = ? AND ended_at = 0 AND reason = 'ICMP/TCP unreachable'`,
+				now, now, id,
+			)
+		}
+	}
+}
+
 // Start inicia os loops de polling e compactação em background até o contexto ser cancelado.
 func (m *Manager) Start(ctx context.Context) {
 	log.Println("[POLLER] motor de coleta iniciado (ICMP + SNMP 64-bit + compactação RRD)")
 
+	m.reconcileOpenOutages()
 	go m.runCompactionLoop(ctx)
 
 	go func() {
@@ -268,10 +287,17 @@ func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, fail
 	if newStatus == "down" {
 		if prevStatus != "down" {
 			m.recordPreOutageUptime(deviceID)
-			_, _ = m.store.Metrics.Exec(
-				`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,
-				deviceID, ts,
-			)
+			var openCnt int
+			_ = m.store.Metrics.QueryRow(
+				`SELECT COUNT(*) FROM outages WHERE device_id = ? AND ended_at = 0 AND reason = 'ICMP/TCP unreachable'`,
+				deviceID,
+			).Scan(&openCnt)
+			if openCnt == 0 {
+				_, _ = m.store.Metrics.Exec(
+					`INSERT INTO outages (device_id, started_at, reason) VALUES (?, ?, 'ICMP/TCP unreachable')`,
+					deviceID, ts,
+				)
+			}
 		}
 		// Anti-flapping + retardo configurável: só dispara alerta após N falhas consecutivas e retardo configurado
 		if failStreak >= failThreshold && !wasAlerted {
@@ -293,7 +319,7 @@ func (m *Manager) trackOutage(deviceID int64, prevStatus, newStatus string, fail
 		m.cancelPendingAlert(alertKey)
 		if prevStatus == "down" {
 			_, _ = m.store.Metrics.Exec(
-				`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE id = (SELECT id FROM outages WHERE device_id = ? AND ended_at = 0 ORDER BY started_at DESC LIMIT 1)`,
+				`UPDATE outages SET ended_at = ?, duration_s = ? - started_at WHERE device_id = ? AND ended_at = 0 AND reason = 'ICMP/TCP unreachable'`,
 				ts, ts, deviceID,
 			)
 		}

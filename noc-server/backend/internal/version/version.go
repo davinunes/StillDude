@@ -1,4 +1,4 @@
 package version
 
 // Version é a versão semântica atual do StillDude NOC.
-const Version = "1.2.14"
+const Version = "1.2.15"
